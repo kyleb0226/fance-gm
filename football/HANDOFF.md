@@ -5,9 +5,10 @@ on the local hub port, so batch rebuilds and never touch saves.
 
 ## Where things stand
 
-Everything is committed on `main`. The Nov 17–23 work and the Nov 27 fixes were committed locally
-and **wait for Kyle's OK before the first push** (a push publishes the public GitHub Pages site; the
-repo is public too). Check `git log origin/main..HEAD` — if it is empty, they have been pushed.
+Everything is committed and pushed. Kyle approved the push of the Nov 17–23 work and the Nov 27
+fixes on Nov 27, and `0af93ad` is live at https://kyleb0226.github.io/pocket-gm-hub/ (live files
+matched the local build; all four games reach their start screens). Every push to `main` publishes
+that public site, and the repo is public too.
 
 - The earlier "Done Nov 16, not committed" list was stale: its items 1, 2, 5 and football's half of
   3 went out in `a4a3216` (Nov 18). Items 4, 6 and soccer's half of 3 were committed Nov 27.

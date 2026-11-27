@@ -141,6 +141,9 @@ from (`kyleb0226.github.io/soccer-gm/` etc., which broke when they were renamed 
 made on those pages appears here automatically — storage is per origin, not per path. Everything in
 `site/` is path-relative so the build works at a domain root or under a subpath.
 
+If the `deploy-pages` step fails with `No artifacts named "github-pages"` although the upload step
+passed (seen once, Nov 27 2026), start a fresh run with `gh workflow run pages.yml --ref main`.
+
 `vercel.json` is still here for a Vercel deploy, but no Vercel project existed as of Oct 2026.
 
 ## Draft lab (`lab/`)
