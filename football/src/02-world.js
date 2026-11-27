@@ -91,6 +91,52 @@ function buildPro(G){
     G.pro.push({ id: G.pro.length, pro: true, city, nick, abbr, name: city, conf: PRO_CONFS[di >> 2], div: PRO_DIVS[di % 4], c1, c2, w: 0, l: 0, dw: 0, dl: 0, cw: 0, cl: 0, pf: 0, pa: 0, res: [], morale: 0, hist: [], titles: 0, allW: 0, allL: 0 });
   }));
 }
+// Real pro teams for old saves (Nov 2026): saves made before this have invented clubs in
+// "Liberty" / "Frontier" conferences. Each club takes the real NFL club of its slot (same
+// conference position, same division — standings and history line up), the conference keys
+// become AFC / NFC, and old names kept as text are rewritten. "Liberty" is also a college
+// and a bowl, so only conference keys and conference phrases are renamed. Clubs added by
+// expansion keep their names. Guarded by G.proV; newGame stamps it.
+const PRO_V = 1;
+function realProTeams(G){
+  if (!G || !Array.isArray(G.pro) || G.proV === PRO_V) return;
+  const defs = []; PRO_DEFS.forEach((row, di) => row.split(";").forEach(s => { const [city, nick, abbr, c1, c2] = s.split("|"); defs.push({ city, nick, abbr, c1, c2, conf: PRO_CONFS[di >> 2], div: PRO_DIVS[di % 4] }); }));
+  const CONF = { Liberty: "AFC", Frontier: "NFC" }, nameMap = {}, abbrMap = {};
+  G.pro.forEach((t, i) => {
+    if (CONF[t.conf]) t.conf = CONF[t.conf];
+    const d = defs[i]; if (!d || t.born) return;
+    const oldFull = t.city + " " + t.nick, newFull = d.city + " " + d.nick;
+    if (oldFull !== newFull) nameMap[oldFull] = newFull;
+    if (t.abbr !== d.abbr) abbrMap[t.abbr] = d.abbr;
+    Object.assign(t, { city: d.city, nick: d.nick, abbr: d.abbr, name: d.city, c1: d.c1, c2: d.c2, conf: d.conf, div: d.div });
+  });
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const keys = Object.keys(nameMap).sort((a, b) => b.length - a.length);
+  const re = keys.length ? new RegExp("(?<![\\w])(" + keys.map(esc).join("|") + ")(?![\\w])", "g") : null;
+  const confRe = /\b(Liberty|Frontier)(?= (Wild Card|Divisional|Championship|Conference|Pro Bowl|champions|title))/g;
+  const ABBR_KEY = /abbr|team|club|opp|from|^to$|win|los|home|away|^h$|^a$/i;
+  const proAbbr = new Set(G.pro.map(t => t.abbr));
+  const fix = (x, k) => {
+    if (nameMap[x]) return nameMap[x];
+    if (abbrMap[x] && ABBR_KEY.test(k) && !proAbbr.has(x)) return abbrMap[x];
+    let y = x; if (re && y.length > 4) y = y.replace(re, m => nameMap[m]);
+    return y.replace(confRe, m => CONF[m]);
+  };
+  const seen = new Set(G.pro);
+  const walk = v => {
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    for (const k of Object.keys(v)) {
+      const x = v[k], nk = !Array.isArray(v) && CONF[k] ? CONF[k] : k;
+      let nx = x;
+      if (typeof x === "string") nx = fix(x, k); else if (x && typeof x === "object") walk(x);
+      if (nk !== k) { delete v[k]; v[nk] = nx; } else if (nx !== x) v[k] = nx;
+    }
+  };
+  G.pro.forEach(t => { for (const k of Object.keys(t)) { if (["city","nick","abbr","name","conf","div","c1","c2"].includes(k)) continue; const x = t[k]; if (typeof x === "string") t[k] = fix(x, k); else if (x && typeof x === "object") walk(x); } });
+  for (const k of Object.keys(G)) { if (k !== "pro") { const x = G[k]; if (x && typeof x === "object") walk(x); } }
+  G.proV = PRO_V;
+}
 function salaryFor(p){
   const m = { QB: 2.5, RB: .75, WR: 1.25, TE: .8, OT: 1.15, OG: .85, C: .8, DE: 1.3, DT: 1.05, LB: .95, CB: 1.1, S: .85, K: .28, P: .22 }[p.pos];
   const base = Math.pow(Math.max(0, p.ovr - 62) / 10, 2.4) * m * 1.55, age = p.age >= 32 ? .7 : p.age >= 30 ? .88 : 1;
@@ -127,8 +173,9 @@ function newGame(o = {}){
   if (seed != null) _rng = mulberry32(seed);
   const G = { v: 1, proFix: 1, rcFix: 1, prFix: 1, year: 2026, week: 0, phase: "pre", offStep: 0, mode: o.mode || "college", uid: null, pid: 0, players: {}, news: [], hist: [], lp: 5,
     coach: { name: o.name || "Coach", hist: [], aw: [], w: 0, l: 0 }, picks: {}, pickRec: { w: 0, l: 0, streak: 0, best: 0 }, preds: {}, events: [], usedEv: [], perks: {},
-    scouted: {}, pitches: {}, records: { col: {}, pro: {}, colCareer: {}, proCareer: {} }, hof: [], colHof: [], legends: {}, seed };
-  buildCollege(G); buildPro(G);
+    scouted: {}, pitches: {}, records: { col: {}, pro: {}, colCareer: {}, proCareer: {} }, hof: [], colHof: [], legends: {}, seed,
+    rules: Object.assign({}, RULES_DEFAULT), pendingRules: null, ruleVotes: !!o.ruleVotes, ruleVote: null, voteHistory: [] };   // NewCareer passes ruleVotes: true
+  buildCollege(G); buildPro(G); G.proV = PRO_V;
   G.col.forEach(t => { buildColRoster(G, t); t.coach = makeCoach(G, 30 + t.prestige * .5); });
   G.pro.forEach(t => { buildProRoster(G, t); t.coach = makeCoach(G, 68); });
   G._ros = null;
@@ -267,10 +314,10 @@ function simGame(G, H, A, o = {}){
   while (sc[0] === sc[1]) {            // overtime: a possession each from the 25
     ot++; clock = 3600 + ot;
     if (ot > 6) { score(chance(.5) ? 0 : 1, 3, "Overtime field goal"); break; }
-    drive(first, 75, 9e9); clock = 3600 + ot; drive(1 - first, 75, 9e9);
+    drive(first, 75, 9e9); if (rules(G).ot === "sudden" && sc[0] !== sc[1]) break; clock = 3600 + ot; drive(1 - first, 75, 9e9);
   }
   // Injuries among the men who played.
-  const hurt = []; if (!o.noInj) cx.forEach(c => c.all.forEach(p => { if (chance(.006)) hurt.push([p, chance(.12) ? rint(10, 20) : rint(1, 6)]); }));
+  const hurt = []; if (!o.noInj) cx.forEach(c => c.all.forEach(p => { if (chance(rules(G).safety ? .0036 : .006)) hurt.push([p, chance(.12) ? rint(10, 20) : rint(1, 6)]); }));
   return { H, A, sc, q, smry, flow, tot, L, cx, ot, pbp, hurt };
 }
 

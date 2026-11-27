@@ -19,12 +19,13 @@ function leaveCollege(G, p){
   p.col = p.tid; delete p.portal; delete p.stay;
 }
 const payroll = (G, tid) => sum(rosterOf(G, tid), p => p.c ? p.c.amt : 0) + ((G.dead && G.dead[tid]) || 0);
-const capRoom = (G, tid) => CAP - payroll(G, tid);
+const capRoom = (G, tid) => capOf(G) - payroll(G, tid);
 const askOf = (G, p) => +Math.max(.9, salaryFor(p) * (G.capK || 1)).toFixed(2);
 function toFA(G, p){ if (p.tid != null) p.lastT = p.tid; p.fa = 1; p.tid = null; delete p.c; G._ros = null; }
 
 function beginOffseason(G){
   archiveStats(G); seasonLP(G);
+  openRuleVote(G);   // the league's rule-change ballot for this offseason (if votes are on)
   if (G.preds.proChamp != null) { if (G.preds.proChamp === G.pp.champ) gainLP(G, 10, "called the pro champion in the preseason"); }
   // --- coaching carousel ---
   const fired = [];
@@ -59,7 +60,7 @@ function beginOffseason(G){
   pool.sort((a, b) => draftValue(b) - draftValue(a));
   pool.slice(420).forEach(p => { p.ret = G.year; if (!notable(p)) dropP(G, p); });
   const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Pocket Bowl" ? 5 : r === "Lost Pocket Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
-  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
+  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
   G.draft.pool.forEach((id, i) => (G.draft.rank[id] = i + 1)); G.ivLeft = 30;
   // --- transfer portal entries ---
   G.portal = [];
@@ -161,7 +162,7 @@ function rerateProLeague(G){
 }
 function draftAssign(G, p){
   const d = G.draft, pk = d.pick + 1, t = T(G, d.order[d.pick]), ct = T(G, p.col);
-  p.draft = { y: G.year + 1, rd: Math.ceil(pk / 32), pk, t: t.abbr }; p.c = { amt: +Math.max(.9, 9.5 * Math.pow(.982, pk)).toFixed(2), yrs: 4 }; p.exp = 0; delete p.cls; delete p.dcl; delete p.recruit; toProScale(p);
+  p.draft = { y: G.year + 1, rd: Math.ceil(pk / PN(G)), pk, t: t.abbr }; p.c = { amt: +Math.max(.9, 9.5 * Math.pow(.982, pk)).toFixed(2), yrs: 4 }; p.exp = 0; delete p.cls; delete p.dcl; delete p.recruit; toProScale(p);
   moveP(G, p, t.id); p.tx.push([G.year + 1, `Drafted by the ${t.city} ${t.nick} — round ${p.draft.rd}, pick ${pk}`]);
   if (ct) ct.picks++; d.pool.splice(d.pool.indexOf(p.id), 1); d.log.push([pk, t.id, p.id, pname(p), p.pos, ct ? ct.id : null, d.rank ? d.rank[p.id] || 0 : 0, p.ovr, p.stars || 0]); d.pick++;
   if (pk === 1) news(G, `With the first pick, the ${t.nick} select ${ct ? ct.name : ""} ${p.pos} ${pname(p)}.`, "draft", t.id);
@@ -169,7 +170,7 @@ function draftAssign(G, p){
   if (d.pick >= d.order.length) finishDraft(G);
 }
 function draftAI(G){
-  const d = G.draft, t = T(G, d.order[d.pick]), dc = depthChart(G, t.id), rd = Math.ceil((d.pick + 1) / 32);
+  const d = G.draft, t = T(G, d.order[d.pick]), dc = depthChart(G, t.id), rd = Math.ceil((d.pick + 1) / PN(G));
   const best = d.pool.slice(0, 40).map(id => G.players[id]).map(p => { const have = dc[p.pos], st = have[STARTERS[p.pos] - 1];
     return [p, draftValue(p) + (have.length < PRO_NEED[p.pos] ? 2.5 : 0) + (st && st.ovr < proProj(p.ovr) + 3 ? 1.5 : 0) - (p.pos === "QB" && have[0] && have[0].ovr >= 82 && have[0].age < 31 ? 7 : 0) - ((p.pos === "K" || p.pos === "P") && rd < 5 ? 20 : 0) + gauss(0, 1.6)]; }).sort((a, b) => b[1] - a[1])[0][0];
   draftAssign(G, best);
@@ -185,7 +186,7 @@ function finishDraft(G){
   const sc = Object.keys(by).map(tid => [+tid, by[tid].s / Math.max(1, by[tid].n), by[tid].best]).sort((a, b) => b[1] - a[1]);
   d.grades = sc.map(([tid, s, best], i) => ({ tid, g: ["A+", "A", "A", "A-", "A-", "B+", "B+", "B+", "B", "B", "B", "B", "B-", "B-", "B-", "B-", "C+", "C+", "C+", "C+", "C", "C", "C", "C", "C-", "C-", "C-", "D+", "D+", "D", "D", "F"][Math.min(31, i)], best }));
   delete d.rank;
-  const h = seasonHist(G); h.draft = d.log.slice(0, 32); h.draftAll = d.log.slice();
+  const h = seasonHist(G); h.draft = d.log.slice(0, PN(G)); h.draftAll = d.log.slice();
 }
 
 /* --- recruiting --- */
@@ -261,6 +262,7 @@ function advanceOff(G){
   else if (s === 5) {
     progression(G); fillProRosters(G, true);
     Object.values(G.players).forEach(p => { if (p.ret && !notable(p)) delete G.players[p.id]; if (p.tx.length > 14) p.tx.splice(0, p.tx.length - 14); });
+    resolveRuleVote(G);   // an unanswered rule ballot is decided without you; passes stage into pendingRules
     G._ros = null; G._ovr = null; G.year++; startSeason(G); return;
   }
   G.offStep++;

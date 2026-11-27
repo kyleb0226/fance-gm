@@ -44,9 +44,9 @@ function prospects(G){
 }
 // Project the next n picks from team needs and the consensus board. Changes nothing.
 function mockDraft(G, n){
-  const base = G.draft && !G.draft.done ? G.draft.pick : 0, order = draftOrderNow(G).slice(0, n || 32), pool = prospects(G).slice(0, order.length + 70), taken = new Set(), got = {}, salt = 20 + (G.week || 0) + (G.offStep || 0);
+  const base = G.draft && !G.draft.done ? G.draft.pick : 0, order = draftOrderNow(G).slice(0, n || PN(G)), pool = prospects(G).slice(0, order.length + 70), taken = new Set(), got = {}, salt = 20 + (G.week || 0) + (G.offStep || 0);
   return order.map((tid, i) => {
-    const dc = depthChart(G, tid), rd = Math.ceil((base + i + 1) / 32); let best = null, bs = -1e9, bn = false;
+    const dc = depthChart(G, tid), rd = Math.ceil((base + i + 1) / PN(G)); let best = null, bs = -1e9, bn = false;
     for (const p of pool) { if (taken.has(p.id)) continue; const have = dc[p.pos], st = have[STARTERS[p.pos] - 1], need = have.length < PRO_NEED[p.pos] || !st || st.ovr < proProj(p.ovr) + 3;
       const v = draftValue(p) + (need ? 2.5 : 0) - (p.pos === "QB" && have[0] && have[0].ovr >= 82 && have[0].age < 31 ? 7 : 0) - ((p.pos === "K" || p.pos === "P") && rd < 5 ? 20 : 0) - (got[tid + p.pos] ? 6 : 0) + (hsh(p.id, salt) - .5) * 2.6;
       if (v > bs) { bs = v; best = p; bn = need; } }

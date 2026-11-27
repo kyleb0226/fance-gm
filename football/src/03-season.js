@@ -61,9 +61,10 @@ function buildColSchedule(G){
 function buildProSchedule(G){
   const rounds = [], met = new Set(), key = (a, b) => a < b ? a + "-" + b : b + "-" + a;
   const divs = {}; G.pro.forEach(t => (divs[t.conf + t.div] || (divs[t.conf + t.div] = [])).push(t.id));
-  [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]].forEach(rr => [0, 1].forEach(flip => {
+  if (Object.values(divs).every(d => d.length === 4)) [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]].forEach(rr => [0, 1].forEach(flip => {
     rounds.push(Object.values(divs).flatMap(d => rr.map(([x, y]) => flip ? { h: d[y], a: d[x], div: 1 } : { h: d[x], a: d[y], div: 1 })));
   }));
+  else proDivRounds(G, divs, met, key).forEach(r => rounds.push(r));   // after an expansion: divisions of five
   const sameDiv = (a, b) => { const x = G.pro[a], y = G.pro[b]; return x.conf === y.conf && x.div === y.div; };
   while (rounds.length < PRO_WEEKS) {
     let m = null;
@@ -79,6 +80,8 @@ function buildProSchedule(G){
 
 /* ----------------------------- season start ----------------------------- */
 function startSeason(G){
+  applyPendingRules(G);   // rule changes staged last offseason (votes) start now
+  expandPro(G);           // a passed expansion vote: new clubs and their expansion draft
   G.gid = G.gid || 0; ensureStaff(G); G.recWatch = {}; G.nego = {}; G.camp = {}; G.ivLeft = 12 + (G.mode === "pro" ? staffBonus(G, "sc") + ((G.fac || {}).recruit || 0) : 0); G.offers = []; G.week = 1; G.phase = "reg"; G.offStep = 0;
   [...G.col, ...G.pro].forEach(t => { Object.assign(t, { w: 0, l: 0, cw: 0, cl: 0, dw: 0, dl: 0, pf: 0, pa: 0, res: [], streak: 0, rank: 0, rkHist: [], morale: 0 }); });
   for (const id in G.players) { const p = G.players[id]; p.st = {}; delete p.gl; if (p.inj) delete p.inj; }
@@ -152,8 +155,8 @@ function simWeek(G){
   for (const id in G.players) { const p = G.players[id]; if (p.inj) { p.st.gm = (p.st.gm || 0) + 1; if (--p.inj <= 0) delete p.inj; } }
   resolvePicks(G, w);
   fanWeek(G, w); recordWatch(G, w);
-  if (G.mode === "pro" && w >= 4 && w < TRADE_DEADLINE) deadlineOffers(G);
-  if (w === TRADE_DEADLINE) { G.offers = []; aiTrades(G, 4); news(G, "The pro trade deadline has passed. Rosters are set until the offseason.", "pro"); }
+  if (G.mode === "pro" && w >= 4 && w < deadlineWk(G)) deadlineOffers(G);
+  if (w === deadlineWk(G)) { G.offers = []; aiTrades(G, 4); news(G, "The pro trade deadline has passed. Rosters are set until the offseason.", "pro"); }
   // College side of the calendar.
   if (w <= COL_WEEKS) { rankCollege(G); weeklyHonors(G, w); heismanWatch(G); }
   if (w === COL_WEEKS) setupConfTitles(G);
@@ -171,17 +174,19 @@ function simWeek(G){
 
 /* ----------------------------- college postseason ----------------------------- */
 function setupConfTitles(G){
+  if (!rules(G).confTitle) return;   // rule: no title games — crownConfChamps uses the standings
   CONF_ORDER.forEach(cid => { if (cid === "IND") return; const s = confStandings(G, cid); if (s.length < 2) return;
     G.cs.push({ id: ++G.gid, w: COL_WEEKS + 1, h: s[0].id, a: s[1].id, neutral: 1, post: "ccg", tag: G.confs[cid].name + " Championship", cid }); });
   news(G, "Championship Saturday is set: " + G.cs.filter(g => g.post === "ccg").slice(0, 4).map(g => `${T(G, g.h).abbr}–${T(G, g.a).abbr} (${G.confs[g.cid].name})`).join(", ") + " and more.", "post");
 }
 function crownConfChamps(G){
+  if (!rules(G).confTitle) return crownByStandings(G);
   G.cs.filter(g => g.post === "ccg").forEach(g => { const c = G.confs[g.cid], t = T(G, winnerOf(g)); c.champ = t.id; t.confTitles++; t.postBonus = (t.postBonus || 0) + 3;
     if (isUser(G, t.id) || P4.includes(g.cid)) news(G, `${t.name} wins the ${c.name} championship, ${Math.max(g.hs, g.as)}–${Math.min(g.hs, g.as)} over ${T(G, loserOf(g)).name}.`, "champ", t.id); });
 }
 function setupPostseason(G){
   const order = G.col.slice().sort((a, b) => a.rkAll - b.rkAll);
-  const champs = Object.values(G.confs).filter(c => c.champ != null).map(c => T(G, c.champ)).sort((a, b) => a.rkAll - b.rkAll).slice(0, 5);
+  const champs = Object.values(G.confs).filter(c => c.champ != null).map(c => T(G, c.champ)).sort((a, b) => a.rkAll - b.rkAll).slice(0, rules(G).cfpAuto);
   let field = order.slice(0, 12);
   champs.forEach(c => { if (field.includes(c)) return; for (let i = field.length - 1; i >= 0; i--) if (!champs.includes(field[i])) { field.splice(i, 1); break; } field.push(c); });
   field.sort((a, b) => a.rkAll - b.rkAll);
@@ -189,7 +194,7 @@ function setupPostseason(G){
   G.cfp = { seeds, auto: champs.map(c => c.id), r1: [[4, 11], [5, 10], [6, 9], [7, 8]].map(([a, b]) => mk(seeds[a], seeds[b], 16, 0, "CFP First Round")), qf: [], sf: [], final: null, champ: null, firstOut: order.filter(t => !field.includes(t)).slice(0, 4).map(t => t.id) };
   news(G, `The 12-team playoff is set. Top seeds: ${seeds.slice(0, 4).map((id, i) => `(${i + 1}) ${T(G, id).name}`).join(", ")}. First team out: ${T(G, G.cfp.firstOut[0]).name}.`, "post");
   // Bowls for everyone else with six wins.
-  const elig = order.filter(t => t.w >= 6 && !field.includes(t)), n = Math.min(BOWLS.length, Math.floor(elig.length / 2));
+  const elig = order.filter(t => t.w >= rules(G).bowlWins && !field.includes(t)), n = Math.min(BOWLS.length, Math.floor(elig.length / 2));
   G.bowls = [];
   for (let i = 0; i < n; i++) {
     const a = elig.shift(); let j = elig.findIndex(b => b.conf !== a.conf); if (j < 0) j = 0; const b = elig.splice(Math.min(j, 3) === j ? j : 0, 1)[0];

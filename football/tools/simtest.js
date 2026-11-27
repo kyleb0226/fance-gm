@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
-const EXPORTS = ["rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money"];
+const EXPORTS = ["rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -35,6 +35,22 @@ const season = (A, G) => { let g = 0; while (G.phase === "reg" && g++ < 40) A.si
 const offseason = (A, G) => { let g = 0; while (G.phase === "off" && g++ < 10) A.advanceOff(G); };
 
 const CHECKS = {
+  realPro(A){
+    section("Real NFL clubs");
+    const G = A.newGame({ seed: 9, mode: "pro" });
+    ok(G.pro.length === 32 && A.tname(G.pro[0]) === "Buffalo Bills" && A.tname(G.pro[31]) === "Seattle Seahawks", `32 real clubs (${A.tname(G.pro[0])} … ${A.tname(G.pro[31])})`);
+    ok(A.PRO_CONFS.join() === "AFC,NFC" && G.pro.filter(t => t.conf === "AFC" && t.div === "North").map(t => t.abbr).join() === "BAL,CIN,CLE,PIT", "AFC and NFC with the real divisions");
+    ok(new Set(G.pro.map(t => t.abbr)).size === 32 && G.proV === A.PRO_V, "unique abbreviations; a new career is stamped");
+    const O = JSON.parse(JSON.stringify(A.newGame({ seed: 10, mode: "pro" })));
+    delete O.proV;
+    O.pro.forEach((t, i) => { t.city = "Oldtown" + i; t.nick = "Nicks" + i; t.abbr = "O" + i; t.conf = t.conf === "AFC" ? "Liberty" : "Frontier"; });
+    O.pp = { seeds: { Liberty: [0, 1], Frontier: [16, 17] }, rounds: [], champ: null };
+    O.news = [{ y: 2026, t: "Oldtown5 Nicks5 win the Liberty Championship", k: "pro" }, { y: 2026, t: "Liberty Flames win the Liberty Bowl", k: "col" }];
+    A.migrate(O);
+    ok(A.tname(O.pro[5]) === "Cincinnati Bengals" && O.pro[5].conf === "AFC", `old clubs take the real club of their slot (${A.tname(O.pro[5])})`);
+    ok(O.pp.seeds.AFC && O.pp.seeds.NFC && !O.pp.seeds.Liberty, "conference keys renamed");
+    ok(O.news[0].t === "Cincinnati Bengals win the AFC Championship" && O.news[1].t === "Liberty Flames win the Liberty Bowl", `text follows, the college and bowl untouched (${O.news[0].t} / ${O.news[1].t})`);
+  },
   world(A){
     section("World build");
     const G = A.newGame({ seed: 7, mode: "college" });
@@ -232,6 +248,156 @@ const CHECKS = {
     let err = null; try { while (G.phase === "reg") A.simWeek(G); let g = 0; while (G.phase === "off" && g++ < 10) { if (G.offStep === 3) { const mineNow = G.draft.order.filter(x => x === me).length; ok(mineNow === 7 + o.get.filter(a => !a.p).length, `trades: traded picks show up in the draft order (${mineNow})`); } A.advanceOff(G); } } catch (e) { err = e; }
     ok(!err, "trades: season and draft finish after trades", err && err.stack);
     ok((G.trades || []).length >= 2, `trades: ${(G.trades || []).length} trades logged, including AI deals`);
+  },
+  // League rule vote: pro careers vote on pro rules (32 clubs), college careers on college
+  // rules (the FBS programs). A pass is staged and goes live when the next season starts.
+  ruleVote(A){
+    section("League rule vote");
+    const G = A.newGame({ seed: 51, mode: "pro", ruleVotes: true });
+    ok(G.ruleVotes === true && Array.isArray(G.voteHistory), "vote: a new career (NewCareer passes ruleVotes) has votes on");
+    ok(!A.newGame({ seed: 51, mode: "pro" }).ruleVotes, "vote: engine default for other callers stays off");
+    ok(!G.ruleVote, "vote: no ballot during the season");
+    season(A, G);
+    const V = G.ruleVote, PRO_KEYS = ["capAmount", "deadline", "draftLottery", "ot", "safety", "proTeams"];
+    ok(G.phase === "off" && V && V.items.length >= 1, `vote: the offseason opens a ballot: ${V ? V.items.map(i => i.k + " " + i.from + "→" + i.to).join(", ") : "none"}`);
+    ok(V.items.every(it => PRO_KEYS.includes(it.k) && it.from === A.rules(G)[it.k] && it.to !== it.from), "vote: a pro career gets pro rules, each a real change");
+    const d0 = A.RULE_BALLOT.find(b => b.k === V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
+    const d1 = V.items[1] && A.RULE_BALLOT.find(b => b.k === V.items[1].k), l1 = d1 && d1.lean; if (d1) d1.lean = () => -5;
+    A.castRuleVote(G, 0, true);
+    const k0 = V.items[0].k, before = A.rules(G)[k0], r = A.resolveRuleVote(G);
+    d0.lean = l0; if (d1) d1.lean = l1;
+    const it0 = r.items[0];
+    ok(it0.yes + it0.no + it0.abst === 32 && it0.need === 22 && it0.votes[G.uid] === 1, `vote: 32 clubs vote, 22 needed, the user's yes counted (${it0.yes}–${it0.no})`);
+    ok(it0.passed && G.pendingRules[k0] === it0.to && A.rules(G)[k0] === before, `vote: a pass is staged (${k0} → ${it0.to}), not live yet`);
+    if (d1) ok(!r.items[1].passed && !(r.items[1].k in G.pendingRules), "vote: a failed proposal stages nothing");
+    ok(G.news.some(n => /Rule vote/.test(n.txt)) && !G.ruleVote && G.voteHistory.length === 1 && A.openRuleVote(G) == null, "vote: result in the news, ballot closed into history, one per offseason");
+    let err = null; try { offseason(A, G); } catch (e) { err = e; }
+    ok(!err && G.phase === "reg" && A.rules(G)[k0] === it0.to && !G.pendingRules, `vote: the passed rule is live next season (${k0} = ${A.rules(G)[k0]})`, err && err.stack);
+    ok(JSON.stringify(A.stripForSave ? A.stripForSave(G) : G).length > 0, "vote: save serializes with a vote history");
+
+    // each pro rule is honoured by the engine
+    const P = A.newGame({ seed: 52, mode: "pro" });
+    P.rules.capAmount = 300; ok(A.capRoom(P, P.uid) === 300 - A.payroll(P, P.uid), "rules: cap room follows the cap rule");
+    P.rules.deadline = 11; P.week = 10; ok(A.tradeOpen(P), "rules: week 10 trades are open under an 11-week deadline");
+    P.rules.deadline = 9; ok(!A.tradeOpen(P), "rules: …and closed under the default");
+    P.rules.draftLottery = true; P.week = 1; season(A, P);
+    const lot = P.news.find(n => /Draft lottery/.test(n.txt)), first = A.T(P, P.draft.order[0]);
+    ok(!!lot && !(first.hist[first.hist.length - 1] || {}).post, `rules: the lottery runs and a non-playoff club picks first (${lot && lot.txt})`);
+
+    // college: the FBS programs vote on college rules
+    const C = A.newGame({ seed: 53, mode: "college", ruleVotes: true });
+    C.rules.confTitle = false; C.rules.bowlWins = 7; C.rules.cfpAuto = 0;
+    season(A, C);
+    const CV = C.ruleVote, COL_KEYS = ["confTitle", "cfpAuto", "bowlWins", "nilCap", "ot", "safety"];
+    ok(CV && CV.items.every(it => COL_KEYS.includes(it.k)), `vote: a college career gets college rules (${CV ? CV.items.map(i => i.k).join(", ") : "none"})`);
+    ok(!C.cs.some(g => g.post === "ccg") && Object.keys(C.confs).filter(c => c !== "IND").every(c => C.confs[c].champ != null || !A.confStandings(C, c).length), "rules: no title games, every conference still crowned");
+    ok(C.bowls.every(id => { const g = A.gameById(C, id); return A.T(C, g.h).w >= 7 && A.T(C, g.a).w >= 7; }), "rules: every bowl team has seven wins under the 7-win rule");
+    ok(C.cfp.auto.length === 0, "rules: no automatic CFP bids when the rule is 0");
+    CV.items = [{ k: "cfpAuto", from: 5, to: 0, title: "Rankings only", user: null }];
+    const r2 = A.resolveRuleVote(C).items[0];
+    const avg = v => { const ids = Object.keys(r2.votes).filter(id => r2.votes[id] === v); return ids.reduce((s, id) => s + A.T(C, +id).prestige, 0) / Math.max(1, ids.length); };
+    ok(r2.yes + r2.no + r2.abst === C.col.length && r2.yes > 0 && r2.no > 0 && avg(1) > avg(0), `vote: ${C.col.length} programs vote; a rankings-only playoff is backed by the big programs (${r2.yes}–${r2.no}, prestige ${avg(1).toFixed(0)} vs ${avg(0).toFixed(0)})`);
+    // an old save: votes off (null) until the user chooses
+    const old = JSON.parse(JSON.stringify(A.newGame({ seed: 54, mode: "pro" })));
+    ["ruleVotes", "ruleVote", "voteHistory", "rules", "pendingRules"].forEach(k => Reflect.deleteProperty(old, k));
+    A.migrate(old); season(A, old);
+    ok(old.ruleVotes === null && old.rules.capAmount === A.CAP && old.phase === "off" && !old.ruleVote, "vote: an existing save migrates with default rules and votes off — no ballot");
+  },
+
+  // Lobbying: pushes sway the clubs, a campaign puts your rule on the next ballot, both cost.
+  ruleLobby(A){
+    section("Rule lobbying & campaigns");
+    const G = A.newGame({ seed: 61, mode: "pro", ruleVotes: true });
+    ok(A.voteInfluence(G) === 3, "lobby: a new career starts with 3 influence");
+    const rows = A.voteOfficeRows(G);
+    ok(rows.length >= 3 && rows.every(r => r.status === "ok" && r.n === 31 && r.need === 22), `lobby: the League office lists ${rows.length} pro rules, each with a forecast`);
+    const k = rows[0].k, k2 = rows[1].k;
+    ok(A.startCampaign(G, k, "inf") === null && A.voteInfluence(G) === 1, "lobby: pushing a rule costs 2 influence");
+    ok(A.startCampaign(G, k2, "inf") !== null, "lobby: only one campaign at a time");
+    A.withdrawCampaign(G);
+    ok(!G.voteCampaign && A.voteInfluence(G) === 3, "lobby: withdrawing refunds it");
+    ok(A.startCampaign(G, "nope", "inf") !== null, "lobby: an unknown rule is refused");
+    A.startCampaign(G, k, "inf");
+    season(A, G);
+    const V = G.ruleVote;
+    ok(V && V.items[0].k === k && V.items[0].mine === true && V.items[0].user === true, `lobby: the pushed rule (${k}) goes first on the ballot, with your yes`);
+    ok(!G.voteCampaign && A.voteInfluence(G) >= 3, "lobby: the campaign is spent and influence topped up");
+    const j = V.items.length > 1 ? 1 : 0, clone = () => JSON.parse(JSON.stringify(G)), tally = (g, i) => A.resolveRuleVote(g).items[i];
+    const base = tally(clone(), j);
+    G.voteInf = 10;
+    let e = null; for (let i = 0; i < 4; i++) e = e || A.lobbyBallot(G, j, 1, "inf");
+    ok(!e && G.ruleVote.items[j].lobby.n === 4 && A.voteInfluence(G) === 6, "lobby: four pushes cost four influence");
+    ok(A.lobbyBallot(G, j, 1, "inf") !== null && A.lobbyBallot(G, j, -1, "inf") !== null, "lobby: no more than four pushes, and only one direction");
+    const pushed = tally(clone(), j);
+    ok(pushed.yes > base.yes && pushed.lobby.n === 4, `lobby: lobbying moves votes (${base.yes} → ${pushed.yes} yes)`);
+    ok(A.lobbyBallot(G, j, 1, "cash") !== null && A.voteCashPrice(G) == null, "lobby: a pro club has no spare money to lobby with — influence only");
+    const G2 = A.newGame({ seed: 62, mode: "pro", ruleVotes: true }); season(A, G2);
+    const base2 = tally(JSON.parse(JSON.stringify(G2)), 0);
+    G2.voteInf = 10; for (let i = 0; i < 4; i++) A.lobbyBallot(G2, 0, -1, "inf");
+    const against = tally(G2, 0);
+    ok(against.yes < base2.yes || base2.yes === 0, `lobby: lobbying against moves votes the other way (${base2.yes} → ${against.yes})`);
+    // college: NIL money buys pushes
+    const C = A.newGame({ seed: 63, mode: "college", ruleVotes: true }); season(A, C);
+    ok(!!C.nil && A.voteCashPrice(C) === 100, "lobby: a college career lobbies with its NIL money ($100K a push)");
+    const left = C.nil.left; ok(A.lobbyBallot(C, 0, 1, "cash") === null && left - C.nil.left === 100, "lobby: a push comes out of the NIL pool");
+    C.nil.left = 0; C.ruleVote.items[0].lobby = null; ok(A.lobbyBallot(C, 0, 1, "cash") !== null, "lobby: no NIL money, no push");
+    // a campaign refunds when the rule can't go on that ballot
+    const G4 = A.newGame({ seed: 64, mode: "pro", ruleVotes: true });
+    A.startCampaign(G4, k, "inf"); G4.pendingRules = { [k]: 1 };
+    season(A, G4);
+    ok(!G4.voteCampaign && A.voteInfluence(G4) >= 3 && !(G4.ruleVote && G4.ruleVote.items.some(i => i.mine)), "lobby: a pushed rule that can't be proposed is refunded");
+    // the new rules are honoured: a NIL cap shrinks the collective, sudden death and safety rules play through a season
+    const N = A.newGame({ seed: 65, mode: "college" }); A.nilReset(N); const full = N.nil.budget;
+    N.rules.nilCap = 0.6; A.nilReset(N); ok(Math.abs(N.nil.budget - Math.round(full * 0.6)) <= 1, `rules: a 60% NIL cap shrinks the collective (${full} → ${N.nil.budget})`);
+    const S = A.newGame({ seed: 66, mode: "pro" }); S.rules.ot = "sudden"; S.rules.safety = true;
+    let serr = null; try { season(A, S); } catch (e) { serr = e; }
+    ok(!serr && S.phase === "off", "rules: a season plays through with sudden-death overtime and the safety rules", serr && serr.stack);
+  },
+
+  // Expansion: a passed proTeams vote adds two pro clubs at the season start, stocked by an expansion draft.
+  expansion(A){
+    section("League expansion");
+    const G = A.newGame({ seed: 71, mode: "pro", ruleVotes: true });
+    const row = A.voteOfficeRows(G).find(r => r.k === "proTeams");
+    ok(row && row.from === 32 && row.to === 34, `expansion: the League office offers it (${row ? row.title : "missing"})`);
+    season(A, G);
+    G.ruleVote = { season: G.year, items: [{ k: "proTeams", from: 32, to: 34, title: "Expand", user: true }] };
+    const d = A.RULE_BALLOT.find(b => b.k === "proTeams"), l = d.lean; d.lean = () => 5; A.resolveRuleVote(G); d.lean = l;
+    ok(G.pendingRules && G.pendingRules.proTeams === 34 && G.pro.length === 32, "expansion: a pass is staged; still 32 clubs until the new season");
+    let err = null; try { offseason(A, G); } catch (e) { err = e; }
+    ok(!err && G.phase === "reg" && G.pro.length === 34 && A.rules(G).proTeams === 34, `expansion: 34 clubs for ${G.year} (${G.pro.slice(32).map(t => t.city + " " + t.nick + " " + t.conf + "/" + t.div).join(", ")})`, err && err.stack);
+    const nw = G.pro.slice(32);
+    ok(nw.length === 2 && nw[0].conf !== nw[1].conf && nw.every(t => t.born === G.year), "expansion: one new club in each conference");
+    const sizes = A.PRO_CONFS.flatMap(c => ["East", "North", "South", "West"].map(dv => G.pro.filter(t => t.conf === c && t.div === dv).length));
+    ok(Math.max(...sizes) === 5 && Math.min(...sizes) === 4, `expansion: divisions of four and five (${sizes.join("/")})`);
+    const taken = Object.values(G.players).filter(p => p.tx.some(x => x[0] === G.year && /expansion draft/.test(x[1])));
+    const from = {}; taken.forEach(p => { const m = p.tx.find(x => /expansion draft/.test(x[1]))[1].match(/from the (.+?) by/); from[m[1]] = (from[m[1]] || 0) + 1; });
+    ok(taken.length >= 24 && Object.values(from).every(n => n === 1), `expansion: ${taken.length} players taken in the expansion draft, never two from one club`);
+    nw.forEach(t => {
+      const ros = A.rosterOf(G, t.id);
+      ok(A.POS.every(pos => ros.filter(p => p.pos === pos).length >= A.PRO_NEED[pos]), `expansion: ${t.abbr} has a full roster (${ros.length})`);
+      ok(A.payroll(G, t.id) <= A.capOf(G) + 1e-6, `expansion: ${t.abbr} is under the cap (${A.money(A.payroll(G, t.id))})`);
+    });
+    const top22 = id => { const r = A.rosterOf(G, id).map(p => p.ovr).sort((x, y) => y - x).slice(0, 22); return r.reduce((s, x) => s + x, 0) / r.length; };
+    const lg = G.pro.slice(0, 32).map(t => top22(t.id)).sort((x, y) => x - y);
+    ok(nw.every(t => top22(t.id) >= lg[0] - 4), `expansion: the new clubs start a little below the league (top-22 ovr ${nw.map(t => top22(t.id).toFixed(1)).join(", ")}; league ${lg[0].toFixed(1)}–${lg[31].toFixed(1)}, 4th-worst ${lg[3].toFixed(1)})`);
+    const reg = G.ps.filter(g => !g.post);
+    const games = G.pro.map(t => reg.filter(g => g.h === t.id || g.a === t.id).length);
+    ok(games.every(n => n === A.PRO_WEEKS), `expansion: every club plays ${A.PRO_WEEKS} games (${Math.min(...games)}–${Math.max(...games)})`);
+    const twice = G.pro.some(t => { const wk = reg.filter(g => g.h === t.id || g.a === t.id).map(g => g.w); return new Set(wk).size !== wk.length; });
+    ok(!twice, "expansion: nobody plays twice in a week");
+    const five = G.pro.find(t => G.pro.filter(x => x.conf === t.conf && x.div === t.div).length === 5);
+    ok(reg.filter(g => g.div && (g.h === five.id || g.a === five.id)).length === 8, `expansion: a club in a division of five plays its four rivals twice (${five.abbr})`);
+    let err2 = null; try { season(A, G); } catch (e) { err2 = e; }
+    ok(!err2 && G.phase === "off" && nw.every(t => t.w + t.l === A.PRO_WEEKS) && nw.reduce((s, t) => s + t.w, 0) >= 3, `expansion: a 34-club season plays through, and the new clubs win games (${nw.map(t => t.abbr + " " + t.w + "-" + t.l).join(", ")})`, err2 && err2.stack);
+    let err3 = null; try { offseason(A, G); } catch (e) { err3 = e; }
+    const h = G.hist[G.hist.length - 1];
+    ok(!err3 && G.pro.length === 34 && h.draft.length === 34 && h.draftAll.length >= 7 * 34, `expansion: the next draft has ${h.draftAll.length} picks and a 34-pick first round`, err3 && err3.stack);
+    const p35 = Object.values(G.players).find(p => p.draft && p.draft.y === G.year && p.draft.pk === 35);
+    ok(p35 && p35.draft.rd === 2 && A.PN(G) === 34 && A.PN(G, G.year - 2) === 32, "expansion: pick 35 is a second-rounder now; old drafts still count 32 a round");
+    ok(A.voteOfficeRows(G).find(r => r.k === "proTeams").to === 36, "expansion: the next vote would go to 36");
+    const C = A.newGame({ seed: 72, mode: "college", ruleVotes: true });
+    ok(!A.voteOfficeRows(C).some(r => r.k === "proTeams"), "expansion: college careers don't vote on the pro league's size");
   },
 };
 const A = load(), only = process.argv[2];

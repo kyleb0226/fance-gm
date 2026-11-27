@@ -28,7 +28,7 @@ function MainMenu({ onNew, onLoad }){
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10">
         <div className="text-[11px] tracking-[.5em] text-white/70 uppercase rise">Pocket GM</div>
         <div className="disp text-6xl sm:text-8xl text-white rise" style={{ textShadow: "0 6px 40px rgba(0,0,0,.7)", animationDelay: "80ms" }}>Football</div>
-        <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. A 32-team pro league. One career that can cross between them.</div>
+        <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. The 32 NFL clubs in the AFC and NFC. One career that can cross between them.</div>
         <div className="mt-7 w-full max-w-md space-y-2 rise" style={{ animationDelay: "240ms" }}>
           <button onClick={onNew} className="w-full rounded-xl py-3.5 font-black text-slate-950 text-lg bg-white hover:brightness-95 active:scale-[.98] transition-all">New career</button>
           {slots.map(s => (
@@ -66,7 +66,7 @@ function NewCareer({ onStart, onBack }){
         <div className="mt-3">
           {mode === "college" && <SubTabs tabs={CONF_ORDER.map(c => [c, CONFS[c].name])} value={cid} onChange={c => { setCid(c); setSel(STUBS.col.find(t => t.conf === c)); }} />}
           {mode === "college" ? <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">{STUBS.col.filter(t => t.conf === cid).map(tile)}</div>
-            : PRO_CONFS.map(c => <div key={c} className="mb-3"><div className="disp text-sm text-slate-300 mb-1.5">{c} Conference</div><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{STUBS.pro.filter(t => t.conf === c).map(tile)}</div></div>)}
+            : PRO_CONFS.map(c => <div key={c} className="mb-3"><div className="disp text-sm text-slate-300 mb-1.5">{c}</div><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{STUBS.pro.filter(t => t.conf === c).map(tile)}</div></div>)}
         </div>
       </div>
       <div className="fixed bottom-0 inset-x-0 z-20 p-3 flex justify-center" style={{ background: "linear-gradient(transparent, #070b14 45%)" }}><button disabled={busy} onClick={go} className="w-full max-w-md rounded-xl py-3.5 font-black text-lg active:scale-[.98] transition-all" style={{ background: sel.c1, color: inkOn(sel.c1), border: "2px solid " + sel.c2 }}>{busy ? "Building the football world…" : "Take over " + (sel.pro ? "the " + sel.nick : sel.name)}</button></div>
@@ -84,7 +84,7 @@ function App(){
   useEffect(() => { const t = G && screen === "play" ? userTeam(G) : null; document.documentElement.style.setProperty("--acc", t ? brightOf(t) : "#38bdf8"); });
 
   if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
-  if (screen === "new") return <NewCareer onBack={() => setScreen("menu")} onStart={o => { const g = newGame(o); enter(g); saveGame(g).catch(() => {}); }} />;
+  if (screen === "new") return <NewCareer onBack={() => setScreen("menu")} onStart={o => { const g = newGame(Object.assign({ ruleVotes: true }, o)); enter(g); saveGame(g).catch(() => {}); }} />;
 
   const step = () => { const had = !!G.awards.col; if (G.phase === "reg") simWeek(G); else advanceOff(G); return !had && !!G.awards.col; };
   const advance = () => { if (busy) return; setBusy("Simulating…"); setTimeout(() => { let show = false; try { show = step(); } catch (e) { console.error(e); toast("Something went wrong simulating: " + e.message); } setBusy(null); if (show) setCeremony(true); redraw(); save(); }, 30); };

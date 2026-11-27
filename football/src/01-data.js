@@ -102,17 +102,19 @@ const BOWLS = ["Citrus Bowl","Gator Bowl","Alamo Bowl","Holiday Bowl","Sun Bowl"
 const CFP_QF = ["Rose Bowl","Sugar Bowl","Fiesta Bowl","Peach Bowl"], CFP_SF = ["Orange Bowl","Cotton Bowl"];
 
 /* ----------------------------- pro league ----------------------------- */
-// Fictional league. city|nickname|abbr|colour|colour2
-const PRO_CONFS = ["Liberty","Frontier"], PRO_DIVS = ["East","North","South","West"];
+// The real NFL (2026): AFC and NFC, four divisions each. city|nickname|abbr|colour|colour2.
+// Row d: conference PRO_CONFS[d>>2], division PRO_DIVS[d%4]. The title game stays the
+// "Pocket Bowl". Old saves (Liberty / Frontier conferences, invented clubs) convert in realProTeams.
+const PRO_CONFS = ["AFC","NFC"], PRO_DIVS = ["East","North","South","West"];
 const PRO_DEFS = [
-  "New York|Knights|NYK|#1D3557|#E63946;Boston|Minutemen|BOS|#0B3D2E|#F1C40F;Philadelphia|Founders|PHI|#5B2A86|#C0C0C0;Washington|Monuments|WAS|#7B1E1E|#F2D0A4",
-  "Chicago|Blaze|CHI|#D62828|#F77F00;Detroit|Motors|DET|#1B4965|#BEE9E8;Cleveland|Ironmen|CLE|#3D2B1F|#FF6B00;Pittsburgh|Forge|PIT|#111111|#FFB703",
-  "Atlanta|Firebirds|ATL|#A4161A|#111111;Miami|Tide|MIA|#008E97|#FC4C02;Charlotte|Stingers|CLT|#0077B6|#111111;Nashville|Outlaws|NSH|#14213D|#FCA311",
-  "Dallas|Wranglers|DAL|#003566|#ADB5BD;Houston|Comets|HOU|#03045E|#E63946;Kansas City|Scouts|KC|#C1121F|#FFD60A;Denver|Summit|DEN|#FB5607|#023E8A",
-  "Brooklyn|Bridges|BKN|#222222|#E9ECEF;Baltimore|Admirals|BAL|#3C096C|#FFD166;Toronto|Huskies|TOR|#B5179E|#111111;Buffalo|Blizzard|BUF|#0353A4|#E63946",
-  "Minnesota|Loons|MIN|#4F2683|#FFC62F;Milwaukee|Brewmasters|MIL|#1B4332|#FFBA08;Indianapolis|Racers|IND|#003049|#EAEAEA;Cincinnati|Rivermen|CIN|#E85D04|#111111",
-  "New Orleans|Voodoo|NO|#2B2118|#D4AF37;Tampa Bay|Cannons|TB|#9D0208|#6C757D;Orlando|Orbit|ORL|#7209B7|#4CC9F0;Memphis|Kings|MEM|#1D3461|#D4AF37",
-  "Los Angeles|Stars|LA|#27187E|#FFD23F;San Francisco|Fog|SF|#8D0801|#BF9B30;Seattle|Sasquatch|SEA|#0B6E4F|#A8DADC;Las Vegas|Jackpots|LV|#111111|#C9A227",
+  "Buffalo|Bills|BUF|#00338D|#C60C30;Miami|Dolphins|MIA|#008E97|#FC4C02;New England|Patriots|NE|#002244|#C60C30;New York|Jets|NYJ|#125740|#FFFFFF",
+  "Baltimore|Ravens|BAL|#241773|#9E7C0C;Cincinnati|Bengals|CIN|#FB4F14|#000000;Cleveland|Browns|CLE|#311D00|#FF3C00;Pittsburgh|Steelers|PIT|#101820|#FFB612",
+  "Houston|Texans|HOU|#03202F|#A71930;Indianapolis|Colts|IND|#002C5F|#A2AAAD;Jacksonville|Jaguars|JAX|#006778|#D7A22A;Tennessee|Titans|TEN|#0C2340|#4B92DB",
+  "Denver|Broncos|DEN|#FB4F14|#002244;Kansas City|Chiefs|KC|#E31837|#FFB81C;Las Vegas|Raiders|LV|#000000|#A5ACAF;Los Angeles|Chargers|LAC|#0080C6|#FFC20E",
+  "Dallas|Cowboys|DAL|#003594|#869397;New York|Giants|NYG|#0B2265|#A71930;Philadelphia|Eagles|PHI|#004C54|#A5ACAF;Washington|Commanders|WAS|#5A1414|#FFB612",
+  "Chicago|Bears|CHI|#0B162A|#C83803;Detroit|Lions|DET|#0076B6|#B0B7BC;Green Bay|Packers|GB|#203731|#FFB612;Minnesota|Vikings|MIN|#4F2683|#FFC62F",
+  "Atlanta|Falcons|ATL|#A71930|#000000;Carolina|Panthers|CAR|#0085CA|#101820;New Orleans|Saints|NO|#101820|#D3BC8D;Tampa Bay|Buccaneers|TB|#D50A0A|#34302B",
+  "Arizona|Cardinals|ARI|#97233F|#000000;Los Angeles|Rams|LAR|#003594|#FFA300;San Francisco|49ers|SF|#AA0000|#B3995D;Seattle|Seahawks|SEA|#002244|#69BE28",
 ];
 const CAP = 255;            // $M salary cap
 const PRO_WEEKS = 17, COL_WEEKS = 14;

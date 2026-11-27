@@ -49,7 +49,7 @@ function PTable({ rows, cols, empty }){
 }
 function CapCard(){
   const G = useUI().G, pay = payroll(G, G.uid), top = rosterOf(G, G.uid).slice().sort((a, b) => b.c.amt - a.c.amt).slice(0, 12);
-  return <Card title="Salary cap" right={money(pay) + " of " + money(CAP)}><HBar v={pay} max={CAP} color={pay > CAP ? "#f87171" : "var(--acc)"} h={10} /><div className="text-xs text-slate-400 mt-1.5 mb-2">{capRoom(G, G.uid) >= 0 ? money(capRoom(G, G.uid)) + " of room" : money(-capRoom(G, G.uid)) + " over the cap"} · {rosterOf(G, G.uid).length} players under contract</div>
+  return <Card title="Salary cap" right={money(pay) + " of " + money(capOf(G))}><HBar v={pay} max={capOf(G)} color={pay > capOf(G) ? "#f87171" : "var(--acc)"} h={10} /><div className="text-xs text-slate-400 mt-1.5 mb-2">{capRoom(G, G.uid) >= 0 ? money(capRoom(G, G.uid)) + " of room" : money(-capRoom(G, G.uid)) + " over the cap"} · {rosterOf(G, G.uid).length} players under contract</div>
     <PTable rows={top} cols={[["Salary", p => money(p.c.amt)], ["Yrs", p => p.c.yrs]]} /></Card>;
 }
 function FreeAgentPanel(){
@@ -73,7 +73,7 @@ function DraftPanel(){
   const live = G.offStep === 3 && !d.done, mine = live && G.mode === "pro" && onClock(G) === G.uid, pk = d.pick + 1;
   const pool = d.pool.map(id => G.players[id]).filter(p => p && (f === "All" || p.pos === f)).slice(0, 60), log = d.log.slice().reverse();
   return (<div className="grid lg:grid-cols-5 gap-3">
-    <div className="lg:col-span-3"><Card title={d.done ? "Draft complete" : live ? `Round ${Math.ceil(pk / 32)} · Pick ${pk}` : "Draft board"} right={d.done ? d.log.length + " picks" : mine ? <span className="text-amber-300 font-bold">You're on the clock</span> : live ? tname(T(G, onClock(G))) + " on the clock" : "The draft starts at the next step"}>
+    <div className="lg:col-span-3"><Card title={d.done ? "Draft complete" : live ? `Round ${Math.ceil(pk / PN(G))} · Pick ${pk}` : "Draft board"} right={d.done ? d.log.length + " picks" : mine ? <span className="text-amber-300 font-bold">You're on the clock</span> : live ? tname(T(G, onClock(G))) + " on the clock" : "The draft starts at the next step"}>
       {mine && <div className="rounded-lg p-2.5 mb-2 text-xs bg-amber-400/10 text-amber-200 pulse">Pick a player below. The rest of the league picks until you're up again.</div>}
       {!d.done && <div><PosFilter value={f} onChange={setF} /><PTable rows={pool} empty="No prospects left at that position." cols={[["College", p => <TeamLink t={T(G, p.col)} />, 1], ["", p => mine ? <Btn small kind="pri" onClick={() => ui.act(G => { draftAssign(G, p); draftRun(G, false); })}>Draft</Btn> : null]]} /></div>}
       {d.done && <Empty>All seven rounds are in the books. Undrafted players have hit free agency.</Empty>}
@@ -116,13 +116,14 @@ function SeasonReview(){
 }
 function OfficeTab(){
   const ui = useUI(), G = ui.G, pro = G.mode === "pro", off = G.phase === "off", s = G.offStep;
-  const tabs = pro ? (off ? ["Re-sign", "Free agents", "Trades", "Draft", "Cap"] : ["Draft", "Trades", "Free agents", "Cap"]) : ["Recruiting", "Portal", "Draft", "Schedule", "Class ranks", "HS records"];
+  const tabs = pro ? (off ? ["Re-sign", "Free agents", "Trades", "Draft", "Cap"] : ["Draft", "Trades", "Free agents", "Cap"]).concat("Rules") : ["Recruiting", "Portal", "Draft", "Schedule", "Class ranks", "HS records", "Rules"];
   const start = pro ? (off ? ["Re-sign", "Re-sign", "Free agents", "Draft", "Free agents", "Cap"][s] : "Draft") : (off ? ["Recruiting", "Recruiting", "Recruiting", "Draft", "Recruiting", "Class ranks"][s] : "Draft");
   const [tab, setTab] = useState(start);
   const tips = pro ? ["Look back on the year, then advance to open contract talks.", "Re-sign the players you want to keep. Everyone else hits the market when you advance.", "Shop the free-agent market. The draft begins when you advance.", "The draft is live. Make your picks; advancing lets your scouts finish it for you.", "College Signing Day happens around the league. Free agents are still available.", "Camp opens. Advancing develops every player and starts the new season."]
     : ["Look back on the year. Recruiting is already open — spend your pitches any time before Signing Day.", "Pro teams are re-signing their own. Keep working the recruiting board.", "Pro free agency is under way. Keep working the recruiting board.", "The draft is in — see where your players went.", "Last call: Signing Day and portal decisions happen when you advance.", "Camp opens. Advancing develops every player and starts the new season."];
   return (<div className="space-y-3">
     {off && <div className="card p-3"><div className="flex gap-1.5 mb-2">{OFF_STEPS.map((x, i) => <div key={x} className="flex-1"><div className={cx("h-1.5 rounded-full", i < s ? "bg-acc" : i === s ? "bg-acc sheen" : "bg-slate-800")} /><div className={cx("text-[9px] sm:text-[10px] mt-1 truncate", i === s ? "text-slate-100 font-bold" : "text-slate-500")}>{x}</div></div>)}</div><div className="text-sm text-slate-300">{tips[s]}</div></div>}
+    {off && <RuleVoteCard />}
     {off && s === 0 && <SeasonReview />}
     {off && s === 5 && <CampCard />}
     <SubTabs tabs={tabs} value={tab} onChange={setTab} />
@@ -136,6 +137,7 @@ function OfficeTab(){
     {tab === "Class ranks" && <ClassRanks />}
     {tab === "HS records" && <HsRecords />}
     {tab === "Schedule" && <SchedulePicker />}
+    {tab === "Rules" && <RulesPanel />}
   </div>);
 }
 

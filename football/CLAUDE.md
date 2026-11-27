@@ -1,6 +1,6 @@
 # Pocket GM — Football
 
-College (138 FBS programs, real 2026 conferences) + a fictional 32-team pro league in one world.
+College (138 FBS programs, real 2026 conferences) + the real 32-team NFL (AFC / NFC) in one world; players are fictional.
 Play as a college head coach or a pro GM. Started Nov 2026.
 
 ## Layout — edit `src/`, never `index.html`
@@ -21,6 +21,8 @@ filename order (the game still ships as one file like the other Pocket GM games)
 | `06b-scouting` | traits, interviews, recruit priorities/interest, FA interest, combine, `mockDraft`, `teamNeeds` |
 | `10b-ui-viz` | big visuals: `CareerArc`, `RadarVs`, `PollRace`, `HeismanRace`, `BracketTree`, `Timeline`, `RecruitMap`, `FieldDepth`, `DraftNight`, `CapCharts`, `TradePanel` |
 | `11c-ui-more` | `GameDay`, `LiveCalls`, `StaffTab`, `MedReport`, `RedshirtCard`, `NilBar`, `IncomingOffers`, `CombineBoard`, `AllStarCard`, `WhatIf`, `GreatestTeams`, `CompareCard`, `SeasonCardBtn` |
+| `05f-rules` | the rule book (`RULES_DEFAULT`, `capOf`, `deadlineWk`, `draftLottery`) + league rule votes |
+| `11e-ui-rules` | `RuleVoteCard`, `RulesPanel`, vote results/history |
 | `07-save` | slots: localStorage `pgfootball_slots` + IndexedDB `pgfootball_db` |
 | `08`–`12` | UI: building blocks, pages, tabs, office/stories/history, draft centre, app shell |
 
@@ -55,3 +57,78 @@ pro rosters shrinking, prestige pinning at 99, RB-only Heismans.
 - Championship rings are derived (`ringsOf`), not saved, except `p.rg` for pros with no games that year.
 - Pro talent is held steady by `toProScale` (`PRO_SCALE` in 05-offseason): a college star becomes a mid-70s rookie and gets a fresh pro ceiling (QBs lower and more boom-or-bust). College potential runs 90+ for most prospects, so never carry it straight over — that made the league better every year (30 of 32 starting QBs 85+ by year 8). World-gen starting QBs are wider than other starters (80 ± 6.5). Check any change with a 15–20 year sim: starting QBs at 85+ should stay roughly 5–15.
 - `rerateProLeague` (one-time, `G.proFix`) re-rated older saves onto `PRO_REF` (per-position percentiles of a fresh league). If world gen changes, regenerate `PRO_REF` from new worlds.
+
+## League rule votes (2026-11, all four games)
+
+Once per offseason the league puts one to three proposed rule changes to a vote of the clubs
+(Kyle remembered this from FIFA 13/14 mobile's manager mode). Same names, wording and placement in
+all four games.
+
+- **Engine** (`openRuleVote`, `castRuleVote`, `resolveRuleVote`, `ballotCandidates`, `voteCtx`,
+  `RULE_BALLOT`, `VOTE_PASS` = 2/3). The top of `beginOffseason` opens the ballot; `advanceOff` step 5 (before `G.year++`) resolves it if the user
+  never voted (user = abstain). Each `RULE_BALLOT` item is a REAL rule the engine honours, with
+  `propose(from, G)` → `{to, title, blurb}` and `lean(club, to, from)`. `voteCtx` gives each club
+  `str` (last season's record, 0–1 percentile), `rich` (money percentile) and `trad` (a fixed
+  per-club traditionalist streak); a club votes yes when `lean + mood + noise - 0.08 > 0`, `mood`
+  being one league-wide swing per item. Two-thirds of ALL voting clubs passes.
+- **A pass is staged, never live**: `voteStage` writes `G.pendingRules`, and the game's own
+  `applyPendingRules` promotes it when the next season starts — for every rule, structural or not.
+- An item isn't proposed if it was on last offseason's ballot or the commissioner already staged it.
+- Votes use their own hash-seeded stream (`voteRand(voteHash(G.voteSalt, season, n))`), never the
+  main RNG.
+- **State**: `G.ruleVote` (open ballot), `G.voteHistory` (every result; club-by-club `votes` kept for
+  the newest `VOTE_KEEP_DETAIL` = 12 seasons), `G.ruleVotes` (true = on; null = an old save that
+  never chose = off, and the offseason card offers "Turn on / No thanks"). `newGame` defaults it OFF
+  so harness/lab callers keep their baselines; the new-career screen passes `ruleVotes: true`.
+- **UI**: `RuleVoteCard` at the top of the offseason screen (ballot with Yes/No/Abstain → "Cast your
+  ballot", then results with a two-thirds tally bar and "How the clubs voted" roll call, plus "Past
+  votes"); Office → Rules (`RulesPanel`) shows the rule book, anything staged, the switch and past votes.
+- **Ballot here**: football had no rule book, so `05f-rules.js` adds one (`RULES_DEFAULT`, `rules`, `ruleValue`, `setRule` = always staged, `applyPendingRules` at the top of `startSeason`; defaults = the old behaviour). Pro careers: the 32 clubs vote on `capAmount` (was `CAP`; read via `capOf(G)`), `deadline` (was `TRADE_DEADLINE`; read via `deadlineWk(G)`), `draftLottery` (round 1 only, via `applyPickOwn`'s new `r1` argument). College careers: the 138 FBS programs vote on `confTitle` (off = `crownByStandings`), `cfpAuto` (auto bids for conference champions) and `bowlWins`. UI in `11e-ui-rules.js`.
+- Harness: `ruleVote` check.
+
+### Lobbying, campaigns and the League office (Nov 2026)
+
+- **Influence** (`G.voteInf`, start 3, max 10): +2 every offseason, +1 more after a strong season
+  (`voteGainInfluence`, inside `openRuleVote`). **Money** is the second currency; each game says what a
+  push costs through `voteCashPrice` / `voteCashHave` / `voteCashPay` / `voteCashText` (pro clubs have no spare money so pushes there cost influence only; a college career spends its NIL collective, $100K a push).
+- **Lobby** an open ballot item (`lobbyBallot(G, j, dir, how)`): each push moves every AI club's lean by
+  `VOTE_PUSH` = 0.10 toward yes (dir 1) or no (dir -1), up to `VOTE_PUSH_MAX` = 4 pushes, one direction per
+  item. Stored in `item.lobby`; `voteLobbyBias(it)` is added in `resolveRuleVote`. UI: `LobbyRow` inside
+  `RuleVoteCard`.
+- **Campaign** (`startCampaign(G, k, how)`, costs `VOTE_CAMPAIGN_COST` = 2 pushes): the rule goes FIRST on the
+  next offseason's ballot (`G.voteCampaign`, taken by `voteTakeCampaign` in `openRuleVote`) with the user's yes
+  pre-cast. If it can't be proposed by then (already staged, or it was on the previous ballot) the cost is
+  refunded. `withdrawCampaign` refunds too. One campaign at a time.
+- **League office** (Office → Rules, under the rule book): every ballot rule with what it changes, how many other clubs lean yes today
+  (`voteOfficeRows`, no noise), a "Would pass / Close / Uphill / Long shot" verdict, the push buttons, and past votes.
+- None of this touches the main RNG or exists unless the user uses it.
+- **New ballot items this round**: college `nilCap` (NIL collective budget × 0.6; `nilReset` reads `rules(G).nilCap`), both modes `ot` (classic / first score wins, in `simGame`) and `safety` (injury rate × 0.6, in `simGame`). Football has no club budgets, so no revenue sharing.
+- **Expansion** (a ballot item) is in hockey (`leagueSize`), pro football (`proTeams`) and baseball (`leagueSize`,
+  30 → 32 with a realignment into 8 divisions of 4; needed the team-id layout 2 migration). Soccer has none: its
+  pyramids are fixed real-league sizes.
+- **Not done**: hockey 3-points-for-a-regulation-win, playoff-field-size votes in hockey/pro
+  football (football already had a franchise tag, `tagPlayer`), baseball shift/pitch-clock rules, soccer squad-cap/homegrown quotas (nothing in the engine reads them),
+  vote memory in trade talks.
+
+### Expansion (`proTeams`, Nov 2026)
+Pro careers only (a ballot item; 32 → 34 → 36, `PRO_EXP_MAX`). `expandPro(G)` runs in `startSeason` right after
+`applyPendingRules`. Two clubs from `PRO_EXPANSION` (St. Louis, San Diego, …), one per conference, into the
+smallest division, so divisions become 4 and 5.
+- **Expansion draft**: each club keeps its best `PRO_EXP_KEEP` (40) by `playerVal`, rookies and injured exempt, loses at
+  most one. Then free agents at short positions, then `makePlayer` fill to `PRO_NEED`, sized to the league's 20th-percentile
+  top-22 (`lvl`) so the new clubs land near the bottom (measured 3-14 to 8-9 in year one), then trimmed under `capOf`.
+- **Schedule**: 32 clubs in divisions of four keep the old code path exactly; anything else uses `proDivRounds` (circle
+  method per division, a double round robin, free clubs that round get a cross-division game) and then the old filler.
+- **`PN(G)`** replaced every hard-coded 32 in draft-round maths (`draftAssign`, `draftAI`, `teamPicks`, `pickRound(i, n)`,
+  comp-pick boundary `7 * PN(G)`, mock draft, draft UI labels). `PN(G, y)` reads `G.proExp` so an old draft's rounds
+  still divide by the size that year.
+- Harness: `expansion` check.
+
+## Real pro teams (Nov 2026)
+- `PRO_DEFS` are the real NFL clubs with real colours; `PRO_CONFS` = AFC / NFC (also the keys of
+  `G.pp.seeds` and the Pro Bowl). The title game stays the "Pocket Bowl". `PRO_EXPANSION` cities have
+  no NFL club (St. Louis, San Antonio, San Diego, Orlando, Portland, Sacramento) under real spring-league
+  / historic names.
+- Old saves: `realProTeams` (start of `migrate`, guarded by `G.proV` = `PRO_V`) gives each original slot
+  its real club, renames the Liberty / Frontier keys and conference phrases (not the Liberty Flames or
+  the Liberty Bowl), and rewrites old names kept as text. Harness: `realPro` check.

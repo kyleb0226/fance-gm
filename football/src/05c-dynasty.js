@@ -67,7 +67,7 @@ function staffOffseason(G){
 }
 
 /* ----------------------------- NIL (college) ----------------------------- */
-function nilReset(G){ const t = userTeam(G); if (t.pro) { G.nil = null; return; } const b = round(700 + t.prestige * 42 + ((t.hist[t.hist.length - 1] || { w: 6 }).w) * 70 + ((G.fac || {}).recruit || 0) * 250 + ((G.fans == null ? 55 : G.fans) - 50) * 18); G.nil = { budget: b, left: b, deals: {} }; }
+function nilReset(G){ const t = userTeam(G); if (t.pro) { G.nil = null; return; } const b = round(rules(G).nilCap * (700 + t.prestige * 42 + ((t.hist[t.hist.length - 1] || { w: 6 }).w) * 70 + ((G.fac || {}).recruit || 0) * 250 + ((G.fans == null ? 55 : G.fans) - 50) * 18)); G.nil = { budget: b, left: b, deals: {} }; }
 const nilPull = (p, amt) => amt ? 6.5 * Math.log2(1 + amt / 100) / (1 + Math.max(0, (p.stars || 3) - 3) * .2) : 0;
 // Once you clearly lead for a recruit he commits, and a commitment holds: no more money or pitches needed.
 function checkCommit(G, p){
@@ -142,14 +142,14 @@ function realignment(G){
 function deadlineOffers(G){
   if (G.mode !== "pro" || !tradeOpen(G)) { G.offers = []; return; }
   G.offers = (G.offers || []).filter(o => o.w >= G.week && G.players[o.pid] && G.players[o.pid].tid === G.uid);
-  const mine = rosterOf(G, G.uid).filter(p => p.c && p.pos !== "K" && p.pos !== "P" && playerVal(p) >= 4), near = TRADE_DEADLINE - G.week;
+  const mine = rosterOf(G, G.uid).filter(p => p.c && p.pos !== "K" && p.pos !== "P" && playerVal(p) >= 4), near = deadlineWk(G) - G.week;
   shuffle(G.pro.filter(t => t.id !== G.uid && winPct(t) >= .45)).slice(0, near <= 1 ? 4 : 2).forEach(t => {
     const d = depthChart(G, t.id), want = mine.filter(p => (d[p.pos][STARTERS[p.pos] - 1] || { ovr: 0 }).ovr < p.ovr - 2 && capRoom(G, t.id) >= p.c.amt && !G.offers.some(o => o.pid === p.id && o.tid === t.id)).sort((a, b) => playerVal(b) - playerVal(a)).slice(0, 4), p = want.length ? pick(want) : null;
     if (!p || G.offers.length >= 5) return;
     const target = playerVal(p) * (.82 + _rng() * .32), picks = teamPicks(G, t.id).sort((a, b) => b.v - a.v), get = []; let v = 0;
     for (const a of picks) { if (get.length < 3 && v + a.v <= target) { get.push({ rd: a.rd, orig: a.orig, label: a.label, v: a.v }); v += a.v; } }
     if (!get.length || v < playerVal(p) * .6) return;
-    G.offers.push({ id: ++G.gid, tid: t.id, pid: p.id, get, v: +v.toFixed(1), w: Math.min(TRADE_DEADLINE, G.week + 2) });
+    G.offers.push({ id: ++G.gid, tid: t.id, pid: p.id, get, v: +v.toFixed(1), w: Math.min(deadlineWk(G), G.week + 2) });
     news(G, `TRADE CALL: the ${t.nick} offer ${get.map(a => a.label.replace(/ \(via.*/, "")).join(" + ")} for ${p.pos} ${pname(p)}.`, "fa", t.id);
   });
   if (chance(.6)) { const star = pick(proPlayers(G).filter(p => p.ovr >= 86 && p.age >= 28 && !isUser(G, p.tid) && winPct(T(G, p.tid)) < .4).slice(0, 12)); if (star) news(G, `RUMOUR: the ${T(G, star.tid).nick} are listening on ${star.pos} ${pname(star)} as the deadline nears.`, "fa", star.tid); }
@@ -204,7 +204,7 @@ function draftClassReview(G, y){
   const log = h.draftAll || h.draft, rows = log.map(r => { const p = G.players[r[2]], pro = p ? careerTotals(p, "P") : {};
     if (p) STAT_KEYS.concat(["g"]).forEach(k => { if (p.st && p.st[k] && p.exp != null) pro[k] = (pro[k] || 0) + p.st[k]; });
     const ovh = p && p.ovh ? p.ovh.find(o => o[0] >= y - 1) : null, o0 = r[7] != null ? r[7] : ovh ? ovh[1] : null;
-    return { pk: r[0], rd: Math.ceil(r[0] / 32), tid: r[1], pid: r[2], name: r[3], pos: r[4], col: r[5], cons: r[6] || null, o0, stars: r[8] || (p && p.stars) || 0, p, now: p ? seen(G, p).ovr : null, pro, aw: p ? p.aw.filter(a => a[0] >= y).length : 0, rings: p ? ringsOf(G, p).length : 0, gone: !p, ret: p ? p.ret : null, curTid: p ? p.tid : null }; });
+    return { pk: r[0], rd: Math.ceil(r[0] / PN(G, y - 1)), tid: r[1], pid: r[2], name: r[3], pos: r[4], col: r[5], cons: r[6] || null, o0, stars: r[8] || (p && p.stars) || 0, p, now: p ? seen(G, p).ovr : null, pro, aw: p ? p.aw.filter(a => a[0] >= y).length : 0, rings: p ? ringsOf(G, p).length : 0, gone: !p, ret: p ? p.ret : null, curTid: p ? p.tid : null }; });
   const live = rows.filter(r => r.now != null).sort((a, b) => b.now - a.now); live.forEach((r, i) => (r.nowRank = i + 1));
   rows.forEach(r => { if (r.nowRank) r.v = (r.pk - r.nowRank) / Math.sqrt(r.pk + 8); });
   const vs = rows.filter(r => r.v != null).sort((a, b) => b.v - a.v), nS = Math.round(vs.length * .06); vs.slice(0, nS).forEach(r => { if (r.v >= 1.5) r.tag = "STEAL"; });

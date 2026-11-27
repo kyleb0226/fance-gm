@@ -94,7 +94,7 @@ function compPicks(G){
   const net = G.faNet || {}; G.faNet = {};
   return G.pro.map(t => [t.id, net[t.id] || 0]).filter(x => x[1] <= -10).sort((a, b) => a[1] - b[1]).slice(0, 8).map(x => x[0]);
 }
-const pickRound = i => i >= 224 ? "Comp" : "Rd " + Math.ceil((i + 1) / 32);
+const pickRound = (i, n = 32) => i >= 7 * n ? "Comp" : "Rd " + Math.ceil((i + 1) / n);
 
 /* ----------------------------- fans and owner ----------------------------- */
 function fanWeek(G, w){

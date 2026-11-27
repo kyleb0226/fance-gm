@@ -191,7 +191,7 @@ function DraftNight(){
         <div className="relative flex items-center gap-4">
           <div className="pop"><Helmet t={t} size={72} /></div>
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] uppercase tracking-[.3em] fade-in" style={{ color: "#ffffffcc" }}>Round {Math.ceil(r[0] / 32)} · Pick {r[0]} · {t.city} {t.nick}{mine ? " · your pick" : myGuy ? " · your player" : ""}</div>
+            <div className="text-[10px] uppercase tracking-[.3em] fade-in" style={{ color: "#ffffffcc" }}>Round {Math.ceil(r[0] / PN(G))} · Pick {r[0]} · {t.city} {t.nick}{mine ? " · your pick" : myGuy ? " · your player" : ""}</div>
             <div className="text-[11px] tracking-[.35em] uppercase text-amber-300 font-bold mt-1 rise">The pick is in</div>
             <div className="disp text-3xl sm:text-4xl truncate rise" style={{ animationDelay: "350ms" }}><PLink pid={r[2]} name={r[3]} /></div>
             <div className="flex items-center gap-2 text-xs text-slate-200 mt-1 rise" style={{ animationDelay: "550ms" }}><span className="px-1.5 py-0.5 rounded bg-black/40 font-bold">{r[4]}</span>{ct && <span className="inline-flex items-center gap-1"><Badge t={ct} size={14} />{ct.name}</span>}{p && <span className="text-slate-300">· rookie rating <b className="text-white">{p.ovr}</b>, ceiling <b className="text-white">{p.pot}</b></span>}</div>
@@ -215,16 +215,16 @@ function DraftNight(){
 const GRP_COL = { QB: "#f87171", RB: "#fb923c", WR: "#facc15", TE: "#a3e635", OL: "#34d399", DL: "#22d3ee", LB: "#60a5fa", DB: "#a78bfa", KP: "#94a3b8" };
 function CapCharts({ tid }){
   const G = useUI().G, ros = rosterOf(G, tid).filter(p => p.c), grp = {}; ros.forEach(p => { const g = GROUP(p.pos); (grp[g] || (grp[g] = { $: 0, n: 0 })); grp[g].$ += p.c.amt; grp[g].n++; });
-  const pay = sum(ros, p => p.c.amt), keys = Object.keys(GRP_COL).filter(g => grp[g]), scale = Math.max(CAP, pay);
-  const yrs = [0, 1, 2, 3, 4].map(k => ({ y: G.year + k, $: sum(ros.filter(p => p.c.yrs > k), p => p.c.amt), out: ros.filter(p => p.c.yrs === k + 1) })), ymax = Math.max(CAP, ...yrs.map(x => x.$));
+  const pay = sum(ros, p => p.c.amt), keys = Object.keys(GRP_COL).filter(g => grp[g]), scale = Math.max(capOf(G), pay);
+  const yrs = [0, 1, 2, 3, 4].map(k => ({ y: G.year + k, $: sum(ros.filter(p => p.c.yrs > k), p => p.c.amt), out: ros.filter(p => p.c.yrs === k + 1) })), ymax = Math.max(capOf(G), ...yrs.map(x => x.$));
   const ages = {}; ros.forEach(p => { const a = clamp(p.age, 21, 35); (ages[a] || (ages[a] = [])).push(p); }); const amax = Math.max(1, ...Object.values(ages).map(a => a.length)), avgAge = ros.length ? (sum(ros, p => p.age) / ros.length).toFixed(1) : "—";
   return (<div className="grid md:grid-cols-2 gap-3">
-    <Card title="Where the cap goes" right={money(pay) + " of " + money(CAP)} className="md:col-span-2">
+    <Card title="Where the cap goes" right={money(pay) + " of " + money(capOf(G))} className="md:col-span-2">
       <div className="flex h-7 rounded-lg overflow-hidden bg-slate-800">{keys.map(g => <div key={g} className="grow h-full flex items-center justify-center text-[9px] font-black text-slate-950" style={{ width: grp[g].$ / scale * 100 + "%", background: GRP_COL[g] }} title={`${g}: ${money(grp[g].$)}`}>{grp[g].$ / scale > .06 ? g : ""}</div>)}</div>
       <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5 mt-2">{keys.map(g => <div key={g} className="text-center"><div className="text-[10px] font-bold" style={{ color: GRP_COL[g] }}>{g}</div><div className="text-xs font-bold tnum">{money(grp[g].$)}</div><div className="text-[9px] text-slate-500">{grp[g].n} players · {round(grp[g].$ / Math.max(1, pay) * 100)}%</div></div>)}</div>
     </Card>
     <Card title="Money already committed" right="by season">
-      <div className="flex items-end gap-2 h-32 relative"><div className="absolute left-0 right-0 border-t border-dashed border-rose-400/60 text-[8px] text-rose-300" style={{ bottom: CAP / ymax * 84 + "%" }}>cap</div>
+      <div className="flex items-end gap-2 h-32 relative"><div className="absolute left-0 right-0 border-t border-dashed border-rose-400/60 text-[8px] text-rose-300" style={{ bottom: capOf(G) / ymax * 84 + "%" }}>cap</div>
         {yrs.map((x, i) => <div key={x.y} className="flex-1 h-full flex flex-col justify-end items-center"><div className="text-[9px] tnum text-slate-300 mb-0.5">{money(x.$)}</div><div className="w-full rounded-t growY" style={{ height: Math.max(1, x.$ / ymax * 84) + "%", background: i === 0 ? "var(--acc)" : "color-mix(in srgb, var(--acc) " + (70 - i * 13) + "%, #1c2742)", animationDelay: i * 60 + "ms" }} /></div>)}</div>
       <div className="flex gap-2 mt-1">{yrs.map(x => <div key={x.y} className="flex-1 text-center"><div className="text-[10px] text-slate-400">'{String(x.y).slice(2)}</div><div className="text-[9px] text-slate-500" title={x.out.map(p => p.pos + " " + pname(p)).join(", ")}>{x.out.length} expire</div></div>)}</div>
       {yrs[0].out.length > 0 && <div className="text-[11px] text-slate-400 mt-2">Up after this season: {yrs[0].out.sort((a, b) => b.ovr - a.ovr).slice(0, 6).map((p, i) => <span key={p.id}>{i ? ", " : ""}<PLink p={p} /> <span className="text-slate-500">{p.pos} {p.ovr}</span></span>)}{yrs[0].out.length > 6 ? "…" : ""}</div>}
@@ -260,9 +260,9 @@ function TradePanel(){
   const names = xs => xs.map(a => a.p ? `${a.p.pos} ${pname(a.p)} (${a.p.ovr}, age ${a.p.age})` : a.label).join(", ") || "—";
   return (<div className="space-y-3">
     <IncomingOffers />
-    {!open && <div className="card p-3 text-sm text-amber-200 bg-amber-400/5">{G.phase === "reg" ? `The trade deadline (week ${TRADE_DEADLINE}) has passed. Trading reopens in the offseason.` : "Trading reopens when the new season starts."}</div>}
+    {!open && <div className="card p-3 text-sm text-amber-200 bg-amber-400/5">{G.phase === "reg" ? `The trade deadline (week ${deadlineWk(G)}) has passed. Trading reopens in the offseason.` : "Trading reopens when the new season starts."}</div>}
     {open && <div className="card p-3">
-      <div className="flex items-center gap-3 flex-wrap"><div className="text-sm">Trade with</div><Sel value={tid} onChange={v => { setTid(v == null ? others[0].id : v); setGet([]); }}>{others.map(x => <option key={x.id} value={x.id}>{tname(x)} ({x.w}–{x.l})</option>)}</Sel><div className="text-[11px] text-slate-400 ml-auto">{G.phase === "reg" ? `Deadline: week ${TRADE_DEADLINE}` : "Open until the draft ends"}</div></div>
+      <div className="flex items-center gap-3 flex-wrap"><div className="text-sm">Trade with</div><Sel value={tid} onChange={v => { setTid(v == null ? others[0].id : v); setGet([]); }}>{others.map(x => <option key={x.id} value={x.id}>{tname(x)} ({x.w}–{x.l})</option>)}</Sel><div className="text-[11px] text-slate-400 ml-auto">{G.phase === "reg" ? `Deadline: week ${deadlineWk(G)}` : "Open until the draft ends"}</div></div>
       <div className="grid sm:grid-cols-2 gap-3 mt-3 text-xs"><div><div className="text-[10px] uppercase tracking-widest text-slate-500">You send</div><div className="text-slate-200 mt-0.5">{names(gv)}</div></div><div><div className="text-[10px] uppercase tracking-widest text-slate-500">You get</div><div className="text-slate-200 mt-0.5">{names(gt)}</div></div></div>
       <div className="mt-3"><div className="flex justify-between text-[11px] mb-1"><span className="font-bold" style={{ color: mood[1] }}>{mood[0]}</span><span className="text-slate-500 tnum">their view: getting {ev.inV} · giving {ev.outV}</span></div>
         <div className="relative h-2.5 rounded-full bg-slate-800 overflow-hidden"><div className="h-full rounded-full" style={{ width: clamp(ev.ratio * 50, 0, 100) + "%", background: mood[1], transition: "width .4s, background .4s" }} /><div className="absolute inset-y-0 left-1/2 w-0.5 bg-white/70" /></div></div>

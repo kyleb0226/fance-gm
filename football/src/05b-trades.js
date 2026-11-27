@@ -4,13 +4,13 @@
    ========================================================================= */
 const TRADE_DEADLINE = 9;   // last pro week a trade can be made
 // Next draft's picks that have changed hands: "round-originalTeam" -> owner.
-function applyPickOwn(G, order, keep){
+function applyPickOwn(G, order, keep, r1){   // r1: a round-1 order of its own (the draft lottery)
   const own = G.pickOwn || {}, out = [];
-  for (let r = 1; r <= 7; r++) order.forEach(o => out.push(own[r + "-" + o] != null ? own[r + "-" + o] : o));
+  for (let r = 1; r <= 7; r++) (r === 1 && r1 ? r1 : order).forEach(o => out.push(own[r + "-" + o] != null ? own[r + "-" + o] : o));
   if (!keep) G.pickOwn = {};
   return out;
 }
-const tradeOpen = G => G.phase === "off" ? G.offStep <= 3 && !(G.draft && G.draft.done) : G.week <= TRADE_DEADLINE;
+const tradeOpen = G => G.phase === "off" ? G.offStep <= 3 && !(G.draft && G.draft.done) : G.week <= deadlineWk(G);
 const pickVal = pk => 62 * Math.pow(.972, pk - 1) + 1.2;
 function playerVal(p){
   if (!p || p.pos === "K" || p.pos === "P") return p ? Math.max(.3, (p.ovr - 70) * .12) : 0;
@@ -21,10 +21,10 @@ function playerVal(p){
 // Every pick a team holds in the next draft: live slots once the board is set, otherwise projected.
 function teamPicks(G, tid){
   const d = G.draft;
-  if (d && !d.done) { const o = []; for (let i = d.pick; i < d.order.length; i++) if (d.order[i] === tid) o.push({ k: "s", i, rd: Math.ceil((i + 1) / 32), pk: i + 1, v: +pickVal(i + 1).toFixed(1), label: `${pickRound(i)} · No. ${i + 1}` }); return o; }
+  if (d && !d.done) { const o = []; for (let i = d.pick; i < d.order.length; i++) if (d.order[i] === tid) o.push({ k: "s", i, rd: Math.ceil((i + 1) / PN(G)), pk: i + 1, v: +pickVal(i + 1).toFixed(1), label: `${pickRound(i, PN(G))} · No. ${i + 1}` }); return o; }
   if (G.phase === "off") return [];
   const base = G.pro.slice().sort((a, b) => winPct(a) - winPct(b) || (a.pf - a.pa) - (b.pf - b.pa)).map(t => t.id), own = G.pickOwn || {}, o = [];
-  for (let r = 1; r <= 7; r++) base.forEach((orig, j) => { const holder = own[r + "-" + orig] != null ? own[r + "-" + orig] : orig; if (holder === tid) { const pk = (r - 1) * 32 + j + 1; o.push({ k: "f", rd: r, orig, pk, v: +(pickVal(pk) * .92).toFixed(1), label: `${G.year + 1} Rd ${r}` + (orig !== tid ? ` (via ${T(G, orig).abbr})` : "") }); } });
+  for (let r = 1; r <= 7; r++) base.forEach((orig, j) => { const holder = own[r + "-" + orig] != null ? own[r + "-" + orig] : orig; if (holder === tid) { const pk = (r - 1) * base.length + j + 1; o.push({ k: "f", rd: r, orig, pk, v: +(pickVal(pk) * .92).toFixed(1), label: `${G.year + 1} Rd ${r}` + (orig !== tid ? ` (via ${T(G, orig).abbr})` : "") }); } });
   return o;
 }
 const assetVal = a => a.p ? playerVal(a.p) : a.v;
