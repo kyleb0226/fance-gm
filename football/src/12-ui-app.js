@@ -75,12 +75,12 @@ function NewCareer({ onStart, onBack }){
 }
 
 function App(){
-  const [screen, setScreen] = useState("menu"), gref = useRef(null), [, bump] = useState(0), [tab, setTab] = useState("Home"), [stack, setStack] = useState([]);
+  const [screen, setScreen] = useState("menu"), gref = useRef(null), [, bump] = useState(0), [tab, setTab] = useState("Home"), [stack, setStack] = useState([]), [talks, setTalks] = useState(null);
   const [ceremony, setCeremony] = useState(false), [busy, setBusy] = useState(null), [toastMsg, setToastMsg] = useState(null), [menu, setMenu] = useState(false), saveT = useRef(null), toastT = useRef(null);
   const G = gref.current, redraw = () => bump(x => x + 1);
   const toast = m => { setToastMsg(m); clearTimeout(toastT.current); toastT.current = setTimeout(() => setToastMsg(null), 3200); };
   const save = () => { clearTimeout(saveT.current); saveT.current = setTimeout(() => { if (gref.current) saveGame(gref.current).catch(() => toast("Couldn't save — storage may be full.")); }, 400); };
-  const enter = g => { gref.current = g; setTab("Home"); setStack([]); setCeremony(false); setScreen("play"); window.scrollTo(0, 0); };
+  const enter = g => { gref.current = g; setTab("Home"); setStack([]); setTalks(null); setCeremony(false); setScreen("play"); window.scrollTo(0, 0); };
   useEffect(() => { const t = G && screen === "play" ? userTeam(G) : null; document.documentElement.style.setProperty("--acc", t ? brightOf(t) : "#38bdf8"); });
 
   if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
@@ -92,8 +92,10 @@ function App(){
   const simTo = until => { if (busy) return; setMenu(false); let n = 0; const tick = () => { let show = false, stop = false; try { show = step(); } catch (e) { console.error(e); toast("Something went wrong simulating: " + e.message); stop = true; }
     n++; stop = stop || show || n > 40 || until(G); setBusy(stop ? null : (G.phase === "reg" ? weekName(G.week) : OFF_STEPS[G.offStep]) + "…"); redraw(); if (stop) { if (show) setCeremony(true); save(); } else setTimeout(tick, 20); };
     setBusy("Simulating…"); setTimeout(tick, 30); };
-  const ui = { G, act: fn => { fn(G); redraw(); save(); }, go: setTab, toast, setCeremony, openPlayer: id => setStack(s => [...s, ["p", id]]), openTeam: id => setStack(s => [...s, ["t", id]]), openGame: id => setStack(s => [...s, ["g", id]]), openInterview: id => setStack(s => [...s, ["i", id]]) };
+  const ui = { G, act: fn => { fn(G); redraw(); save(); }, go: setTab, toast, setCeremony, openPlayer: id => setStack(s => [...s, ["p", id]]), openTeam: id => setStack(s => [...s, ["t", id]]), openGame: id => setStack(s => [...s, ["g", id]]), openInterview: id => setStack(s => [...s, ["i", id]]), openTalks: setTalks };
   const t = userTeam(G), pop = () => setStack(s => s.slice(0, -1)), top = stack[stack.length - 1], off = G.phase === "off", open = G.events.filter(e => !e.done).length;
+  // A school that has just accepted a new conference still shows last season's record under the one it was played in.
+  const recConf = ((off && (G.realign || []).find(r => r.tid === t.id && r.y === G.year + 1)) || {}).from || t.conf;
   const label = off ? (G.offStep < 5 ? "Next: " + OFF_STEPS[G.offStep + 1] : "Start the " + (G.year + 1) + " season") : "Play " + weekName(G.week).replace(/^Week/, "week");
   const TABS = [["Home", "Home"], ["Team", t.pro ? "Team" : "Team"], ["College", "College"], ["Pro", "Pro"], ["Office", "Front Office"], ["Stories", "Stories"], ["History", "History"]];
   return (
@@ -105,7 +107,7 @@ function App(){
             <div className="cursor-pointer" onClick={() => ui.openTeam(t.id)}><Helmet t={t} size={62} /></div>
             <div className="flex-1 min-w-0"><div className="text-[10px] uppercase tracking-[.3em] text-white/70">{G.year} · {off ? "Offseason · " + OFF_STEPS[G.offStep] : weekName(G.week)}</div>
               <div className="disp text-3xl sm:text-4xl text-white truncate" style={{ textShadow: "0 3px 18px rgba(0,0,0,.8)" }}>{!t.pro && t.rank ? <span className="text-xl text-white/70 mr-1.5">#{t.rank}</span> : null}{tname(t)}</div>
-              <div className="text-xs text-white/80 tnum">{t.w}–{t.l}{!t.pro && t.conf !== "IND" ? ` (${t.cw}–${t.cl} ${G.confs[t.conf].name})` : ""} · {G.coach.name}</div></div>
+              <div className="text-xs text-white/80 tnum">{t.w}–{t.l}{!t.pro && recConf !== "IND" ? ` (${t.cw}–${t.cl} ${G.confs[recConf].name})` : ""} · {G.coach.name}</div></div>
             <div className="text-right"><div className="cursor-pointer" onClick={() => setTab("Stories")}><LPChip n={G.lp} /></div>
               <div className="relative mt-1"><button onClick={() => setMenu(!menu)} className="text-xs text-white/80 hover:text-white px-2 py-1 rounded-lg bg-black/30">Menu ▾</button>
                 {menu && <div className="absolute right-0 top-8 z-40 w-56 card p-1 text-left text-sm pop" onMouseLeave={() => setMenu(false)}>
@@ -132,6 +134,7 @@ function App(){
         <div className="fixed bottom-0 inset-x-0 z-30 flex justify-end sm:justify-center p-3 pointer-events-none" style={{ background: "linear-gradient(transparent, rgba(7,11,20,.9) 60%)" }}>
           <button disabled={!!busy} onClick={advance} className="pointer-events-auto rounded-full px-6 py-3 font-black text-sm sm:text-base bg-acc text-slate-950 shadow-xl active:scale-95 transition-all" style={{ boxShadow: "0 10px 30px rgba(0,0,0,.5)" }}>{busy || label} {!busy && "▸"}</button>
         </div>
+        {talks != null && <NegotiateModal key={"n" + talks} pid={talks} onClose={() => setTalks(null)} />}
         {top && top[0] === "p" && <PlayerPage key={"p" + top[1] + stack.length} pid={top[1]} onClose={pop} />}
         {top && top[0] === "t" && <TeamPage key={"t" + top[1] + stack.length} tid={top[1]} onClose={pop} />}
         {top && top[0] === "g" && <BoxScore key={"g" + top[1] + stack.length} gid={top[1]} onClose={pop} />}

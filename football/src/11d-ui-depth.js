@@ -32,7 +32,7 @@ function SelectionShow(){
   useEffect(() => { if (!show || n >= seeds.length) return; const tm = setTimeout(() => setN(n + 1), col ? 420 : 260); return () => clearTimeout(tm); }, [show, n, seeds.length]);
   if (!show) return null;
   const done = () => ui.act(G => { G.selSeen = G.year; }), order = col ? seeds.slice().reverse() : seeds, mine = seeds.find(s => s[1] === t.id), all = n >= seeds.length;
-  const bowl = col ? G.cs.find(g => g.post === "bowl" && (g.h === t.id || g.a === t.id)) : null, r1 = col && mine ? [...G.cfp.r1, ...G.cfp.qf].map(id => gameById(G, id)).find(g => g && (g.h === t.id || g.a === t.id)) : null;
+  const bowl = col ? G.cs.find(g => g.post === "bowl" && (g.h === t.id || g.a === t.id)) : null, r1 = mine ? (col ? [...G.cfp.r1, ...G.cfp.qf] : G.pp.rounds[0]).map(id => gameById(G, id)).find(g => g && (g.h === t.id || g.a === t.id)) : null;   // pro: only the top seed has no Wild Card game
   return <Modal onClose={done} wide accent={[t.c1, t.c2]}>
     <div className="p-5" style={{ background: `radial-gradient(ellipse at top, ${t.c1}55, transparent 65%)` }}>
       <div className="text-[10px] uppercase tracking-[.35em] text-amber-300">{G.year} · Selection {col ? "Sunday" : "night"}</div>
@@ -41,7 +41,7 @@ function SelectionShow(){
         <div key={s[2] + s[0]} className={cx("flex items-center gap-2.5 rounded-xl px-3 py-2 border transition-all duration-500", on ? "opacity-100" : "opacity-0 translate-y-2", me ? "border-amber-300 bg-amber-400/10" : "border-[#1f2a44] bg-white/5")} style={col ? {} : { order: (s[2] === PRO_CONFS[0] ? 0 : 1) + s[0] * 2 }}>
           <div className="disp text-2xl w-8 text-right" style={{ color: s[0] <= (col ? 4 : 1) ? "#facc15" : "#94a3b8" }}>{s[0]}</div><Helmet t={x} size={34} /><div className="min-w-0 flex-1"><div className="font-bold truncate">{x.pro ? x.city + " " + x.nick : x.name}</div><div className="text-[10px] text-slate-400">{x.w}–{x.l}{col ? (s[0] <= 4 ? " · first-round bye" : "") : " · " + s[2] + (s[0] === 1 ? " · bye" : "")}</div></div>{me && <span className="text-[10px] font-black text-amber-300">YOU</span>}</div>); })}</div>
       {all && <div className="card p-4 mt-4 rise"><div className="disp text-2xl" style={{ color: mine ? "#4ade80" : bowl ? "#fbbf24" : "#f87171" }}>{mine ? `You're in — the No. ${mine[0]} seed` : bowl ? "Not this year, but you're going bowling" : col ? "Left out" : "Season over — you missed the playoffs"}</div>
-        <div className="text-sm text-slate-300 mt-1">{mine && r1 ? `First up: ${r1.tag ? r1.tag.replace(/.*· /, "") + " — " : ""}${T(G, r1.h === t.id ? r1.a : r1.h).name || T(G, r1.h === t.id ? r1.a : r1.h).nick}.` : mine ? "A week off to get healthy." : bowl ? `${bowl.tag}: you draw ${T(G, bowl.h === t.id ? bowl.a : bowl.h).name}.` : col ? `First four out: ${G.cfp.firstOut.map(id => T(G, id).abbr).join(", ")}. ${G.cfp.firstOut.includes(t.id) ? "That one stings." : "No bowl either — six wins gets you in."}` : "The work starts in the offseason."}</div></div>}
+        <div className="text-sm text-slate-300 mt-1">{mine && r1 ? `First up: ${r1.tag ? r1.tag.replace(/.*· /, "") + " — " : ""}${tname(T(G, r1.h === t.id ? r1.a : r1.h))}.` : mine ? "A week off to get healthy." : bowl ? `${bowl.tag}: you draw ${T(G, bowl.h === t.id ? bowl.a : bowl.h).name}.` : col ? `First four out: ${G.cfp.firstOut.map(id => T(G, id).abbr).join(", ")}. ${G.cfp.firstOut.includes(t.id) ? "That one stings." : "No bowl either — six wins gets you in."}` : "The work starts in the offseason."}</div></div>}
       <div className="mt-4 flex gap-2"><Btn kind="pri" onClick={all ? done : () => setN(seeds.length)}>{all ? "On to the postseason" : "Show them all"}</Btn></div>
     </div></Modal>;
 }
@@ -78,7 +78,7 @@ function NegotiateModal({ pid, onClose }){
   const mood = sc >= 1.05 ? ["He'd sign this today", "#4ade80"] : sc >= .97 ? ["Right at his number", "#a3e635"] : sc >= .88 ? ["Close", "#fbbf24"] : sc >= .75 ? ["Well short", "#fb923c"] : ["Insulting", "#f87171"];
   const offer = () => { let r; ui.act(G => { r = negotiate(G, p, { amt, yrs, gtd }); }); setRes(r); if (r && r.ok) ui.toast(`${pname(p)} signs: ${yrs} yr, ${money(amt)}.`); };
   return <Modal onClose={onClose} accent={[t.c1, t.c2]}><div className="p-5">
-    <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">Contract talks · round {Math.min(4, s.tries + 1)} of 4</div>
+    <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">{signed ? "Contract talks · deal done" : `Contract talks · round ${Math.min(4, s.tries + 1)} of 4`}</div>
     <div className="flex items-center gap-3 mt-1"><Ring v={p.ovr} label="OVR" size={54} /><div><div className="disp text-3xl"><PLink p={p} /></div><div className="text-xs text-slate-400">{p.pos} · age {p.age} · asking {money(ask)} a year · wants {wantYears(p)} year{wantYears(p) > 1 ? "s" : ""}{p.fa ? " · interest in you " + faInterest(G, p, G.uid) : ""}</div></div></div>
     {signed ? <div className="card p-4 mt-4 text-center pop"><div className="text-3xl">🖊️</div><div className="disp text-2xl text-emerald-400 mt-1">Signed</div><div className="text-sm text-slate-300">{res.msg} {p.c ? `${p.c.yrs} year${p.c.yrs > 1 ? "s" : ""}, ${money(p.c.amt)} a year, ${round((p.c.gtd || 0) * 100)}% guaranteed.` : ""}</div><div className="mt-3"><Btn kind="pri" onClick={onClose}>Done</Btn></div></div>
       : dead ? <div className="card p-4 mt-4 text-center"><div className="text-3xl">📵</div><div className="disp text-xl text-rose-400 mt-1">Talks are off</div><div className="text-sm text-slate-300">{(res && res.msg) || "His agent isn't taking your calls any more this year."}</div><div className="mt-3"><Btn onClick={onClose}>Close</Btn></div></div>
@@ -93,7 +93,9 @@ function NegotiateModal({ pid, onClose }){
       </div>}
   </div></Modal>;
 }
-function NegoBtn({ p, label }){ const [open, setOpen] = useState(false), G = useUI().G, off = ((G.nego || {})[p.id] || {}).walked; return <React.Fragment><Btn small disabled={off} onClick={() => setOpen(true)}>{off ? "Walked" : label || "Negotiate"}</Btn>{open && <Portal><NegotiateModal pid={p.id} onClose={() => setOpen(false)} /></Portal>}</React.Fragment>; }
+// The talks window is held by the app shell (ui.openTalks): signing takes the player's row out of the
+// re-sign or free-agent table, and a window owned by that row would vanish before saying "Signed".
+function NegoBtn({ p, label }){ const ui = useUI(), off = ((ui.G.nego || {})[p.id] || {}).walked; return <Btn small disabled={off} onClick={() => ui.openTalks(p.id)}>{off ? "Walked" : label || "Negotiate"}</Btn>; }
 function TagBtns({ p }){
   const ui = useUI(), G = ui.G;
   return <React.Fragment>{canOption(p) && <Btn small onClick={() => { ui.act(G => fifthYear(G, p)); ui.toast(`Fifth-year option picked up on ${pname(p)}.`); }} >5th-yr option</Btn>}<Btn small disabled={G.tagUsed === G.year} onClick={() => { if (confirm(`Franchise-tag ${pname(p)} for one year at ${money(tagCost(G, p))}? You get one tag a year.`)) { ui.act(G => tagPlayer(G, p)); ui.toast(`${pname(p)} tagged.`); } }}>Tag {money(tagCost(G, p))}</Btn></React.Fragment>;
