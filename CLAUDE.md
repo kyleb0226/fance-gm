@@ -132,3 +132,21 @@ made on those pages appears here automatically — storage is per origin, not pe
 `site/` is path-relative so the build works at a domain root or under a subpath.
 
 `vercel.json` is still here for a Vercel deploy, but no Vercel project existed as of Oct 2026.
+
+## Draft lab (`lab/`)
+Headless experiments comparing draft systems over whole careers. `lab/loader.js` loads a game's
+engine the same way each `tools/simtest.js` does. `lab/sim.js <game> <arm> <seed> <seasons> <out>`
+plays one all-AI league. `lab/run.js` fans out arms × seeds across child processes (skipping
+finished files), and `lab/analyze.js` prints the comparison and writes `lab/results/summary.json`.
+Arms: `classic` (the game's own order), `lottery` (baseball's optional lottery), `gold` (Gold Plan),
+plus `-tank` variants where the bottom six at the 40% mark shut down their stars, and `gold-game`
+(tank until eliminated, then play to win), plus `date`/`date-tank`/`date-game` for the Gold Plan
+counted from the trade deadline (`goldFrom: "deadline"`; `date-game` tanks until the deadline).
+`LAB_SRC=lab/snapshot` runs against a frozen copy of the games (so a session editing the live game
+mid-run can't skew the comparison), and `LAB_OUT` picks the results folder. `run.js` takes an optional
+comma list of arms. `lab/` is not copied by `build.js`. `lab/results/` is
+gitignored data. Keep it locally (it's the record of every run).
+
+The Gold Plan itself is in hockey and baseball only, on request, as an experiment. Football is the
+natural next port if it's kept. Soccer has no draft, and relegation already gives bad clubs a reason
+to win.

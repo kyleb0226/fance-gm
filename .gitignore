@@ -4,3 +4,8 @@ dist/
 node_modules/
 ios/PocketGM/Web/
 ios/build/
+lab/results/
+lab/snapshot/
+lab/results-v2/
+lab/results-show/
+lab/showcase.html

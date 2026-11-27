@@ -1,0 +1,195 @@
+<title>Pocket GM Record Book</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;1,700;1,800&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* Layout: a record book under stadium lights. One sport at a time; the draft experiment sits up top, then teams, then players. */
+:root{
+  color-scheme:dark;
+  --bg:#070b14; --card:#0f1626; --card2:#141d31; --line:#1f2a44;
+  --fg:#e5e9f2; --dim:#94a3b8; --faint:#5b6886;
+  --acc:#38bdf8; --acc-ink:#07101d; --gold:#f5c451; --bad:#f87171;
+  --disp:"Barlow Condensed","Avenir Next Condensed","Arial Narrow",sans-serif;
+  --body:"Barlow",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+}
+body[data-sport="baseball"]{--acc:#34d399}
+html{background:var(--bg)}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.45;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 48px}
+body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+  radial-gradient(ellipse 46% 26% at 6% -4%,rgba(255,255,255,.10),transparent 62%),
+  radial-gradient(ellipse 46% 26% at 94% -4%,rgba(255,255,255,.10),transparent 62%),
+  radial-gradient(ellipse 90% 40% at 50% -14%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 72%)}
+.wrap{max-width:1120px;margin:0 auto}
+header.top{padding-block:28px 10px;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px}
+h1{font-family:var(--disp);font-style:italic;font-weight:800;text-transform:uppercase;font-size:clamp(34px,6vw,56px);line-height:.95;margin:0;letter-spacing:.005em;text-wrap:balance}
+h1 span{color:var(--acc)}
+.sub{color:var(--dim);margin:6px 0 0;max-width:62ch}
+.tabs{display:flex;gap:6px;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:12px;padding:4px}
+.tabs button{font:600 15px var(--body);color:var(--dim);background:none;border:0;border-radius:9px;padding:8px 16px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink)}
+.tabs button:focus-visible,.chip:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h2{font-family:var(--disp);font-style:italic;font-weight:800;text-transform:uppercase;font-size:28px;margin:34px 0 4px;letter-spacing:.01em}
+h2 small{font:500 13px var(--body);color:var(--faint);text-transform:none;font-style:normal;margin-left:8px;letter-spacing:0}
+.lede{color:var(--dim);margin:0 0 14px;max-width:70ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}
+.panel h3{font-family:var(--disp);font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:16px;color:var(--acc);margin:0 0 8px}
+.panel .note{font-size:12.5px;color:var(--faint);margin:-4px 0 8px}
+ol.rank{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+ol.rank li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;align-items:baseline;padding:7px 0;border-top:1px solid var(--line)}
+ol.rank li:first-child{border-top:0}
+.n{font-family:var(--disp);font-weight:700;color:var(--faint);font-size:16px;font-variant-numeric:tabular-nums}
+li:first-child .n{color:var(--gold)}
+.who{min-width:0}
+.who b{font-weight:600}
+.who .meta{display:block;font-size:12.5px;color:var(--faint);overflow-wrap:anywhere}
+.val{font-family:var(--disp);font-weight:700;font-size:19px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.val small{display:block;font:500 11.5px var(--body);color:var(--faint);text-align:right}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.chip{font:600 11px var(--body);font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:6px;background:var(--card2);border:1px solid var(--line);color:var(--dim)}
+.chip.gold{color:var(--acc-ink);background:var(--gold);border-color:transparent}
+/* hero */
+.hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:18px}
+.hero .panel{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 16%,var(--card)) 0%,var(--card) 70%)}
+.kicker{font:600 11.5px var(--body);text-transform:uppercase;letter-spacing:.12em;color:var(--acc)}
+.big{font-family:var(--disp);font-style:italic;font-weight:800;text-transform:uppercase;font-size:30px;line-height:1;margin:6px 0 4px;text-wrap:balance}
+.hero p{margin:0;color:var(--dim);font-size:14px}
+/* draft chart */
+.bars{display:flex;flex-direction:column;gap:7px}
+.bar{display:grid;grid-template-columns:minmax(120px,210px) 1fr 52px;gap:10px;align-items:center;font-size:13.5px}
+.bar .lbl{color:var(--dim)}
+.track{height:14px;background:var(--card2);border-radius:7px;overflow:hidden;border:1px solid var(--line)}
+.fill{height:100%;background:var(--acc);border-radius:7px}
+.fill.bad{background:var(--bad)}
+.bar .pct{font-family:var(--disp);font-weight:700;font-size:17px;text-align:right;font-variant-numeric:tabular-nums}
+.foot{color:var(--faint);font-size:12.5px;margin-top:30px;max-width:80ch}
+@media (max-width:520px){.grid{grid-template-columns:1fr}.bar{grid-template-columns:1fr 46px}.bar .lbl{grid-column:1/-1}}
+@media (prefers-reduced-motion:no-preference){.fill{transition:width .6s ease}}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Pocket GM <span>Record Book</span></h1>
+      <p class="sub" id="sub"></p>
+    </div>
+    <div class="tabs" role="group" aria-label="Sport">
+      <button id="tab-hockey" aria-pressed="true">Hockey</button>
+      <button id="tab-baseball" aria-pressed="false">Baseball</button>
+    </div>
+  </header>
+  <main id="main"></main>
+  <p class="foot" id="foot"></p>
+</div>
+
+<script>
+const DATA = /*DATA*/null;
+const DRAFT = /*DRAFT*/null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const p3 = (x) => x.toFixed(3).replace(/^0/, "");
+const pct = (x) => Math.round(x * 100) + "%";
+
+function rank(title, items, row, note) {
+  if (!items || !items.length) return "";
+  return `<section class="panel"><h3>${esc(title)}</h3>${note ? `<p class="note">${esc(note)}</p>` : ""}<ol class="rank">${items.map((it, i) => {
+    const r = row(it);
+    return `<li><span class="n">${i + 1}</span><span class="who"><b>${esc(r.who)}</b><span class="meta">${r.meta}</span>${r.chips || ""}</span><span class="val">${r.val}${r.small ? `<small>${esc(r.small)}</small>` : ""}</span></li>`;
+  }).join("")}</ol></section>`;
+}
+const where = (x) => `${esc(x.team)} · ${esc(x.league)} · ${x.year}`;
+const awardsChips = (c) => {
+  const a = Object.entries(c.awards || {}).sort((x, y) => y[1] - x[1]);
+  const ch = a.map(([k, v]) => `<span class="chip">${v}× ${esc(k)}</span>`);
+  if (c.rings) ch.unshift(`<span class="chip gold">${c.rings}× champion</span>`);
+  return ch.length ? `<span class="chips">${ch.join("")}</span>` : "";
+};
+const span = (c) => `${c.first}–${c.last}`;
+
+function teamsSection(g, T, sport) {
+  const recH = (x) => sport === "hockey" ? `${x.pts} pts` : `${x.w}–${x.gp - x.w}`;
+  const recS = (x) => sport === "hockey" ? `${p3(x.pct)} pts%` : p3(x.pct);
+  return `<h2>The teams <small>${T.leagues} leagues · ${T.seasons.toLocaleString()} team-seasons of history</small></h2>
+  <p class="lede">Every league starts from the same clubs, so the same franchise can be a dynasty in one league and a laughingstock in the next.</p>
+  <div class="grid">
+    ${rank("Dynasties", T.dynasties, (x) => ({ who: x.team, meta: `${esc(x.league)} · ${x.berths} playoff trips in 20 years`, chips: `<span class="chips">${x.years.map((y) => `<span class="chip gold">${y}</span>`).join("")}</span>`, val: x.titles, small: "titles" }), "Most championships by one club in a single 20-year league")}
+    ${rank("Greatest regular seasons", T.bestSeasons, (x) => ({ who: x.team, meta: where(x) + (x.champ ? " · won it all" : x.po ? " · lost in the playoffs" : ""), val: recH(x), small: recS(x) }))}
+    ${rank("Back-to-back champions", T.straightTitles, (x) => ({ who: x.team, meta: `${esc(x.league)} · ${x.from}–${x.to}`, val: x.straight, small: "straight titles" }))}
+    ${rank("Longest playoff streaks", T.playoffStreaks, (x) => ({ who: x.team, meta: `${esc(x.league)} · ${x.from}–${x.to}`, val: x.seasons, small: "straight seasons" }))}
+    ${rank("Cinderella champions", T.cinderellas, (x) => ({ who: x.team, meta: where(x), val: recH(x), small: recS(x) }), "Worst regular-season record to win the title")}
+    ${rank("Best teams that didn't win", T.bestNonChamps, (x) => ({ who: x.team, meta: where(x), val: recH(x), small: recS(x) }))}
+    ${rank("Biggest turnarounds", T.turnarounds, (x) => ({ who: x.team, meta: `${where(x)} · ${p3(x.from)} → ${p3(x.to)}${x.champ ? " · and won the title" : ""}`, val: "+" + p3(x.jump), small: "one-year jump" }))}
+    ${rank("Longest droughts", T.droughts, (x) => ({ who: x.team, meta: `${esc(x.league)} · ${x.from}–${x.to}`, val: x.seasons, small: "seasons without playoffs" }))}
+    ${rank("Worst seasons", T.worstSeasons, (x) => ({ who: x.team, meta: where(x), val: recH(x), small: recS(x) }))}
+  </div>`;
+}
+
+function hockeyPlayers(P) {
+  const sk = (x) => `${esc(x.pos)}, age ${x.age} · ${where(x)}`;
+  return `<h2>The players <small>${P.leagues} leagues with full player records</small></h2>
+  <p class="lede">Single seasons are 82 games. Careers count only what each player did inside one simulated league's 20 years, so a veteran who started before year one is cut short.</p>
+  <div class="grid">
+    ${rank("Most points in a season", P.pointsSeasons, (x) => ({ who: x.name, meta: sk(x), val: x.pts, small: `${x.g} G · ${x.a} A` }))}
+    ${rank("Most goals in a season", P.goalSeasons, (x) => ({ who: x.name, meta: sk(x), val: x.g, small: `${x.pts} pts` }))}
+    ${rank("Best goaltending seasons", P.goalieSvp, (x) => ({ who: x.name, meta: `age ${x.age} · ${where(x)}`, val: p3(x.svp), small: `${x.w} W · ${x.gaa.toFixed(2)} GAA · ${x.so} SO` }))}
+    ${rank("Most wins by a goalie", P.goalieWins, (x) => ({ who: x.name, meta: `age ${x.age} · ${where(x)}`, val: x.w, small: `${p3(x.svp)} SV%` }))}
+    ${rank("Career points", P.careerPoints, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)} · ${esc(c.teams.join(", "))}`, chips: awardsChips(c), val: c.pts.toLocaleString(), small: `${c.g} G · ${c.gp} GP` }))}
+    ${rank("Career goals", P.careerGoals, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)}`, val: c.g, small: `${c.gp} GP` }))}
+    ${rank("Career wins by a goalie", P.careerGoalies, (c) => ({ who: c.name, meta: `${esc(c.league)} · ${span(c)} · ${esc(c.teams.join(", "))}`, chips: awardsChips(c), val: c.w, small: `${c.sa ? p3(c.sv / c.sa) : "—"} SV% · ${c.so} SO` }))}
+    ${rank("Most decorated", P.mostDecorated, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)}`, chips: awardsChips(c), val: c.nAwards, small: "awards" }))}
+  </div>`;
+}
+function baseballPlayers(P) {
+  const hm = (x) => `${esc(x.pos)}, age ${x.age} · ${where(x)}`;
+  return `<h2>The players <small>${P.leagues} leagues with full player records</small></h2>
+  <p class="lede">Single seasons are 162 games. Careers count only what each player did inside one simulated league's 20 years. WAR is the game's own calculation.</p>
+  <div class="grid">
+    ${rank("Most home runs in a season", P.hrSeasons, (x) => ({ who: x.name, meta: hm(x), val: x.hr, small: `${p3(x.avg)} · ${x.rbi} RBI` }))}
+    ${rank("Best hitting seasons", P.warHitSeasons, (x) => ({ who: x.name, meta: hm(x), val: x.war.toFixed(1), small: `WAR · ${x.hr} HR · ${p3(x.avg)}` }))}
+    ${rank("Highest batting average", P.avgSeasons, (x) => ({ who: x.name, meta: hm(x), val: p3(x.avg), small: `${x.h} hits` }))}
+    ${rank("Best pitching seasons", P.warPitSeasons, (x) => ({ who: x.name, meta: hm(x), val: x.war.toFixed(1), small: `WAR · ${x.w} W · ${x.era.toFixed(2)} ERA` }))}
+    ${rank("Lowest ERA", P.eraSeasons, (x) => ({ who: x.name, meta: hm(x), val: x.era.toFixed(2), small: `${Math.round(x.ip)} IP · ${x.w} W` }))}
+    ${rank("Most strikeouts", P.kSeasons, (x) => ({ who: x.name, meta: hm(x), val: x.so, small: `${x.era.toFixed(2)} ERA` }))}
+    ${rank("Career WAR: hitters", P.careerWarHit, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)} · ${esc(c.teams.join(", "))}`, chips: awardsChips(c), val: c.war.toFixed(1), small: `${c.hr} HR · ${c.ab ? p3(c.h / c.ab) : "—"}` }))}
+    ${rank("Career WAR: pitchers", P.careerWarPit, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)} · ${esc(c.teams.join(", "))}`, chips: awardsChips(c), val: c.war.toFixed(1), small: `${c.w}–${c.l} · ${c.out ? ((c.er * 27) / c.out).toFixed(2) : "—"} ERA · ${c.so} K` }))}
+    ${rank("Career home runs", P.careerHR, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)}`, val: c.hr, small: `${c.g} G` }))}
+    ${rank("Most decorated", P.mostDecorated, (c) => ({ who: c.name, meta: `${esc(c.pos)} · ${esc(c.league)} · ${span(c)}`, chips: awardsChips(c), val: c.nAwards, small: "awards" }))}
+  </div>`;
+}
+
+function hero(sport, D) {
+  const T = D.teams, P = D.players;
+  const dyn = T.dynasties[0], best = T.bestSeasons[0];
+  const goat = P.mostDecorated[0];
+  const top = sport === "hockey" ? P.pointsSeasons[0] : P.hrSeasons[0];
+  const topTxt = sport === "hockey" ? `${top.pts} points (${top.g} goals)` : `${top.hr} home runs`;
+  return `<div class="hero">
+    <section class="panel"><div class="kicker">Biggest dynasty</div><div class="big">${esc(dyn.team)}</div><p>${dyn.titles} titles in 20 years · ${esc(dyn.league)}</p></section>
+    <section class="panel"><div class="kicker">Best team ever</div><div class="big">${esc(best.team)}</div><p>${sport === "hockey" ? `${best.pts} points` : `${best.w}–${best.gp - best.w}`} in ${best.year} · ${esc(best.league)}${best.champ ? " · champions" : ""}</p></section>
+    <section class="panel"><div class="kicker">Most decorated player</div><div class="big">${esc(goat.name)}</div><p>${goat.nAwards} awards${goat.rings ? `, ${goat.rings} titles` : ""} · ${esc(goat.pos)} · ${esc(goat.league)}</p></section>
+    <section class="panel"><div class="kicker">Best single season</div><div class="big">${esc(top.name)}</div><p>${topTxt} in ${top.year} · ${esc(top.team)}</p></section>
+  </div>`;
+}
+
+function draftSection(sport) {
+  const d = DRAFT && DRAFT[sport]; if (!d) return "";
+  return `<h2>The draft experiment <small>20-season leagues, every club run by the AI</small></h2>
+  <p class="lede">The bottom six clubs at the 40% mark shut down their best players for the rest of the season. How often does that tank land the #1 pick?</p>
+  <section class="panel"><div class="bars">${d.map((r) => `<div class="bar"><span class="lbl">${esc(r.label)}</span><span class="track"><span class="fill${r.v > 0.5 ? " bad" : ""}" style="width:${(r.v * 100).toFixed(1)}%;display:block"></span></span><span class="pct">${pct(r.v)}</span></div>`).join("")}</div></section>`;
+}
+
+function render(sport) {
+  document.body.dataset.sport = sport;
+  ["hockey", "baseball"].forEach((s) => $("#tab-" + s).setAttribute("aria-pressed", String(s === sport)));
+  const D = DATA[sport];
+  $("#sub").textContent = `${(DATA.hockey.teams.leagues + DATA.baseball.teams.leagues)} simulated leagues, 20 seasons each. Every club is run by the game's own AI. These are the best, worst and strangest things that happened.`;
+  $("#main").innerHTML = hero(sport, D) + draftSection(sport) + teamsSection(sport, D.teams, sport) + (sport === "hockey" ? hockeyPlayers(D.players) : baseballPlayers(D.players));
+  $("#foot").textContent = "Team records cover every league where nobody tanked on purpose (classic, lottery, Gold Plan and Gold-from-deadline). Player records come from the leagues that kept full player stats. League names give the draft system and the run number.";
+  try { history.replaceState(null, "", "#" + sport); } catch (e) {}
+}
+$("#tab-hockey").addEventListener("click", () => render("hockey"));
+$("#tab-baseball").addEventListener("click", () => render("baseball"));
+render(location.hash === "#baseball" ? "baseball" : "hockey");
+window.addEventListener("hashchange", () => render(location.hash === "#baseball" ? "baseball" : "hockey"));
+</script>
