@@ -44,7 +44,7 @@ function evalTrade(G, tid, give, get){
   else if (!tradeOpen(G)) why = "The trade window is closed.";
   else if (theirCap < 0 && sal(give) > sal(get)) why = `The ${T(G, tid).nick} can't fit that under the cap.`;
   else if (myCap < 0 && sal(get) > sal(give)) why = "You can't fit that under your cap.";
-  else if (theirN > 60 || myN > 60) why = "That leaves a roster over 60 players.";
+  else if (theirN > PRO_ROSTER_MAX || myN > PRO_ROSTER_MAX) why = `That leaves a roster over ${PRO_ROSTER_MAX} players.`;
   else if (theirN < 44 || myN < 44) why = "That leaves a roster too thin.";
   const ratio = outV > 0 ? inV / outV : inV > 0 ? 9 : 0;
   return { inV: +inV.toFixed(1), outV: +outV.toFixed(1), ratio, ok: !why && ratio >= 1, why };

@@ -103,6 +103,13 @@ function aiFreeAgency(G){
     for (const pos of shuffle(needs)) { const p = fa.find(x => x.pos === pos && askOf(G, x) <= capRoom(G, t.id) - 4); if (p && (d[pos].length < PRO_NEED[pos] || p.ovr > (d[pos][STARTERS[pos] - 1] || { ovr: 0 }).ovr)) { signFA(G, p, t.id, rint(1, 3)); if (p.ovr >= 84) news(G, `The ${t.nick} sign ${p.pos} ${pname(p)} (${p.ovr}).`, "fa", t.id); break; } }
   });
 }
+// The position trim below allows one spare everywhere (PRO_NEED + 1 adds up to 66), so the whole roster
+// is also held to the league limit. Only spares above PRO_NEED go, weakest first, young draft picks last.
+function trimToLimit(G, tid){
+  const have = rosterOf(G, tid).slice(); let over = have.length - PRO_ROSTER_MAX; if (over <= 0) return;
+  const keep = p => p.ovr + (p.draft && p.draft.y >= G.year ? 6 : 0), n = {}; have.forEach(p => n[p.pos] = (n[p.pos] || 0) + 1);
+  for (const p of have.sort((a, b) => keep(a) - keep(b))) { if (over <= 0) break; if (n[p.pos] > PRO_NEED[p.pos]) { n[p.pos]--; over--; releaseP(G, p); } }
+}
 // Make every pro roster legal: fill empty spots from the street, trim the surplus.
 function fillProRosters(G, includeUser){
   G.pro.forEach(t => {
@@ -116,6 +123,7 @@ function fillProRosters(G, includeUser){
         if (user) news(G, `Roster filled: ${pos} ${pname(p)} (${p.ovr}) signs a ${p.c.yrs === 3 ? "three" : "one"}-year deal.`, "fa", t.id); }
       if (!user) have.sort((a, b) => b.ovr + (b.draft && b.draft.y === G.year ? 6 : 0) - a.ovr - (a.draft && a.draft.y === G.year ? 6 : 0)).slice(PRO_NEED[pos] + 1).forEach(p => releaseP(G, p));
     });
+    if (!user) trimToLimit(G, t.id);
   });
   const fa = freeAgents(G); fa.slice(260).forEach(p => retire(G, p));
 }

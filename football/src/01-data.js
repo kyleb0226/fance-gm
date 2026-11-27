@@ -32,6 +32,7 @@ const ROMAN = n => { const m = [[1000,"M"],[900,"CM"],[500,"D"],[400,"CD"],[100,
 const POS = ["QB","RB","WR","TE","OT","OG","C","DE","DT","LB","CB","S","K","P"];
 const COL_NEED = {QB:3,RB:3,WR:6,TE:2,OT:3,OG:3,C:2,DE:4,DT:3,LB:5,CB:5,S:4,K:1,P:1};   // 45
 const PRO_NEED = {QB:3,RB:4,WR:6,TE:3,OT:4,OG:4,C:2,DE:4,DT:4,LB:6,CB:6,S:4,K:1,P:1};   // 52
+const PRO_ROSTER_MAX = 60;
 const STARTERS = {QB:1,RB:1,WR:3,TE:1,OT:2,OG:2,C:1,DE:2,DT:2,LB:3,CB:2,S:2,K:1,P:1};
 const GROUP = pos => ({OT:"OL",OG:"OL",C:"OL",DE:"DL",DT:"DL",CB:"DB",S:"DB",K:"KP",P:"KP"})[pos] || pos;
 const isOff = pos => ["QB","RB","WR","TE","OT","OG","C"].includes(pos);
