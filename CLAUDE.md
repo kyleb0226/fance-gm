@@ -85,6 +85,9 @@ app). Their keys don't collide:
 | hockey | `pgmh:meta0-2`, `pgmh:slot0-2` (`pgmh:build:*` is a Babel cache) | `pgmh` |
 | football | `pgfootball_slots` | `pgfootball_db` (`pgfootball_slot_*`) |
 
+The menu's career panel (`site/career.js`) keeps one key of its own, `pgmhub_career` — a cache of
+seasons/titles per save, safe to delete. It never writes a game's keys.
+
 **Before adding a fourth game, check its keys against this table**, and teach `site/saves.js` about
 it. A collision reads as "my franchise disappeared".
 

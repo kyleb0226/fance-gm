@@ -107,6 +107,18 @@
   }
   #install:active { filter: brightness(.93); }
 
+  .career-total { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .career-total div { flex: 1 1 90px; background: var(--card-hi); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .career-total b { display: block; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .career-total span { font-size: 12px; color: var(--muted); }
+  .career-rows { list-style: none; margin: 0 0 12px; padding: 0; }
+  .career-rows li { display: flex; align-items: baseline; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .career-rows li i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; align-self: center; }
+  .career-rows .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .career-rows .who small { color: var(--muted); }
+  .career-rows .nums { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .career-rows .nums strong { color: var(--text); }
+  .career-rows .wins { flex-basis: 100%; }
   .save-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .save-actions button {
     flex: 1 1 160px; padding: 12px 16px; font: inherit; font-weight: 600; color: var(--text);
@@ -163,6 +175,15 @@
       <span class="play">Play</span>
     </a>
   </main>
+
+  <section class="panel career" id="career" hidden>
+    <h3>Your career</h3>
+    <p id="career-lead">Seasons and titles across every franchise on this device, all four sports.</p>
+    <div class="career-total" id="career-total"></div>
+    <ul class="career-rows" id="career-rows"></ul>
+    <div class="save-actions"><button id="career-go" type="button">Add up my career</button></div>
+    <p class="note" id="career-status" hidden></p>
+  </section>
 
   <section class="panel saves">
     <h3>Your saves</h3>
@@ -233,6 +254,43 @@
   }
 </script>
 <script src="saves.js"></script>
+<script src="career.js"></script>
+<script>
+  // Career totals. Saves are several MB each, so they are only read when the button is pressed;
+  // what was read last time is shown straight away.
+  (function () {
+    const $ = id => document.getElementById(id), box = $('career'), NAMES = { soccer: 'Soccer', baseball: 'Baseball', hockey: 'Hockey', football: 'Football' };
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    function draw(data) {
+      const rows = data.rows; if (!rows.length) { box.hidden = true; return; }
+      box.hidden = false;
+      const known = rows.map(r => r.res || r.old).filter(Boolean), stale = rows.some(r => !r.res);
+      const tot = k => known.reduce((a, r) => a + (r[k] || 0), 0);
+      const total = $('career-total'); total.textContent = '';
+      if (known.length) [[rows.length, rows.length === 1 ? 'franchise' : 'franchises'], [tot('seasons'), 'seasons'], [tot('titles'), 'championships'], [tot('other'), 'other trophies']].forEach(([n, l]) => { const d = el('div'); d.append(el('b', null, n), el('span', null, l)); total.append(d); });
+      const list = $('career-rows'); list.textContent = '';
+      rows.forEach(r => {
+        const res = r.res || r.old, li = el('li'); li.style.setProperty('--accent', `var(--${r.game})`);
+        const who = el('span', 'who', r.label || 'Franchise'); who.append(' ', el('small', null, NAMES[r.game] + (r.sub ? ' · ' + r.sub : '')));
+        const nums = el('span', 'nums');
+        if (res) { nums.append(el('strong', null, res.seasons), res.seasons === 1 ? ' season · ' : ' seasons · ', el('strong', null, res.titles), res.titles === 1 ? ' title' : ' titles'); if (res.other) nums.append(` · ${res.other} ${res.otherName || 'other'}`); }
+        else nums.textContent = 'not read yet';
+        li.append(el('i'), who, nums);
+        if (res && res.list && res.list.length) { li.style.flexWrap = 'wrap'; li.append(el('small', 'nums wins', '🏆 ' + res.list.slice().sort((a, b) => a.y - b.y).map(x => x.y + ' ' + x.what).join(' · '))); }
+        list.append(li);
+      });
+      $('career-go').textContent = !known.length ? 'Add up my career' : stale ? 'Update with my latest seasons' : 'Refresh';
+    }
+    try { draw(PGMCareer.cached()); } catch (e) { box.hidden = true; }
+    $('career-go').addEventListener('click', async e => {
+      const st = $('career-status'); e.target.disabled = true; st.hidden = false; st.textContent = 'Reading saves…';
+      try { draw(await PGMCareer.refresh((n, of) => { st.textContent = `Reading saves… ${n} of ${of}`; })); st.hidden = true; }
+      catch (err) { st.textContent = 'Could not read the saves: ' + err.message; }
+      finally { e.target.disabled = false; }
+    });
+  })();
+</script>
+
 <script>
   // Backup / restore. Inside the iOS app a download link goes nowhere, so the file
   // is handed to the app (window.webkit…pgmSaves), which opens the share sheet.
