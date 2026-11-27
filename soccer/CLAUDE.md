@@ -1,7 +1,7 @@
 # Pocket GM — Soccer
 
 Single-file React football-manager game (sibling of `~/baseball-gm`). You manage a club in an
-8-nation × 4-division world (640 clubs), pick the XI and tactics, sim the league, the national
+8-nation × 4-division world of real clubs at real league sizes (611 clubs in 2026–27), pick the XI and tactics, sim the league, the national
 cup, a continental Champions Cup and international breaks, work the transfer market, develop
 youth, and build a dynasty across seasons.
 
@@ -19,8 +19,20 @@ youth, and build a dynasty across seasons.
 - **State:** one `G` object in `App` `useState`, persisted per save-slot (IndexedDB, with a
   localStorage fallback). Shape changes go in `migrate(G)` rather than bumping the save key.
 - **World:** `COUNTRIES` (8 nations, each with `divNames`, wealth, style and attribute tilt),
-  `NUM_DIVS` tiers, `CLUBS_PER_COUNTRY` / `TEAMS_PER_DIV`. A club's global id is
-  `country*CLUBS_PER_COUNTRY + local index`; `c.div` is its tier.
+  `NUM_DIVS` tiers, real clubs in `REAL_CLUBS` (see "Real clubs and league sizes"). A club's id is
+  its index in `G.clubs`; `c.country` / `c.div` say where it plays. Nothing may assume a fixed
+  number of clubs per tier or nation — count with `divCount` / `lgSize`, and skip clubs with
+  `c.out` (outside the league) in season loops.
+- **Real names only (Nov 2026).** The nations are the real eight (England, Spain, Germany, Italy,
+  France, Netherlands, Portugal, Russia) with real flags, real league names (`divNames`) and real
+  cups (`C.cup`, read through `cupName`). Clubs are real (Nov 2026); players stay fictional. Domestic nation
+  pickers are labelled by league (`leagueLabel(ci)` → "🇪🇸 La Liga"); the country name is for
+  national-team contexts. The old stand-in world (Albion, Iberia, Rhineland, Padania, Gallia,
+  Batavia, Lusitania, Sarmatia; "Primera Liga", "Liga Lusa", "<Nation> Cup"…) is gone: `realNames`
+  (end of `migrate`, guarded by `G.worldNames` = `WORLD_NAMES_V`; `newGame` stamps it) rewrites the
+  text old saves stored (honours, news, finals, history rows, international results) via
+  `OLD_WORLD`. Bare "Albion" is never rewritten (it is also a club suffix), and "Liga 2" (old
+  Portugal AND Russia) only where the string's country is known. Harness: `realNames` check.
 - **Calendar:** `divRounds(ids, legs)` builds a round-robin by the circle method;
   `buildSchedule(clubs, legs)` merges every league into shared matchdays; `buildCalendar(G)`
   interleaves DEDICATED cup / continental / international matchdays between the league rounds
@@ -35,7 +47,7 @@ than translated knob-for-knob from the other sport.
 
 - **Rules (`G.rules`, `RULES_DEFAULT`, `rules(G)`):** read through `rules(G)` so a save that
   predates a knob still sees a complete object. `setRule(G,k,v)` routes **structural** knobs
-  (`STRUCTURAL_RULES`: `legs`, `promoReleg`, `promoPlayoff`) into `G.pendingRules`;
+  (`STRUCTURAL_RULES`: `legs` and the five league-format rules) into `G.pendingRules`;
   `applyPendingRules(G)` promotes them at the top of `startNextSeason` **before** the calendar is
   rebuilt. `ruleValue(G,k)` reads staged-then-live (what the UI shows). Edited from **📋 Rules**
   in the header (`LeagueRulesModal`; tabs Match / League / Money / Difficulty), with the common
@@ -47,9 +59,8 @@ than translated knob-for-knob from the other sport.
   - **`pointsForWin` (3 or 2)** — applied to the DOMESTIC league table only (`applyMatch` and
     `liveFinish`). Continental group stages and international qualifying stay at 3, which is what
     the two-point era actually looked like.
-  - **`promoReleg` (2/3/4)** and **`promoPlayoff`** — how many clubs move at each tier boundary,
-    and whether the last promotion place is automatic or decided by `playPromoPlayoff` (whose
-    seeds now follow the automatic-places count rather than being hardcoded to 3rd–6th).
+  - **League formats** — see "Real league formats" below (`promoReleg`, `promoPlayoff`,
+    `relegPlayoff`, `split`, `tiebreak`, all "real" by default, per league as `key@nation`).
   - **`subs` (3 or 5)** — the allowance in `credit()`, +2 more in extra time. Subs beyond the
     normal allowance only appear in ET minutes.
   - **`var`** — a small symmetric share of goals is chalked off in `simMatch` (`box.varOff`), so
@@ -84,6 +95,84 @@ than translated knob-for-knob from the other sport.
   the section row in sync when something else navigates. `CommandPalette` (⌘K / Ctrl-K / `?`) is a
   fuzzy jump-to whose key handler ignores events from inputs.
 
+## Award voting & Compare (2026-11, ported from football)
+
+- **Award voting** (`ballot`, `voteAward`, `leagueBallots`, `awardPool`, `backfillVotes`, just above
+  `computeAwards`; UI `AwardVoting` + `VoteTable`). Player of the Season and Young Player (50 voters
+  per top flight) and the Ballon d'Or (100 voters) are decided by a 5-3-1 ballot — **the vote
+  leader IS the winner**, so never pick the winner separately from the ballot. Golden Boot / Golden
+  Glove are objective and get a top-five leaderboard (`set.lead`), not votes. Stored with the
+  season's awards: `G.awardHistory[i].countries[j].votes = {pots, young}` / `.lead = {boot, glove}`
+  and `G.awardHistory[i].bdVotes`; rows are `{id,name,pos,team,tid,line,pts,f:[1st,2nd,3rd]}`.
+  Shown as "How the voting went" inside each season card on the Awards tab and the offseason
+  "Season awards" card; a player's top-five finishes are permanent in `p.av = [season, award,
+  place, pts]` ("Award voting" in the player modal).
+  - Easy to break: full ballots are kept for the newest `VOTE_KEEP` (3) seasons only — the UI must
+    keep tolerating sets with no `votes`/`lead`. `av` is in `RETIRED_KEEP`; drop it and retired
+    players lose their finishes. Ratings sit in a narrow band, so `voteCands` scores the margin
+    over the median candidate — feeding raw ratings to `ballot` gives a coin-flip vote.
+  - `awardPool(G, season)` reads the archived `p.history` row once the season has rolled over and
+    live `p.stats` before that, which is what lets `backfillVotes` (called from `migrate`, guarded
+    by `entry.vb`) rebuild the latest season's ballots in an old save with every announced winner
+    forced to the top. `computeAwards` now draws from `_rng`.
+- **Compare two players** (`CompareCard`, `CompareBar`, `careerWithLive`, `awardLines`,
+  `honourLines`, `brightOf`, just above `PlayerModal`). A "Compare" card at the bottom of the
+  player modal (the header's Compare button scrolls to it): name search or four suggestions at his
+  position, then header, overlay radar + paired bars, This season, Career totals, Honours
+  (`playerHonours`) and Awards. No saved state — nothing to migrate.
+  - Easy to break: keepers and outfielders have different axes (`CMP_AXES`, `cmpGroup`) and are
+    never radar-compared; the card (and its button) is hidden unless `scoutConf(p) >= 0.85`, and
+    a fogged second player shows `scoutedOvr` and no ratings, so true ratings never leak.
+    `p.career` only gains the current season at the rollover — always total through
+    `careerWithLive`. The card is keyed by `p.id` because the modal instance is reused when the
+    user clicks through to the other player.
+
+## Season card & What-if replay (2026-11, ported from football)
+
+- **Season card** (`seasonCardData`, `seasonCardFile` next to the what-if engine; UI `SeasonCardBtn`,
+  `SeasonCardModal`, `drawSeasonCard` just after `BoxScore`). "📸 Season card" on the offseason
+  "{season} season review" card, and a 📸 column on every row of a club's "season by season" table
+  (ClubBrowser; the live row only once the season is over). Draws a 1080×1350 poster in the club's
+  `clubColors` / `brightOf` ink: league + position, W–D–L, points, cup and continental runs,
+  goals, top scorer / assists / best rated, trophies (`club.honours`) and awards
+  (`G.awardHistory`: Ballon d'Or, POTS, Young Player, Boot, Glove, Team of the Season). "Save or share
+  the image" = `toBlob` → Web Share with a file → `<a download>` fallback. Nothing is saved.
+  - Easy to break: the modal is a `ReactDOM.createPortal` into `document.body` (z 80) — keep it,
+    tabs animate with transforms that trap `position: fixed`. The live season reads the table and
+    `p.stats`; archived seasons read `club.history` and `p.history` rows by `teamId`. AI clubs'
+    players keep only 3 history rows, so old AI seasons can show "—" leaders. No emoji in canvas
+    text (★ instead of 🏆; honour labels have their leading emoji stripped).
+  - Archived lines read `G.players` AND `G.retired` (retirements run later in the same rollover
+    that writes the history row) — drop `G.retired` and a retiring star's goals, rating and awards
+    vanish from his last season's card while the Awards tab (`awardPool`) still shows them.
+- **What-if replay** (`whatIfCtx`, `whatIfReplay`, `whatIfSide`, `whatIfSquad`, `whatIfRearrange`,
+  `whatIfSeed`, `WHATIF_N` = 200, just after `recordUserBox`; UI `WhatIfBtn` + `WhatIfModal` after
+  `BoxScore`). "🔁 What if?" at the bottom of any of the user's match reports (this matchday's results,
+  finals archive). Change one decision — mentality, formation (same eleven re-arranged by
+  `pickXIFrom`, familiarity dropped to 52 like a real switch) or one player in the XI — and see the
+  W/D/L split, average score and likeliest scores for the original setup vs the change.
+  - It is labelled **a re-roll with your change**, not an exact rewind: the engine uses the ambient
+    RNG and the day's fitness/form/availability are gone, so the real score cannot be reproduced.
+    Both setups run on the same `mulberry32(whatIfSeed(m))` stream (common random numbers), so "no
+    change" gives identical splits and the same question always gives the same answer.
+  - Must stay pure: `simMatch`/`applyMatch` mutate players, clubs and G, so every replay runs on
+    shallow player copies with fresh `stats`/`compStats`, club copies with fresh table/records/
+    setPieces, and a sandbox G (`userTeamId:-1`, own `news`/`h2h`); `_rng`, `MORALE_ON` and
+    `TEAM_IDX` are restored in a `finally`. If `applyMatch` ever starts mutating a NESTED player or
+    club object (not a top-level assignment), copy it in `whatIfReplay` too — the `whatif` harness
+    check diffs the whole save and the RNG stream.
+  - Context is `box.wi` (stored match-day XIs, benches, shapes, mentalities, cup/neutral/must-decide
+    flags), written by `simMatch` for the user's matches only (`opts.noWhatIf` suppresses it) and kept
+    by `serializeBox` / the live-match `G.lastMatch`. Matches saved before this have no `wi` → no
+    button. International matches never get one.
+  - `wi` also stores each side's match-day `formFam` (`hfam`/`afam`) and `instr` (`hin`/`ain`);
+    the sandbox clubs use those, not today's (old matches: familiarity 100, today's instructions).
+    A changed shape plays at `min(stored fam, 52)`.
+  - Starters can leave the world (retire) while their final stays in `G.finalsArchive`: before a
+    formation re-arrangement `whatIfFill` fills missing XI ids like `fieldedXI` would. If
+    `whatIfRearrange` still can't make eleven, the result carries `failed:"formation"` and the
+    modal says so instead of a "Barely matters" verdict on an unchanged replay.
+
 ## Gotchas
 - **The service worker caches the bundle.** `sw.js` is network-first but a plain reload can still
   hand you a STALE `index.html` — you'll edit the file, reload, and see nothing change. When
@@ -109,3 +198,125 @@ node tools/simtest.js ladder   # one check
 ```
 
 Add a case to `CHECKS` (and any new function to `EXPORTS`) when you add a rule.
+
+## League rule votes (2026-11, all four games)
+
+Once per offseason the league puts one to three proposed rule changes to a vote of the clubs
+(Kyle remembered this from FIFA 13/14 mobile's manager mode). Same names, wording and placement in
+all four games.
+
+- **Engine** (`openRuleVote`, `castRuleVote`, `resolveRuleVote`, `ballotCandidates`, `voteCtx`,
+  `RULE_BALLOT`, `VOTE_PASS` = 2/3). The end of `finalizeSeason` opens the ballot; the top of `startNextSeason` resolves it if the user
+  never voted (user = abstain). Each `RULE_BALLOT` item is a REAL rule the engine honours, with
+  `propose(from, G)` → `{to, title, blurb}` and `lean(club, to, from)`. `voteCtx` gives each club
+  `str` (last season's record, 0–1 percentile), `rich` (money percentile) and `trad` (a fixed
+  per-club traditionalist streak); a club votes yes when `lean + mood + noise - 0.08 > 0`, `mood`
+  being one league-wide swing per item. Two-thirds of ALL voting clubs passes.
+- **A pass is staged, never live**: `voteStage` writes `G.pendingRules`, and the game's own
+  `applyPendingRules` promotes it when the next season starts — for every rule, structural or not.
+- An item isn't proposed if it was on last offseason's ballot or the commissioner already staged it.
+- Votes use their own hash-seeded stream (`voteRand(voteHash(G.voteSalt, season, n))`), never the
+  main RNG.
+- **State**: `G.ruleVote` (open ballot), `G.voteHistory` (every result; club-by-club `votes` kept for
+  the newest `VOTE_KEEP_DETAIL` = 12 seasons), `G.ruleVotes` (true = on; null = an old save that
+  never chose = off, and the offseason card offers "Turn on / No thanks"). `newGame` defaults it OFF
+  so harness/lab callers keep their baselines; the new-career screen passes `ruleVotes: true`.
+- **UI**: `RuleVoteCard` at the top of the offseason screen (ballot with Yes/No/Abstain → "Cast your
+  ballot", then results with a two-thirds tally bar and "How the clubs voted" roll call, plus "Past
+  votes"); the switch and past votes sit at the top of 📋 Rules → League.
+- **Ballot here**: the voters are the 80 clubs of the user's nation (all four tiers). League-format items (`lg:true`: `promoReleg`, `promoPlayoff`, `relegPlayoff`, `split`, `tiebreak`) change only that nation's league — stored as `key@nation` via `ballotKey` / `ballotFrom` / `ballotDef`; everything else covers every nation. Items: `ffp` (small budgets for), `subs` (rich for), `var`, `promoReleg` (top flight against more movement, bottom tier for — `voteClubs` passes `div` through), `promoPlayoff`, `pointsForWin`, `windows`. `squadCap` and `homegrownMin` are in `RULES_DEFAULT` but nothing in the engine reads them, so they are deliberately NOT on the ballot. A staged `promoReleg` is applied after this rollover's promotion block, so it governs the NEXT season's ladder.
+- Harness: `ruleVote` check.
+
+### Lobbying, campaigns and the League office (Nov 2026)
+
+- **Influence** (`G.voteInf`, start 3, max 10): +2 every offseason, +1 more after a strong season
+  (`voteGainInfluence`, inside `openRuleVote`). **Money** is the second currency; each game says what a
+  push costs through `voteCashPrice` / `voteCashHave` / `voteCashPay` / `voteCashText` (£6M of club budget a push).
+- **Lobby** an open ballot item (`lobbyBallot(G, j, dir, how)`): each push moves every AI club's lean by
+  `VOTE_PUSH` = 0.10 toward yes (dir 1) or no (dir -1), up to `VOTE_PUSH_MAX` = 4 pushes, one direction per
+  item. Stored in `item.lobby`; `voteLobbyBias(it)` is added in `resolveRuleVote`. UI: `LobbyRow` inside
+  `RuleVoteCard`.
+- **Campaign** (`startCampaign(G, k, how)`, costs `VOTE_CAMPAIGN_COST` = 2 pushes): the rule goes FIRST on the
+  next offseason's ballot (`G.voteCampaign`, taken by `voteTakeCampaign` in `openRuleVote`) with the user's yes
+  pre-cast. If it can't be proposed by then (already staged, or it was on the previous ballot) the cost is
+  refunded. `withdrawCampaign` refunds too. One campaign at a time.
+- **League office** (📋 Rules → League office tab): every ballot rule with what it changes, how many other clubs lean yes today
+  (`voteOfficeRows`, no noise), a "Would pass / Close / Uphill / Long shot" verdict, the push buttons, and past votes.
+- None of this touches the main RNG or exists unless the user uses it.
+- **New ballot items this round**: `wageCeilPct` (only with FFP), `legs` (home & away ↔ single round-robin), and `revShare` (`applyRevShare` in `startNextSeason`, pooled per nation).
+- **Expansion** (a ballot item) is in hockey (`leagueSize`), pro football (`proTeams`) and baseball (`leagueSize`,
+  30 → 32 with a realignment into 8 divisions of 4; needed the team-id layout 2 migration). Soccer has none: its
+  pyramids are fixed real-league sizes.
+- **Not done**: hockey 3-points-for-a-regulation-win, playoff-field-size votes in hockey/pro
+  football, baseball shift/pitch-clock rules, soccer squad-cap/homegrown quotas (nothing in the engine reads them),
+  vote memory in trade talks.
+
+## Real league formats (Nov 2026)
+
+Each nation's pyramid moves clubs the way the real league does, at the real league sizes. Upper-tier
+places count from the bottom (`upper:3` = the Bundesliga's 16th of 18), so a league resized by the
+`size` rule keeps its shape.
+
+- **Data**: `LEAGUE_FORMATS[nation]` = `{tb, spareggio?, bounds:[3 boundaries]}`; each boundary has
+  `down`, `up`, and optionally `po` (promotion play-off: seeds, winners, legs per round, `byes`,
+  `ladder`, `neutralFinal`, `skip`), `rel` (relegation play-off ties, upper v lower or v the play-off
+  winner), `mixed` (Dutch: period champions' play-off with the Eredivisie club in the final),
+  `playout` (Italy, with the 5-point rule), `tie` ("pens" or "seed" = better-placed club through).
+  England 3/3/4 with 3rd–6th play-offs (one-off final at a neutral ground); Spain head-to-head and
+  seed-wins-ties, two play-off places from the 3rd tier; Germany and Portugal 18th v 3rd; Italy's
+  Serie B play-off (prelim round, 14-point rule), play-out and spareggio; France's ladder play-off
+  then v Ligue 1's 18th; Netherlands period champions and no promotion from the Tweede Divisie;
+  Russia two relegation ties (17th v 4th, 18th v 3rd).
+- **Rules**: `lgRule(G, ci, k, staged)` reads `k@ci`, then the all-leagues `k`, else "real".
+  `leagueFormat(G, ci)` applies overrides without unbalancing a boundary (`fmtDropRel` / `fmtDropPO` /
+  `fmtAddPO` / `fmtAddRel`). Edited in 📋 Rules → League → League formats (`LeagueFormatRules`).
+  A changed ladder from an old save (2/4 places, play-off off) stays as an all-leagues override;
+  the old defaults (3, play-off on) became "real" (`G.formatsV`).
+- **Season end**: `runSpareggi` (before champions are decided) then `runLeaguePlayoffs` writes
+  `G.leagueMoves` (who goes up/down, always balanced) and `G.playoffs.results` (`rounds` with legs,
+  aggregate, pens / "higher seed through", `notes`). `startNextSeason` applies `G.leagueMoves`; a save
+  caught in the offseason with an old-shape play-off result finishes that season the old way.
+  `isRelegated` / `isPromoted` feed the board; `safeLine` / `promoLine` set the board's targets.
+- **Tables**: `tableFor` sorts by split group, points, `tb` (spareggio win), then goal difference or
+  head-to-head (`sortH2H` / `h2hMini`, from this season's fixtures). `divZones` / `formatNotes` drive
+  the table colours, key and notes, the Prize Money markers and the Rules summary. `PlayoffBlock`
+  shows the play-offs on the offseason screen (old `{semis, final}` results still render).
+- **Split season** (rule only; none of the 8 real leagues splits): `buildSchedule` gives a split
+  league one round-robin plus empty rounds; `applySplits` (after each matchday) fills them with
+  top-half and bottom-half fixtures once the round-robin is done, halving points for "halve"
+  (`c.preSplitPts`). `G.leagueMD` maps league rounds to calendar matchdays.
+- Harness: `formats` check.
+
+## Real clubs and league sizes (Nov 2026)
+
+- **Data**: `REAL_CLUBS_SRC` → `REAL_CLUBS[nation]` = `{tiers:[4 lists], reserve, markets}`. Tiers
+  are the real 2026–27 leagues (checked against Wikipedia's 2026–27 season pages for the top two or
+  three tiers), strongest club first; the order sets `c.prestige` (1…0), which scales the starting
+  squad (±4 OVR), budget and stadium. Real 4th tiers are regional groups, so those tables are real
+  clubs from that level. `reserve` = real clubs just below the pyramid; `markets` = cities with no
+  league club (relocation / expansion). Abbreviations are unique world-wide. France's 3rd tier is
+  "Ligue 3" (renamed from National in 2026–27).
+- **Sizes**: England 20/24/24/24, Spain 20/22/20/18, Germany 18/18/20/18, Italy 20/20/20/18, France
+  18/18/18/16, Netherlands 18/20/18/18, Portugal 18/18/20/18, Russia 16/18/17/18 (odd sizes work:
+  one club rests each round). `buildSchedule` spreads every league over the longest league's rounds
+  so all finish on the same weekend (46 rounds home & away with a 24-club league); `scaleSpecials`
+  re-anchors the cup/continental/intl weeks to that length. Cups: the weakest 2×(N−64) clubs play the
+  preliminary round. `leaguePrize(div, pos, n)` scales merit money to the league size.
+- **`size` rule** (per league, structural, votable): the top flight's size, "real" or 16–24.
+  `targetSizes` → `resizeMoves(G, moves)` adds the extra promotions/relegations that reach next
+  season's sizes (called at the season's end, for the 🎢 card's 📏 notes in `G.leagueMoves.resize`,
+  and again at the rollover, where it finds nothing new unless a rule changed in the summer), and
+  returns who drops out of / joins the bottom tier; `applyResize` runs `leaveLeague` (players
+  released, `c.out = season`, `c.div = -1` — never the user's club) and `joinLeague` (a former club
+  first, then unused real names, then reserve).
+- **`relocation` rule** (per league, votable): "real" = clubs never move. On: `relocationOptions` /
+  `relocateClub` (Finances → 🚚 Moving the club, close season, board confidence 45+; new name unless
+  kept, new stadium sized by the market, derby gone, `c.movedFrom`, `G.relocations`), `aiRelocations`
+  (a broke AI club may move at the rollover), and a growing league founds one expansion club in a
+  market city (`c.founded`). Mirrors hockey's relocation.
+- **Old saves**: `realClubs` (in `migrate`, guarded by `G.clubsV` = `CLUBS_V`) renames each nation's
+  clubs in order — save clubs top tier first, strongest first, against the real names in the same
+  order, then the reserve — and rewrites old names kept as text (names anywhere, abbreviations under
+  team/abbr-like keys). Sizes stay 20 until the season's end, when resizeMoves grows/shrinks every
+  tier into its real size. `generateLeague(…, {legacy:true})` builds the old invented world (harness).
+- Harness: `realClubs` check.

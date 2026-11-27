@@ -23,12 +23,21 @@ const ROOT = path.join(__dirname, "..");
 // Everything the checks below need to reach inside the app bundle. Top-level
 // `const`/`let` don't become vm globals, so these are published via an epilogue.
 const EXPORTS = [
+  "playerHonours",
   "newGame", "migrate", "simRound", "buildCalendar", "buildSchedule", "divRounds", "scaleSpecials",
   "rules", "setRule", "ruleValue", "applyPendingRules", "RULES_DEFAULT", "STRUCTURAL_RULES",
   "DIFFICULTIES", "diff", "tableFor", "leaguePos", "transferWindowOpen",
   "COUNTRIES", "NUM_DIVS", "personalityOf", "PERSONALITIES", "answerPresser", "pickPresser",
   "shuffleSquads", "wageBill", "startNextSeason",
   "simMatch",
+  "computeAwards", "ballot", "voteAward", "backfillVotes", "awardPool", "leagueBallots",
+  "careerWithLive", "awardLines", "honourLines", "cmpGroup", "CMP_AXES", "brightOf",
+  "whatIfReplay", "whatIfCtx", "whatIfSide", "whatIfSquad", "whatIfSeed", "whatIfRearrange", "whatIfFill", "WHATIF_N",
+  "seasonCardData", "seasonCardFile", "setRng", "mulberry32", "rint",
+  "openRuleVote", "resolveRuleVote", "castRuleVote", "RULE_BALLOT",
+  "runLeaguePlayoffs", "runSpareggi", "leagueFormat", "divZones", "formatNotes", "LEAGUE_FORMATS", "isRelegated", "lgRule", "setRule",
+  "targetSizes", "resizeMoves", "relocationOptions", "relocateClub", "realClubs", "REAL_CLUBS", "realSize", "ALL_CLUB_DEFS", "CLUBS_V", "divCount", "initCups",
+  "lobbyBallot", "applyRevShare", "startCampaign", "withdrawCampaign", "voteInfluence", "voteOfficeRows", "voteCashPrice", "voteCanPay",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -131,8 +140,9 @@ const CHECKS = {
     section("Full-season invariants (one-leg campaign)");
     const G = A.newGame(0, { seed: 9, rules: { legs: 1 } });
     simSeason(A, G);
-    const bad = G.clubs.filter(c => c.pld !== 19);
-    ok(bad.length === 0, `every club played all 19 (worst: ${Math.min(...G.clubs.map(c => c.pld))})`,
+    // one leg: n−1 games in an n-club league (real sizes: 15 in Russia's 16 … 23 in England's 24)
+    const bad = G.clubs.filter(c => c.pld !== divClubs(G, c.country || 0, c.div).length - 1);
+    ok(bad.length === 0, `every club played everyone in its league once (${bad.length} short)`,
       bad.length ? `${bad.length} clubs short` : "");
     const d0 = divClubs(G, 0, 0);
     const w = d0.reduce((s, c) => s + c.w, 0), l = d0.reduce((s, c) => s + c.l, 0);
@@ -140,6 +150,12 @@ const CHECKS = {
     const gf = d0.reduce((s, c) => s + c.gf, 0), ga = d0.reduce((s, c) => s + c.ga, 0);
     ok(gf === ga, `goals for === goals against (${gf}/${ga})`);
     ok(d0.every(c => c.pts === c.w * 3 + c.d), "points reconcile with W/D at 3 points a win");
+    // winner's medals on player pages: derived from season history x club honours
+    const yr = G.season; let g2 = 0; while (G.season === yr && g2++ < 400) { if (G.phase === "regular" && G.day < G.schedule.length) A.simRound(G); else A.startNextSeason(G); }
+    const champs = G.clubs.filter(c => (c.honours || []).some(h => h.season === yr && h.type === "league"));
+    const medals = Object.values(G.players).filter(p => A.playerHonours(G, p).some(h => h.season === yr && h.type === "league"));
+    ok(G.season === yr + 1 && champs.length > 0 && medals.length >= champs.length * 11 && medals.every(p => p.history.some(h => h.season === yr && champs.some(c => c.id === h.teamId))),
+      `winner's medals: ${medals.length} players hold a ${yr} league medal across ${champs.length} champions`);
   },
 
   // Two points for a win must actually change the table arithmetic.
@@ -156,7 +172,8 @@ const CHECKS = {
   ladder(A) {
     section("Promotion & relegation rule");
     [2, 3, 4].forEach(n => {
-      const G = A.newGame(0, { seed: 12, rules: { legs: 1, promoReleg: n } });
+      // relegation play-offs off: with them a tie the upper club wins means one fewer move
+      const G = A.newGame(0, { seed: 12, rules: { legs: 1, promoReleg: n, relegPlayoff: false } });
       const before = new Map(G.clubs.map(c => [c.id, c.div]));
       simSeason(A, G);
       A.startNextSeason(G);          // the rollover is a deliberate step, not part of simRound
@@ -289,6 +306,527 @@ const CHECKS = {
     ok(keepers.length === 0, "every club still has a goalkeeper", keepers.length ? `${keepers.length} without` : "");
     simSeason(A, G);
     ok(G.clubs[0].pld === 19, "the shuffled world plays a full season");
+  },
+
+  // Award voting: the ballot leader IS the winner, objective awards carry a leaderboard, and an
+  // old save's latest season gets its ballots back-filled without changing any winner.
+  voting(A) {
+    section("Award voting + back-fill");
+    ok(A.ballot({}, [], 50).length === 0, "empty pool → no ballot");
+    const mk = (id, sc) => ({ p: { id, name: "P" + id, pos: "ST" }, s: {}, sc });
+    const two = A.ballot({}, [mk(1, 2), mk(2, 1)], 50);
+    ok(two.length === 2 && two[0].third === 0 && two[0].first + two[1].first === 50, "two candidates → third slot skipped, 50 first-place votes");
+    const forced = A.ballot({}, [mk(1, 3), mk(2, 2.5), mk(3, 2), mk(4, 0.2)], 50, 4);
+    ok(forced[0].p.id === 4, "a forced winner tops the ballot");
+    ok(forced.every((r, i) => !i || forced[i - 1].pts >= r.pts), "rows sorted by points");
+
+    const G = A.newGame(0, { seed: 21, rules: { legs: 1 } });
+    simSeason(A, G);
+    const e = G.awardHistory[0];
+    ok(!!e && e.season === G.season && e.countries.length === A.COUNTRIES.length, "the season's awards were given");
+    const sets = e.countries.filter(s => s.pots);
+    ok(sets.length === A.COUNTRIES.length, `every league has a Player of the Season (${sets.length})`);
+    ok(sets.every(s => s.votes && s.votes.pots && s.votes.pots[0].id === s.pots.id), "POTS = top vote-getter in every league");
+    ok(sets.every(s => !s.young || (s.votes.young && s.votes.young[0].id === s.young.id)), "Young Player = top vote-getter");
+    ok(sets.every(s => s.lead && s.lead.boot[0].id === s.boot.id && s.lead.boot[0].v === s.boot.g), "Golden Boot leaderboard is headed by the winner");
+    ok(sets.every(s => !s.glove || s.lead.glove[0].id === s.glove.id), "Golden Glove leaderboard is headed by the winner");
+    ok(sets.every(s => s.lead.boot.every((r, i) => !i || s.lead.boot[i - 1].v >= r.v)), "leaderboards are sorted, not voted");
+    ok(sets.every(s => s.votes.pots.length >= 3 && s.votes.pots.length <= 6), "ballots keep at most six rows");
+    ok(sets.every(s => s.votes.pots.reduce((n, r) => n + r.f[0], 0) <= 50 && s.votes.pots.every(r => r.pts === r.f[0] * 5 + r.f[1] * 3 + r.f[2])), "points add up (5-3-1, 50 voters)");
+    ok(e.ballonDor && e.bdVotes && e.bdVotes[0].id === e.ballonDor.id && e.bdVotes.length <= 10, "Ballon d'Or = top vote-getter");
+    const close = sets.filter(s => s.votes.pots[1] && s.votes.pots[1].f[0] > 0).length;
+    ok(close > 0, `runners-up take first-place votes too (${close} leagues)`);
+    const w = G.players[sets[0].pots.id];
+    ok(w.av && w.av.some(v => v[0] === e.season && v[1] === "Player of the Season" && v[2] === 1), "the winner's p.av records the finish");
+    ok(w.awards >= 1, "the winner still gets his POTS count");
+
+    const winners = () => JSON.stringify(G.awardHistory[0].countries.map(s => [s.pots && s.pots.id, s.young && s.young.id, s.boot && s.boot.id, s.glove && s.glove.id]).concat([G.awardHistory[0].ballonDor.id]));
+    const before = winners();
+    const strip = () => { const x = G.awardHistory[0]; delete x.vb; delete x.bdVotes; x.countries.forEach(s => { delete s.votes; delete s.lead; });
+      Object.values(G.players).forEach(p => { delete p.av; }); Object.values(G.retired || {}).forEach(p => { delete p.av; }); };
+    const backOk = tag => {
+      const x = G.awardHistory[0];
+      ok(winners() === before, `${tag}: every winner unchanged`);
+      ok(x.countries.every(s => !s.pots || (s.votes && s.votes.pots && s.votes.pots[0].id === s.pots.id)), `${tag}: POTS ballots are back, winner first`);
+      ok(x.countries.every(s => !s.young || (s.votes.young && s.votes.young[0].id === s.young.id)), `${tag}: Young Player ballots are back`);
+      ok(x.countries.every(s => !s.boot || (s.lead && s.lead.boot[0].id === s.boot.id)), `${tag}: Golden Boot leaderboards are back`);
+      ok(x.bdVotes && x.bdVotes[0].id === x.ballonDor.id, `${tag}: Ballon d'Or ballot is back`);
+      const snap = JSON.stringify(x);
+      A.migrate(G);
+      ok(JSON.stringify(G.awardHistory[0]) === snap, `${tag}: back-fill runs once`);
+    };
+    strip(); A.migrate(G); backOk("old save, offseason");
+    strip(); A.startNextSeason(G);
+    ok(G.awardHistory[0].season === G.season - 1, "rolled into the next season");
+    A.migrate(G); backOk("old save, after the rollover");
+
+    let json = null; try { json = JSON.stringify(G.awardHistory); } catch (err) {}
+    ok(json != null, `award history serializes (${(json.length / 1024).toFixed(0)}KB)`);
+    for (let i = 0; i < 3; i++) A.computeAwards(G);
+    const old = G.awardHistory[G.awardHistory.length - 1];
+    ok(old.season === e.season && !old.bdVotes && old.countries.every(s => !s.votes && !s.lead), "ballots older than three seasons are pruned");
+    ok(old.countries.every(s => s.pots), "…but the winners stay");
+  },
+
+  // Compare two players: the engine side (totals, honours, awards) the card is built on.
+  compare(A) {
+    section("Compare two players");
+    const G = A.newGame(0, { seed: 22, rules: { legs: 1 } });
+    for (let i = 0; i < 6; i++) A.simRound(G);
+    const p = Object.values(G.players).find(x => x.stats && x.stats.App > 3 && x.pos !== "GK");
+    p.career.App = 100; p.career.G = 20;
+    const t = A.careerWithLive(p);
+    ok(t.App === 100 + p.stats.App && t.G === 20 + p.stats.G, "career totals include the season in progress");
+    ok(p.career.App === 100, "…without touching the save");
+    const r = { id: -1, name: "Old Pro", pos: "GK", retired: true, career: { App: 300, CS: 90 } };
+    ok(A.careerWithLive(r).App === 300 && A.careerWithLive(r).G === 0, "retired players read their archive, missing stats as 0");
+    ok(A.cmpGroup(r) === "GK" && A.cmpGroup(p) === "OUT", "keepers and outfielders are different rating groups");
+    ok(A.CMP_AXES.GK.every(a => a[1] in { gk: 1, phy: 1, pas: 1, pac: 1 }) && A.CMP_AXES.OUT.length === 6, "rating axes per group");
+    ok(A.awardLines(p).length === 0, "no awards → empty list");
+    p.ballonDor = 1; p.awards = 2; p.tots = 3;
+    const al = A.awardLines(p);
+    ok(al[0].a === "Ballon d'Or" && al[1].n === 2 && al.length === 3, "awards listed biggest first");
+    ok(Array.isArray(A.honourLines(G, p)) && A.honourLines(G, r).length === 0, "honours come from playerHonours (none yet)");
+    const club = G.clubs[p.teamId];
+    club.honours = (club.honours || []).concat([{ season: G.season, type: "league", label: "League" }]);
+    const hl = A.honourLines(G, p);
+    ok(hl.length === 1 && hl[0].n === 1 && hl[0].a === "League title", "a title this season shows as a winner's medal");
+    ok(/^#[0-9a-f]{6}$/i.test(A.brightOf(club)) && A.brightOf(null) === "#94a3b8", "club colour with a free-agent fallback");
+  },
+
+  // What-if: a pure re-roll on copies with a private RNG; the save and the real RNG stream are untouched.
+  whatif(A) {
+    section("What-if replay");
+    const G = A.newGame(0, { seed: 24, rules: { legs: 1 } });
+    for (let i = 0; i < 5; i++) A.simRound(G);
+    const m = (G.lastMatches || []).find(x => x.wi) || (G.lastMatch && G.lastMatch.wi ? G.lastMatch : null);
+    ok(!!m, "the user's match report carries a what-if context");
+    if (!m) return;
+    const side = A.whatIfSide(G, m);
+    ok(side === "H" || side === "A", `the user's side is known (${side})`);
+    const xi = side === "H" ? m.wi.hxi : m.wi.axi;
+    ok(xi.length === 11 && m.wi.axi.length === 11 && m.wi.hxi.length === 11, "both match-day XIs stored (11 each)");
+    ok(A.whatIfReplay(G, { ...m, wi: undefined }) === null && A.whatIfReplay(G, { ...m, wi: { ...m.wi, h: -5, a: -6 } }) === null, "no context / not his match → nothing to replay");
+    const snap = JSON.stringify(G);
+    A.setRng(A.mulberry32(777));
+    const cur = side === "H" ? m.wi.ht : m.wi.at;
+    const tac = cur === "attacking" ? "defensive" : "attacking";
+    const r = A.whatIfReplay(G, m, { tactic: tac }, 80);
+    const after = A.rint(0, 1e9);
+    A.setRng(A.mulberry32(777)); const expect = A.rint(0, 1e9); A.setRng(null);
+    ok(after === expect, "the real RNG stream is untouched by the replays");
+    ok(JSON.stringify(G) === snap, "the save is byte-for-byte unchanged (table, stats, injuries, bans, news)");
+    ok(r.base.w + r.base.d + r.base.l === 80 && r.alt.w + r.alt.d + r.alt.l === 80, "every replay is a W, D or L for both setups");
+    ok(r.real.us === (side === "H" ? m.hs : m.as) && "WDL".includes(r.real.res), "the real result is reported beside the replays");
+    const r2 = A.whatIfReplay(G, m, { tactic: tac }, 80);
+    ok(JSON.stringify(r2) === JSON.stringify(r), "same match + same change → same answer (seeded per match)");
+    const same = A.whatIfReplay(G, m, null, 80);
+    ok(JSON.stringify(same.base) === JSON.stringify(same.alt), "no change → identical splits (common random numbers)");
+    const f = side === "H" ? m.wi.hf : m.wi.af;
+    const nf = f === "5-3-2" ? "4-4-2" : "5-3-2";
+    const re = A.whatIfRearrange(xi, nf, G.players);
+    ok(re && re.length === 11 && re.every(id => xi.includes(id)), "a formation change re-arranges the same eleven");
+    const rf = A.whatIfReplay(G, m, { formation: nf }, 40);
+    ok(rf && rf.alt.w + rf.alt.d + rf.alt.l === 40, "formation replay runs");
+    // swap the keeper for an outfielder: the changed side must concede more
+    const gk = xi.find(id => G.players[id] && G.players[id].pos === "GK");
+    const sq = A.whatIfSquad(G, m);
+    const outf = sq.find(p => !xi.includes(p.id) && p.pos !== "GK");
+    ok(sq.length >= 18 && !!outf, `replacement pool is the squad (${sq.length})`);
+    const rs = A.whatIfReplay(G, m, { swap: { out: gk, in: outf.id } }, 200);
+    ok(rs.alt.ga > rs.base.ga, `an outfielder in goal concedes more (${rs.base.ga} → ${rs.alt.ga})`);
+    ok(JSON.stringify(G) === snap, "still unchanged after every replay");
+    // a match-day starter who has since left the world (retired): the formation change still happens
+    const uidW = side === "H" ? m.wi.h : m.wi.a;
+    const gone = xi.find(id => G.players[id] && G.players[id].pos !== "GK");
+    const G2 = { ...G, players: { ...G.players }, clubs: G.clubs.slice() };
+    delete G2.players[gone];
+    const rg = A.whatIfReplay(G2, m, { formation: nf }, 60);
+    ok(rg && !rg.failed && JSON.stringify(rg.base) !== JSON.stringify(rg.alt), "a retired starter is filled in and the new shape is really played");
+    // match-day familiarity/instructions are used, not today's
+    G2.clubs[uidW] = { ...G.clubs[uidW], formFam: 20, instr: { press: "high", tempo: "fast", width: "wide" } };
+    const famKey = side === "H" ? "hfam" : "afam", inKey = side === "H" ? "hin" : "ain";
+    ok(typeof m.wi[famKey] === "number", `match-day familiarity stored (${m.wi[famKey]})`);
+    const a1 = A.whatIfReplay(G, m, null, 60), a2 = A.whatIfReplay({ ...G2, players: G.players }, m, null, 60);
+    ok(JSON.stringify(a1.base) === JSON.stringify(a2.base), "replay ignores today's familiarity and instructions");
+    const old = { ...m, wi: { ...m.wi, [famKey]: undefined, [inKey]: undefined } };
+    const o1 = A.whatIfReplay(G, old, null, 60);
+    ok(o1 && o1.base.w + o1.base.d + o1.base.l === 60, "a match stored before familiarity was kept still replays");
+    ok(JSON.stringify(G) === snap, "the save is still unchanged");
+  },
+
+  // Season card: derived from the save for the live season and for an archived one; nothing stored.
+  seasoncard(A) {
+    section("Season card");
+    const G = A.newGame(0, { seed: 25, rules: { legs: 1 } });
+    simSeason(A, G);
+    const uid = G.userTeamId, u = G.clubs[uid];
+    const snap = JSON.stringify(G);
+    const d = A.seasonCardData(G, uid, G.season);
+    ok(JSON.stringify(G) === snap, "building the card changes nothing");
+    ok(d && d.live && d.w === u.w && d.d === u.d && d.l === u.l && d.pts === u.pts && d.gf === u.gf, `live season: record ${d && d.w}-${d && d.d}-${d && d.l}, ${d && d.pts} pts`);
+    ok(d.pos === A.leaguePos(G, u), "league position matches the table");
+    const mine = Object.values(G.players).filter(p => p.teamId === uid && p.stats && p.stats.App > 0);
+    const maxG = Math.max(...mine.map(p => p.stats.G));
+    ok(maxG === 0 ? !d.top.scorer : d.top.scorer && d.top.scorer.v === maxG, `top scorer = most goals (${maxG})`);
+    ok(!d.top.rated || d.top.rated.v > 0, "best-rated player has a rating");
+    const aw = G.awardHistory[0], set = aw.countries.find(s => s.country === (u.country || 0));
+    const won = set && set.pots && mine.some(p => p.id === set.pots.id);
+    ok(!!won === d.awards.some(a => a.award === "Player of the Season"), "awards = what the club's players won");
+    const champ = G.clubs.find(c => (c.country || 0) === 0 && c.div === 0 && A.leaguePos(G, c) === 1);
+    const dc = A.seasonCardData(G, champ.id, G.season);
+    ok(dc.champs && dc.pos === 1, "the champions' card says champions");
+    ok(dc.trophies.some(t => t.type === "league"), `…and lists the title (${dc.trophies.map(t => t.label).join(" / ")})`);
+    ok(A.seasonCardData(G, uid, 1700) === null, "no row for that season → no card");
+    ok(/^[a-z0-9-]+-\d{4}$/.test(A.seasonCardFile(d).replace(/\.png$/, "")) && A.seasonCardFile(d).endsWith(".png"), `file name ${A.seasonCardFile(d)}`);
+    const season = G.season;
+    A.startNextSeason(G);
+    const h = A.seasonCardData(G, uid, season);
+    ok(h && !h.live && h.w === d.w && h.d === d.d && h.l === d.l && h.pts === d.pts && h.pos === d.pos, "archived season: same record from club history");
+    ok(!d.top.scorer || !G.players[d.top.scorer.id] || (h.top.scorer && h.top.scorer.v === d.top.scorer.v), "archived season: same top scorer from player history");
+    ok(JSON.stringify(h.cup) === JSON.stringify(d.cup) && JSON.stringify(h.cont) === JSON.stringify(d.cont), "cup and continental runs carry over");
+    ok(A.seasonCardData(G, uid, G.season) === null, "the new season has no card before a ball is kicked");
+    // a player who retired at that rollover still counts on his last season's card
+    if (h.top.scorer) {
+      const pid = h.top.scorer.id;
+      const p = G.players[pid] || (G.retired || {})[pid];
+      G.retired = G.retired || {}; G.retired[pid] = { ...p, retired: true }; delete G.players[pid];
+      const hr = A.seasonCardData(G, uid, season);
+      ok(hr.top.scorer && hr.top.scorer.id === pid && hr.top.scorer.v === h.top.scorer.v, "a retired top scorer stays top scorer on the archived card");
+      ok(JSON.stringify(hr.awards) === JSON.stringify(h.awards), "…and keeps his awards on it");
+    }
+  },
+
+  // League rule vote: an offseason ballot opens, the user's nation's clubs vote their
+  // interest, a pass is staged into pendingRules and goes live at the rollover.
+  ruleVote(A) {
+    section("League rule vote");
+    const G = A.newGame(0, { seed: 41, rules: { legs: 1 }, ruleVotes: true });
+    ok(G.ruleVotes === true && Array.isArray(G.voteHistory), "a new career (UI passes ruleVotes) has votes on");
+    ok(!A.newGame(0, { seed: 41, rules: { legs: 1 } }).ruleVotes, "engine default for other callers stays off");
+    ok(!G.ruleVote, "no ballot during the season");
+    simSeason(A, G);
+    const V = G.ruleVote;
+    ok(G.phase === "offseason" && V && V.items.length >= 1, `the offseason opens a ballot: ${V ? V.items.map(i => i.k + " " + i.from + "→" + i.to).join(", ") : "none"}`);
+    ok(V.items.every(it => it.from === A.ruleValue(G, it.k) && it.to !== it.from && Object.prototype.hasOwnProperty.call(A.RULES_DEFAULT, String(it.k).split("@")[0])), "every proposal changes a real rule");
+    const d0 = A.RULE_BALLOT.find(b => b.k === V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
+    const d1 = V.items[1] && A.RULE_BALLOT.find(b => b.k === V.items[1].k), l1 = d1 && d1.lean; if (d1) d1.lean = () => -5;
+    A.castRuleVote(G, 0, false);
+    const k0 = V.items[0].k, before = A.rules(G)[k0];
+    const r = A.resolveRuleVote(G);
+    d0.lean = l0; if (d1) d1.lean = l1;
+    const it0 = r.items[0];
+    const nVote = G.clubs.filter(c => (c.country || 0) === (G.clubs[G.userTeamId].country || 0) && !c.out).length;   // 92 in England (real sizes)
+    ok(it0.yes + it0.no + it0.abst === nVote && it0.need === Math.ceil(nVote * 2 / 3) && Object.keys(it0.votes).length === nVote, `the nation's ${nVote} clubs vote, ${it0.need} needed (${it0.yes}–${it0.no})`);
+    ok(it0.votes[G.userTeamId] === 0, "the user's no is in the roll call");
+    ok(it0.passed && G.pendingRules && G.pendingRules[k0] === it0.to, `passed over the user's no, and staged (${k0} → ${it0.to})`);
+    ok(A.rules(G)[k0] === before, "…but not live yet");
+    if (d1) ok(!r.items[1].passed && !(G.pendingRules && r.items[1].k in G.pendingRules), "a failed proposal stages nothing");
+    ok(G.news.some(n => /Rule vote/.test(n.msg)), "the result hits the news");
+    ok(!G.ruleVote && G.voteHistory.length === 1 && A.openRuleVote(G) == null, "the ballot closes into the history; one per offseason");
+    A.startNextSeason(G);
+    ok(A.rules(G)[k0] === it0.to, `the passed rule is live next season (${k0} = ${A.rules(G)[k0]})`);
+    ok(JSON.stringify(G).length > 0, "save serializes with a vote history");
+
+    // AI clubs vote their own interest: the top flight resists more relegation
+    const G2 = simSeason(A, A.newGame(0, { seed: 43, rules: { legs: 1 }, ruleVotes: true }));
+    G2.ruleVote = { season: G2.season, items: [{ k: "promoReleg", from: 3, to: 4, title: "4 up, 4 down", user: null }] };
+    const r2 = A.resolveRuleVote(G2).items[0];
+    const yesRate = d => { const ids = Object.keys(r2.votes).filter(id => G2.clubs[id].div === d && +id !== G2.userTeamId); return ids.filter(id => r2.votes[id] === 1).length / ids.length; };
+    ok(yesRate(0) < yesRate(A.NUM_DIVS - 1), `top flight backs more relegation less than the bottom tier (${(yesRate(0) * 100).toFixed(0)}% vs ${(yesRate(A.NUM_DIVS - 1) * 100).toFixed(0)}%)`);
+    G2.ruleVote = { season: G2.season, items: [{ k: "ffp", from: "none", to: "soft", title: "FFP", user: null }] };
+    const r3 = A.resolveRuleVote(G2).items[0];
+    const avg = v => { const ids = Object.keys(r3.votes).filter(id => r3.votes[id] === v); return ids.reduce((s, id) => s + G2.clubs[id].budget, 0) / Math.max(1, ids.length); };
+    ok(r3.yes > 0 && r3.no > 0 && avg(1) < avg(0), `FFP is backed by the smaller budgets (${r3.yes}–${r3.no}; ${avg(1).toFixed(0)} vs ${avg(0).toFixed(0)})`);
+    // an old save that predates votes: off (null) until the user chooses
+    const old = JSON.parse(JSON.stringify(A.newGame(0, { seed: 45, rules: { legs: 1 } })));
+    ["ruleVotes", "ruleVote", "voteHistory"].forEach(k => Reflect.deleteProperty(old, k));
+    A.migrate(old);
+    ok(old.ruleVotes === null && Array.isArray(old.voteHistory), "an existing save migrates with votes off (null = never chosen)");
+    simSeason(A, old);
+    ok(old.phase === "offseason" && !old.ruleVote, "…and gets no ballot");
+  },
+
+  // Lobbying: pushes sway the clubs, a campaign puts your rule on the next ballot, both cost.
+  ruleLobby(A) {
+    section("Rule lobbying & campaigns");
+    const G = A.newGame(0, { seed: 51, rules: { legs: 1 }, ruleVotes: true });
+    ok(A.voteInfluence(G) === 3, "a new career starts with 3 influence");
+    const rows = A.voteOfficeRows(G);
+    const nOff = G.clubs.filter(c => (c.country || 0) === (G.clubs[G.userTeamId].country || 0) && !c.out).length;   // the user's nation at real size (92 in England)
+    ok(rows.length >= 7 && rows.every(r => r.status === "ok" && r.n === nOff - 1 && r.need === Math.ceil(nOff * 2 / 3)), `the League office lists ${rows.length} rules, each with a forecast (${rows[0].n} other clubs, ${rows[0].need} needed)`);
+    ok(rows.every(r => r.lean >= 0 && r.lean <= r.n), "support forecasts are club counts");
+    const k = rows[0].k, k2 = rows[1].k;
+    ok(A.startCampaign(G, k, "inf") === null && A.voteInfluence(G) === 1, "pushing a rule costs 2 influence");
+    ok(A.startCampaign(G, k2, "inf") !== null, "only one campaign at a time");
+    A.withdrawCampaign(G);
+    ok(!G.voteCampaign && A.voteInfluence(G) === 3, "withdrawing refunds it");
+    ok(A.startCampaign(G, "nope", "inf") !== null, "an unknown rule is refused");
+    A.startCampaign(G, k, "inf");
+    simSeason(A, G);
+    const V = G.ruleVote;
+    ok(V && V.items[0].k === k && V.items[0].mine === true && V.items[0].user === true, `the pushed rule (${k}) goes first on the ballot, with your yes`);
+    ok(!G.voteCampaign, "the campaign is spent once the ballot opens");
+    ok(A.voteInfluence(G) >= 3, `influence is topped up for the offseason (${A.voteInfluence(G)})`);
+    const j = V.items.length > 1 ? 1 : 0;
+    const tally = (g, i) => A.resolveRuleVote(g).items[i];
+    const clone = () => JSON.parse(JSON.stringify(G));
+    const base = tally(clone(), j);
+    G.voteInf = 10;
+    let e = null; for (let i = 0; i < 4; i++) e = e || A.lobbyBallot(G, j, 1, "inf");
+    ok(!e && G.ruleVote.items[j].lobby.n === 4 && A.voteInfluence(G) === 6, "four pushes cost four influence");
+    ok(A.lobbyBallot(G, j, 1, "inf") !== null, "no more than four pushes per item");
+    ok(A.lobbyBallot(G, j, -1, "inf") !== null, "can't lobby both ways");
+    const pushed = tally(clone(), j);
+    ok(pushed.yes > base.yes, `lobbying moves votes (${base.yes} → ${pushed.yes} yes)`);
+    ok(pushed.lobby && pushed.lobby.n === 4 && pushed.lobby.dir === 1, "the result remembers the lobbying");
+    // against
+    const base2 = tally(clone2(G), 0);
+    function clone2(g) { return JSON.parse(JSON.stringify(g)); }
+    // money
+    const t = G.clubs[G.userTeamId]; t.budget += 100;
+    const b0 = t.budget, G3 = clone2(G);
+    G3.ruleVote.items[0].lobby = null; G3.voteInf = 10;
+    const t3 = G3.clubs[G3.userTeamId];
+    ok(A.lobbyBallot(G3, 0, -1, "cash") === null && Math.abs(b0 - t3.budget - A.voteCashPrice(G3)) < 1e-6, `a push can be bought with money (${A.voteCashPrice(G3)}M off the budget)`);
+    for (let i = 0; i < 3; i++) A.lobbyBallot(G3, 0, -1, "inf");
+    const against = tally(G3, 0);
+    ok(against.yes < base2.yes || base2.yes === 0, `lobbying against moves votes the other way (${base2.yes} → ${against.yes})`);
+    t.budget = 0; G.ruleVote.items[0].lobby = null;
+    ok(A.lobbyBallot(G, 0, 1, "cash") !== null, "no money, no push");
+    // a campaign refunds when the rule can't go on that ballot
+    const G4 = A.newGame(0, { seed: 54, rules: { legs: 1 }, ruleVotes: true });
+    A.startCampaign(G4, k, "inf"); G4.pendingRules = { [k]: "x" };
+    simSeason(A, G4);
+    // revenue sharing: budgets move toward the average, the pool is conserved
+    const RS = A.newGame(0, { seed: 55, rules: { legs: 1 } }), bs = g => (g => g.clubs.filter(c => (c.country || 0) === 0))(g).map(t => t.budget), mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+    const sdv = a => { const m = mean(a); return Math.sqrt(mean(a.map(x => (x - m) * (x - m)))); };
+    const rb0 = bs(RS), rsd0 = sdv(rb0), rm0 = mean(rb0);
+    RS.rules.revShare = 0.2; A.applyRevShare(RS);
+    const rb1 = bs(RS);
+    ok(sdv(rb1) < rsd0 * 0.9 && Math.abs(mean(rb1) - rm0) < 0.5, `revenue sharing narrows the budget gap and keeps the pool (spread ${rsd0.toFixed(1)} → ${sdv(rb1).toFixed(1)})`);
+    RS.rules.revShare = 0; const rb2 = bs(RS); A.applyRevShare(RS); ok(JSON.stringify(bs(RS)) === JSON.stringify(rb2), "…and does nothing when it's off");
+    ok(!G4.voteCampaign && A.voteInfluence(G4) >= 3 && !(G4.ruleVote && G4.ruleVote.items.some(i => i.mine)), "a pushed rule that can't be proposed is refunded");
+  },
+
+  // Real league formats (Nov 2026): every nation's pyramid moves clubs the way the real
+  // league does — play-offs, relegation play-offs, play-outs — and a rule change can
+  // reshape one league without touching the others.
+  formats(A) {
+    section("Real league formats");
+    const G = A.newGame(0, { seed: 71, rules: { legs: 1 } });
+    const before = new Map(G.clubs.map(c => [c.id, c.div]));
+    simSeason(A, G);
+    ok(G.phase === "offseason" && G.leagueMoves && G.leagueMoves.season === G.season, "season end decides every promotion and relegation");
+    // [min, max] clubs relegated at each boundary (play-off ties can go either way)
+    const WANT = [[[3,3],[3,3],[4,4]], [[3,3],[4,4],[5,5]], [[2,3],[2,3],[4,4]], [[3,3],[4,4],[4,4]],
+                  [[2,3],[2,3],[3,3]], [[2,3],[0,0],[2,2]], [[2,3],[2,3],[3,3]], [[2,4],[3,3],[4,4]]];
+    const bad = [];
+    G.leagueMoves.moves.forEach(m => {
+      const [lo, hi] = WANT[m.country][m.upperDiv];
+      if (m.down.length !== m.up.length || m.down.length < lo || m.down.length > hi) bad.push(`${A.COUNTRIES[m.country].name} ${m.upperDiv}: ${m.down.length}/${m.up.length}`);
+    });
+    ok(!bad.length, "each boundary moves its real number of clubs, balanced", bad.join("; "));
+    const res = G.playoffs.results;
+    const has = (ci, lab) => res.some(r => r.country === ci && r.rounds.some(m => m.label.startsWith(lab)));
+    ok(has(2, "Relegation play-off") && has(6, "Relegation play-off") && has(7, "Relegation play-off"), "Germany, Portugal and Russia play relegation play-offs");
+    ok(res.filter(r => r.country === 7 && r.upperDiv === 0)[0].rounds.filter(m => m.label === "Relegation play-off").length === 2, "Russia has two relegation play-off ties");
+    ok(res.some(r => r.country === 0 && r.rounds.some(m => /final$/.test(m.label) && m.neutral)), "England's play-off final is a one-off at a neutral ground");
+    ok(res.some(r => r.country === 4 && r.upperDiv === 0 && r.rounds.some(m => m.label === "Relegation play-off") && r.rounds.some(m => /round 1/.test(m.label))), "France: the Ligue 2 play-off winner faces Ligue 1's third-bottom");
+    ok(res.some(r => r.country === 5 && r.notes.some(n => /Period 1 champions/.test(n)) && r.rounds.some(m => m.label === "Play-off · final")), "Netherlands: period champions, and the Eredivisie club waits in the final");
+    const it = res.find(r => r.country === 3 && r.upperDiv === 0 && r.kind !== "spareggio");
+    ok(it && (it.notes.some(n => /without a play-off/.test(n)) || it.rounds.some(m => /preliminary/.test(m.label))), "Italy: Serie B play-off with a preliminary round (or the 14-point rule)");
+    ok(res.some(r => r.country === 3 && r.upperDiv === 1 && (r.rounds.some(m => m.label === "Play-out") || r.notes.some(n => /play-out/.test(n)))), "Italy: Serie B play-out (or the 5-point rule)");
+    A.startNextSeason(G);
+    const wrong = []; A.COUNTRIES.forEach((_, ci) => { for (let d = 0; d < A.NUM_DIVS; d++) if (divClubs(G, ci, d).length !== A.realSize(ci, d)) wrong.push(`${ci}/${d}: ${divClubs(G, ci, d).length}`); });
+    ok(!wrong.length, "every division keeps its real size after the rollover", wrong.join("; "));
+    const nl = G.clubs.filter(c => c.country === 5 && (before.get(c.id) === 1) !== (c.div === 1) && (before.get(c.id) === 2 || c.div === 2) && (before.get(c.id) <= 2 && c.div <= 2) && Math.min(before.get(c.id), c.div) === 1);
+    ok(nl.length === 0, "no promotion between the Eerste and Tweede Divisie (as in real life)");
+
+    // one league's rule change leaves the others alone
+    const H = A.newGame(0, { seed: 72, rules: { legs: 1 } });
+    A.setRule(H, "promoReleg@0", 4); A.setRule(H, "relegPlayoff@2", false);
+    H.rules = Object.assign(H.rules, H.pendingRules || {}); H.pendingRules = null;
+    simSeason(A, H);
+    const mv = (ci, b) => H.leagueMoves.moves.find(m => m.country === ci && m.upperDiv === b).down.length;
+    ok([0, 1, 2].every(b => mv(0, b) === 4), "England at 4 up / 4 down: 4 move at every level");
+    ok([0, 1].every(b => mv(2, b) === 3) && !H.playoffs.results.some(r => r.country === 2 && r.rounds.some(m => m.label === "Relegation play-off")), "Germany without relegation play-offs: 3 go straight down");
+    ok(mv(1, 0) === 3 && mv(1, 1) === 4, "Spain keeps its real format");
+    const gn = A.formatNotes(A.newGame(0, { seed: 73 }), 2, 1).join(" ");
+    ok(/3rd plays the Bundesliga's 16th over two legs/.test(gn) && /16th plays the 3\. Liga's 3rd/.test(gn), `2. Bundesliga notes describe both relegation play-offs (real places of 18)`, gn);
+    const z = A.divZones(A.newGame(0, { seed: 73 }), 2, 0);
+    ok(z.length === 18 && z[15] === "rpo" && z[16] === "down" && z[17] === "down" && z[0] === "champ", "Bundesliga zones (18 clubs): 16th in the relegation play-off, 17th and 18th down");
+
+    // split season with halved points
+    const S = A.newGame(0, { seed: 74, rules: { legs: 2, "split@1": "halve" } });
+    const esp = S.clubs.find(c => c.country === 1 && c.div === 0).id;
+    simSeason(A, S);
+    let n = 0; S.schedule.forEach(rd => rd.forEach(g => { if (g.home === esp || g.away === esp) n++; }));
+    ok(n === 37, `Spain split: 19 + 18 league games (got ${n})`);
+    const t = A.tableFor(S, 0, 1);
+    ok(t.slice(0, 10).every(c => c.splitGroup === 0) && t.slice(10).every(c => c.splitGroup === 1), "the top half always ranks above the bottom half");
+    ok(t.every(c => c.preSplitPts != null && c.pld === 37), "points were halved at the split and every club played 37");
+    let en = 0; const eng = S.clubs.find(c => c.country === 0 && c.div === 0).id; S.schedule.forEach(rd => rd.forEach(g => { if (g.home === eng || g.away === eng) en++; }));
+    ok(en === 38, "England (no split) still plays 38");
+
+    // head-to-head vs goal difference
+    const T = A.newGame(0, { seed: 75, rules: { legs: 1 } });
+    const pair = ci => { const [a, b] = T.clubs.filter(c => c.country === ci && c.div === 0);
+      a.pts = b.pts = 50; a.gf = 30; a.ga = 40; b.gf = 40; b.ga = 20;   // b has the better goal difference
+      T.schedule[0].push({ home: a.id, away: b.id, div: 0, country: ci, played: true, hs: 1, as: 0 });   // …but a won the meeting
+      const tb = A.tableFor(T, 0, ci); return tb.indexOf(a) < tb.indexOf(b); };
+    ok(pair(1) === true, "La Liga: head-to-head first");
+    ok(pair(0) === false, "Premier League: goal difference first");
+    // Italy's spareggio
+    const I = A.newGame(0, { seed: 76, rules: { legs: 1 } });
+    const it0 = A.tableFor(I, 0, 3); it0[0].pts = it0[1].pts = 80;
+    const sp = A.runSpareggi(I);
+    ok(sp.length === 1 && sp[0].rounds[0].label === "Title play-off" && A.tableFor(I, 0, 3)[0].id === sp[0].rounds[0].winId, "Serie A: a points tie for the title is settled by a play-off match");
+
+    // an old save's default ladder becomes the real formats; a changed one stays
+    const O = JSON.parse(JSON.stringify(A.newGame(0, { seed: 77 })));
+    delete O.formatsV; O.rules.promoReleg = 3; O.rules.promoPlayoff = true;
+    A.migrate(O);
+    ok(O.rules.promoReleg === "real" && O.rules.promoPlayoff === "real", "old default ladder → real formats");
+    const P = JSON.parse(JSON.stringify(A.newGame(0, { seed: 78 })));
+    delete P.formatsV; P.rules.promoReleg = 4; P.rules.promoPlayoff = false;
+    A.migrate(P);
+    ok(P.rules.promoReleg === 4 && P.rules.promoPlayoff === false, "a ladder the user changed is kept (for every league)");
+  },
+
+  // Real clubs at real league sizes (Nov 2026), the league-size rule, clubs joining and
+  // leaving, relocation, and how an old invented-club save converts.
+  realClubs(A) {
+    section("Real clubs, real league sizes, expansion and relocation");
+    const G = A.newGame(0, { seed: 81, rules: { legs: 1 } });
+    const sz = (X, ci) => [0, 1, 2, 3].map(d => divClubs(X, ci, d).length).join("/");
+    ok(sz(G, 0) === "20/24/24/24" && sz(G, 2) === "18/18/20/18" && sz(G, 7) === "16/18/17/18", `real sizes: England ${sz(G, 0)}, Germany ${sz(G, 2)}, Russia ${sz(G, 7)}`);
+    ok(G.clubs.length === 611 && G.clubs[0].name === "Liverpool" && G.clubs.find(c => c.abbr === "BAY").name === "Bayern Munich", `${G.clubs.length} real clubs (club 0 = ${G.clubs[0].name})`);
+    ok(new Set(G.clubs.map(c => c.name)).size === G.clubs.length && new Set(G.clubs.map(c => c.abbr)).size === G.clubs.length, "names and abbreviations are unique");
+    const big = G.clubs.find(c => c.name === "Real Madrid"), small = G.clubs.find(c => c.name === "Mérida");
+    ok(big.prestige === 1 && big.capacity > G.clubs.find(c => c.name === "Málaga").capacity * 0.6, "a tier's biggest club starts with the most prestige");
+    // fixtures: each club plays everyone in its own league once (legs 1), spread over one season
+    const games = id => G.schedule.reduce((n, rd) => n + rd.filter(g => g.home === id || g.away === id).length, 0);
+    const one = (ci, d) => divClubs(G, ci, d)[0];
+    ok(games(one(0, 1).id) === 23 && games(one(2, 0).id) === 17 && games(one(7, 0).id) === 15 && games(one(7, 2).id) === 16,
+      `one leg: Championship 23, Bundesliga 17, Russian Premier Liga 15, odd-sized Second League A 16 (got ${games(one(0, 1).id)}, ${games(one(2, 0).id)}, ${games(one(7, 0).id)}, ${games(one(7, 2).id)})`);
+    const lastRound = id => { let r = -1; G.schedule.forEach((rd, i) => { if (rd.some(g => g.home === id || g.away === id)) r = i; }); return r; };
+    ok(new Set([one(0, 1), one(2, 0), one(7, 0), one(4, 3)].map(c => lastRound(c.id))).size === 1, "every league finishes on the same final weekend");
+    const H2 = A.newGame(0, { seed: 82, rules: { legs: 2 } });
+    const g2 = id => H2.schedule.reduce((n, rd) => n + rd.filter(g => g.home === id || g.away === id).length, 0);
+    ok(g2(divClubs(H2, 0, 1)[0].id) === 46 && g2(divClubs(H2, 2, 0)[0].id) === 34 && Object.values(H2.cupMD).includes("Final") && Object.values(H2.contMD).includes("Final"),
+      "home & away: 46 Championship games, 34 Bundesliga games, every cup round still on the calendar");
+    ok(G.cups[0].alive.length === 56 && G.cups[0].byes.length === 36 && G.cups[7].alive.length === 10, `cups: England's 92 → 28 preliminary ties, Russia's 69 → 5 (got ${G.cups[0].alive.length / 2}, ${G.cups[7].alive.length / 2})`);
+    const ln = A.formatNotes(G, 0, 1).join(" ");
+    ok(/bottom 3 go down/i.test(ln) && A.divZones(G, 0, 1).length === 24, "Championship zones cover 24 places");
+
+    // a season at real sizes keeps them
+    simSeason(A, G); A.startNextSeason(G);
+    const wrong = []; A.COUNTRIES.forEach((_, ci) => { for (let d = 0; d < 4; d++) if (divClubs(G, ci, d).length !== A.realSize(ci, d)) wrong.push(ci + "/" + d); });
+    ok(!wrong.length && G.clubs.length === 611, "after a season every league is still its real size", wrong.join(" "));
+
+    // the size rule: Bundesliga 18 → 20, Serie A 20 → 16, England 22 with relocation on
+    const S = A.newGame(0, { seed: 83, rules: { legs: 1, "size@2": 20, "size@3": 16, "size@0": 22, "relocation@0": "on" } });
+    simSeason(A, S);
+    const notes = S.leagueMoves.resize || {};
+    ok(notes[2] && notes[3] && notes[0], "the season's end announces the size changes", JSON.stringify(notes));
+    const n0 = S.clubs.length;
+    A.startNextSeason(S);
+    ok(sz(S, 2) === "20/18/20/18", `Bundesliga grows to 20 (Germany ${sz(S, 2)})`);
+    ok(sz(S, 3) === "16/20/20/18", `Serie A shrinks to 16 (Italy ${sz(S, 3)})`);
+    ok(sz(S, 0) === "22/24/24/24", `Premier League grows to 22 (England ${sz(S, 0)})`);
+    const out = S.clubs.filter(c => c.out);
+    ok(out.length === 4 && out.every(c => c.country === 3 && c.div === -1 && !Object.values(S.players).some(p => p.teamId === c.id)), `4 Italian clubs drop out of the league and release their players (${out.map(c => c.name).join(", ")})`);
+    ok(S.clubs.length === n0 + 4, `${S.clubs.length - n0} new clubs join (2 German + 2 English)`);
+    const founded = S.clubs.filter(c => c.founded);
+    ok(founded.length === 1 && founded[0].country === 0 && founded[0].city === "Warrington", `with relocation on, one English place goes to an expansion club (${founded.map(c => c.name)})`);
+    const fresh = S.clubs.slice(n0);
+    ok(fresh.every(c => Object.values(S.players).filter(p => p.teamId === c.id).length >= 20 && c.manager), "new clubs arrive with a squad and a manager");
+    ok(!S.schedule.some(rd => rd.some(g => out.some(c => c.id === g.home || c.id === g.away))), "clubs outside the league have no fixtures");
+    ok(S.cups[3].alive.concat(S.cups[3].byes || []).every(id => !S.clubs[id].out), "…and aren't in the cup");
+
+    // relocation: the user's club moves in the close season
+    const R = A.newGame(0, { seed: 84, rules: { legs: 1, "relocation@0": "on" } });
+    R.phase = "offseason"; R.boardConfidence = 70;
+    const u = R.clubs[R.userTeamId], opts = A.relocationOptions(R, u.id);
+    ok(opts.length === 8 && opts[0].city === "Warrington", `relocation options are the nation's cities without a club (${opts.map(o => o.city).join(", ")})`);
+    const r = A.relocateClub(R, u.id, "Warrington", false);
+    ok(r.ok && u.city === "Warrington" && u.name === "Warrington United" && u.rivalId == null && (u.movedFrom || [])[0] === "Liverpool", `the club moves (${u.name}, ${u.capacity} seats)`);
+    ok(!A.relocationOptions(R, u.id).some(o => o.city === "Warrington") && !A.relocateClub(R, 1, "Warrington").ok, "the new city is taken");
+    const R2 = A.newGame(0, { seed: 85 }); R2.phase = "offseason";
+    ok(!A.relocateClub(R2, 0, "Warrington").ok && A.relocationOptions(R2, 0).length === 0, "with the real rule (relocation off) nobody moves");
+
+    // an old save of invented clubs, 20 to a tier, converts
+    const O = A.newGame(0, { seed: 86, legacy: true, rules: { legs: 1 } });
+    delete O.clubsV;
+    const oldName = O.clubs[O.userTeamId].name;
+    O.finalsArchive = [{ comp: "FA Cup", homeName: oldName, home: O.clubs[O.userTeamId].abbr }];
+    O.clubs[5].honours = [{ season: 2025, type: "cup", label: `Beat ${oldName} in the final` }];
+    const rivalOld = O.clubs[3].name; O.clubs[O.userTeamId]._rivalName = rivalOld;
+    A.migrate(O);
+    ok(O.clubs[O.userTeamId]._rivalName === O.clubs[3].name && O.clubs[3].name !== rivalOld, `text fields on a club follow too (${rivalOld} → ${O.clubs[O.userTeamId]._rivalName})`);
+    const nm = new Set(A.REAL_CLUBS.flatMap(R => R.tiers.flat().concat(R.reserve)).map(x => x.name));
+    ok(O.clubsV === A.CLUBS_V && O.clubs.every(c => nm.has(c.name)), "every invented club now has a real name");
+    ok(O.finalsArchive[0].homeName === O.clubs[O.userTeamId].name && O.finalsArchive[0].home === O.clubs[O.userTeamId].abbr && O.clubs[5].honours[0].label.includes(O.clubs[O.userTeamId].name), `text history follows the rename (${oldName} → ${O.clubs[O.userTeamId].name})`);
+    ok(sz(O, 0) === "20/20/20/20", "sizes stay 20 until the season ends");
+    simSeason(A, O); A.startNextSeason(O);
+    const wr = []; A.COUNTRIES.forEach((_, ci) => { for (let d = 0; d < 4; d++) if (divClubs(O, ci, d).length !== A.realSize(ci, d)) wr.push(`${ci}/${d}=${divClubs(O, ci, d).length}`); });
+    ok(!wr.length, "after one season the old save's leagues are their real sizes", wr.join(" "));
+    ok(O.clubs.filter(c => c.out).length === 41 && O.clubs.length === 652, `England gains 12 clubs, five other nations lose 41 (${O.clubs.filter(c => c.out).length} out, ${O.clubs.length} total)`);
+    const snap = JSON.stringify(O.clubs.map(c => c.name)); A.migrate(O);
+    ok(JSON.stringify(O.clubs.map(c => c.name)) === snap, "migrating again changes nothing");
+    // an old save caught in the summer names clubs by next season's tier
+    const Q = A.newGame(0, { seed: 87, legacy: true, rules: { legs: 1 } });
+    delete Q.clubsV; simSeason(A, Q);
+    const relId = Q.leagueMoves.moves.find(m => m.country === 1 && m.upperDiv === 0).down[0];
+    const upId = Q.leagueMoves.moves.find(m => m.country === 1 && m.upperDiv === 0).up[0];
+    A.migrate(Q);
+    const tierOf = name => A.REAL_CLUBS[1].tiers.findIndex(t => t.some(x => x.name === name));
+    ok(tierOf(Q.clubs[relId].name) === 1 && tierOf(Q.clubs[upId].name) === 0, `in the summer, a relegated club gets a Segunda name (${Q.clubs[relId].name}) and a promoted one a La Liga name (${Q.clubs[upId].name})`);
+  },
+
+  // Real names only (Nov 2026): the stand-in nations (Albion, Iberia, …) are gone, and a
+  // save that stored their names as text reads with the real ones after migrate.
+  realNames(A) {
+    section("Real league / nation names");
+    const OLD = /(?<![A-Za-z] )Albion|Iberia|Rhineland|Padania|Gallia|Batavia|Lusitania|Sarmatia|Primera Liga|Ligue Première|Liga Lusa|🦁|🐂|🦅|🐺|🐓|🌷|⚓|🐻/;
+    ok(A.COUNTRIES.map(c => c.name).join() === "England,Spain,Germany,Italy,France,Netherlands,Portugal,Russia", "the eight nations are real countries");
+    ok(A.COUNTRIES.every(c => c.cup && !/ Cup$/.test(c.cup.replace(/^(FA|KNVB|Russian) Cup$/, "x"))), "each nation has its real cup name");
+    const G = A.newGame(0, { seed: 61, rules: { legs: 1 } });
+    ok(G.worldNames === 2, "a new career is stamped as using the real names");
+    const clubOf = (ci, d) => G.clubs.find(c => (c.country || 0) === ci && c.div === d);
+    const eng = clubOf(0, 0), esp = clubOf(1, 0), por = clubOf(6, 1), rus = clubOf(7, 1);
+    // dress it up as an old save
+    delete G.worldNames;
+    eng.name = eng.name.split(" ")[0] + " Albion";
+    eng.honours = [{ season: 2026, type: "cup", label: "Albion Cup winners" }];
+    esp.honours = [{ season: 2026, type: "league", label: "Primera Liga champions" }, { season: 2025, type: "promo", label: "Promoted to Segunda" }];
+    por.honours = [{ season: 2026, type: "promo", label: "Promoted to Liga 2" }];
+    rus.honours = [{ season: 2026, type: "promo", label: "Promoted to Liga 2" }];
+    G.news.unshift({ season: 2026, msg: `⬆️ ${por.name} are promoted to the Liga 2`, teamId: por.id },
+      { season: 2026, msg: `⬆️ ${rus.name} are promoted to the Liga 2`, teamId: rus.id },
+      { season: 2026, msg: "🌐 Friendly: 🦁 Albion 2-1 🐻 Sarmatia", teamId: null },
+      { season: 2026, msg: "📺 Gallia's TV deal has COLLAPSED", teamId: null });
+    G.finalsArchive = [{ comp: "Gallia Cup", homeName: "🦁 Albion", home: "🦁Alb" }];
+    const p = Object.values(G.players).find(x => x.teamId === por.id);
+    p.history = [{ season: 2025, country: 6, league: "Campeonato", team: por.name }, { season: 2024, country: 7, league: "Liga 3", team: rus.name }];
+    A.migrate(G);
+    ok(G.worldNames === 2, "migrate stamps an old save");
+    ok(eng.name.endsWith(" Albion"), `a club called "… Albion" keeps its name (${eng.name})`);
+    ok(eng.honours[0].label === "FA Cup winners", `old cup honour → ${eng.honours[0].label}`);
+    ok(esp.honours.some(h => h.label === "La Liga champions") && esp.honours.some(h => h.label === "Promoted to Segunda División"), `Spanish honours → ${esp.honours.map(h => h.label).join(" / ")}`);
+    ok(por.honours[0].label === "Promoted to Liga Portugal 2" && rus.honours[0].label === "Promoted to Second League A", `"Liga 2" follows the club's country (${por.honours[0].label} / ${rus.honours[0].label})`);
+    ok(G.news[0].msg.endsWith("Liga Portugal 2") && G.news[1].msg.endsWith("Second League A"), "news items use their club's country");
+    ok(G.news[2].msg.includes("England 2-1") && G.news[2].msg.includes("Russia") && G.news[3].msg.startsWith("📺 France's TV deal"), `international / nation news → ${G.news[2].msg}`);
+    const f = G.finalsArchive[0];
+    ok(f.comp === "Coupe de France" && f.homeName.endsWith(" England") && f.home.endsWith("Eng"), `finals archive → ${f.comp}, ${f.homeName}`);
+    ok(p.history[0].league === "Liga 3" && p.history[1].league === "Second League B", `player history rows → ${p.history.map(h => h.league).join(", ")}`);
+    // "Albion" is also a club suffix (nick / name) — that is a club, not the old nation
+    const js = JSON.stringify(G, (k, v) => (k === "nick" || k === "name") && typeof v === "string" && /Albion$/.test(v) ? "" : v);
+    const bad = js.match(OLD);
+    ok(!bad, "no stand-in names left anywhere in the save", bad && js.slice(Math.max(0, bad.index - 60), bad.index + 40));
+    const snap = JSON.stringify(G); A.migrate(G);
+    ok(JSON.stringify(G) === snap, "migrating again changes nothing");
   },
 };
 
