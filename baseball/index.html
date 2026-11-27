@@ -92,7 +92,7 @@ const RULES_DEFAULT = {
   lenWS:        7,         // World Series
   reseed:      true,       // re-seed each round so the top survivor draws the worst
   // --- in-game ---
-  dh:          "universal",// "universal" | "empire" (Empire league only) | "none" (pitchers hit)
+  dh:          "universal",// "universal" | "empire" (American League only — old key name kept) | "none" (pitchers hit)
   extras:      "standard", // "standard" | "ghost" (free runner on 2nd each extra half)
   mercy:       0,          // 0 = off; otherwise end the game at this run margin after 7 innings
   // --- roster & money ---
@@ -102,7 +102,17 @@ const RULES_DEFAULT = {
   taxRate:     0.3,        // soft-cap penalty per $M over the line
   floorAmount: 0,          // 0 = off; otherwise a payroll floor in $M
   tradeDeadlineOn: true,
+  leagueSize:  30,         // clubs in the league; a vote can expand it to 32 (expandLeague)
+  revShare:    0,          // 0 = off; else the share of each club's gap to the league-average budget pooled at each rollover
   draftLottery: false,     // false = strict reverse standings
+  // GOLD PLAN draft order (the PWHL's system). On = once a club is mathematically out of the
+  // playoffs, every win from then on goes into a side table; the non-playoff clubs pick in order
+  // of that table (most wins first), ahead of the playoff clubs. Overrides draftLottery.
+  goldPlan:    false,
+  // Where the Gold Plan starts counting: "elim" = from the night each club is mathematically out
+  // (the PWHL rule); "deadline" = every club's wins from the trade deadline on, so getting
+  // eliminated early buys nothing (the draft lab found that's how the "elim" version gets gamed).
+  goldFrom:    "elim",
 };
 // Read the active rule set. Always returns every key.
 function rules(G){
@@ -112,7 +122,7 @@ function rules(G){
   return out;
 }
 // Structural knobs can't change mid-season without invalidating the schedule/bracket.
-const STRUCTURAL_RULES = ["seasonLen","playoffTeams","lenWC","lenDS","lenCS","lenWS","reseed","draftLottery"];
+const STRUCTURAL_RULES = ["seasonLen","playoffTeams","lenWC","lenDS","lenCS","lenWS","reseed","draftLottery","goldPlan","goldFrom"];
 const isStructural = k => STRUCTURAL_RULES.indexOf(k) >= 0;
 // Stage a structural change for the next rollover (or apply it now if we're between
 // seasons and the calendar is about to be rebuilt anyway).
@@ -161,7 +171,7 @@ const RULE_LABEL = {
   reseed:"re-seeding", dh:"designated hitter", extras:"extra innings",
   mercy:"mercy rule", rosterCap:"roster limit", capMode:"salary cap", capAmount:"cap number",
   taxRate:"luxury tax rate", floorAmount:"payroll floor", tradeDeadlineOn:"trade deadline",
-  draftLottery:"draft lottery",
+  draftLottery:"draft lottery", goldPlan:"Gold Plan draft order", goldFrom:"Gold Plan start", revShare:"revenue sharing", leagueSize:"league size",
 };
 // Scale a matchup count so a full slate lands near the chosen season length. The
 // 162-game slate is 18/8/2 per opponent; shorter seasons divide it down and re-plan
@@ -172,8 +182,326 @@ function dhFor(G, team){
   const d = rules(G).dh;
   if(d==="universal") return true;
   if(d==="none") return false;
-  return !team || team.league==="Empire";     // "empire" — DH only in the Empire league
+  return !team || team.league==="American";     // "empire" — DH only in the American League (the old key name is kept)
 }
+
+/* --------------------------- league rule votes --------------------------- */
+// Once per offseason the league puts one to three proposed rule changes to a vote
+// of the clubs (the rule-change ballot from the old FIFA mobile manager mode).
+// Every proposal is a REAL rule the engine already honours (RULE_BALLOT below).
+// AI clubs vote their own interest: `voteCtx` sizes each club up — `str` = last
+// season's record as a 0–1 percentile (1 = best), `rich` = money percentile,
+// `trad` = a fixed per-club traditionalist streak (-1..1) — and each item's `lean`
+// turns that into a yes or a no, with a league-wide "mood" per item so an idea's
+// time can come. Two-thirds of ALL voting clubs passes; the user not voting counts
+// as not-yes. A passed change goes into G.pendingRules, so applyPendingRules
+// brings it in at the rollover — nothing ever changes mid-season.
+//   G.ruleVote    the open ballot {season, items:[{k,from,to,title,blurb,why,user}]}
+//   G.voteHistory every result {season, items:[{k,from,to,title,yes,no,abst,need,passed,user,votes}]}
+//   G.ruleVotes   on/off — true for new careers; null = an old save that never chose (off)
+// The votes use their own hash-seeded stream (`voteRand`), so a ballot never
+// shifts the main RNG and the same career always gets the same ballot.
+const VOTE_PASS = 2/3;
+const VOTE_KEEP_DETAIL = 12;   // seasons that keep the club-by-club roll call
+function voteRand(seed){
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function voteHash(){
+  let h = 2166136261;
+  for(let i=0;i<arguments.length;i++){ h ^= (arguments[i] | 0); h = Math.imul(h, 16777619); h ^= h >>> 13; }
+  return h >>> 0;
+}
+// Each club's interests, ranked against the other voters.
+function voteCtx(G){
+  const clubs = voteClubs(G), n = clubs.length;
+  const pct = key => { const out = {}; clubs.slice().sort((a,b)=>a[key]-b[key]).forEach((c,i)=>{ out[c.id] = n>1 ? i/(n-1) : 0.5; }); return out; };
+  const sr = pct("win"), rr = pct("money"), salt = voteSaltOf(G);
+  return clubs.map(c => Object.assign({}, c, { str: sr[c.id], rich: rr[c.id], trad: (voteHash(salt, c.id, 77) % 2001)/1000 - 1 }));
+}
+// A proposal is only on the table if it would change something, wasn't voted on
+// last offseason, and isn't already staged by the commissioner.
+function ballotCandidates(G, season){
+  const recent = new Set();
+  (G.voteHistory||[]).forEach(h => { if(h.season >= season-1) h.items.forEach(i => recent.add(i.k)); });
+  const staged = G.pendingRules || {};
+  return RULE_BALLOT.map(b => {
+    if(recent.has(b.k) || staged[b.k]!=null || (b.ok && !b.ok(G))) return null;
+    const from = ruleValue(G, b.k), p = b.propose(from, G);
+    return p && p.to!==from ? Object.assign({ k:b.k, from, w:b.w||1, why:b.why }, p) : null;
+  }).filter(Boolean);
+}
+function openRuleVote(G){
+  if(!G || !G.ruleVotes || G.ruleVote) return null;
+  const season = voteSeason(G);
+  if((G.voteHistory||[]).some(h => h.season===season)) return null;
+  const rng = voteRand(voteHash(voteSaltOf(G), season, 1));
+  const cands = ballotCandidates(G, season), items = [];
+  voteTakeCampaign(G, cands, items); voteGainInfluence(G);   // a rule you pushed goes on first
+  const n = Math.min(cands.length + items.length, rng() < 0.35 ? 3 : 2);
+  while(items.length < n){
+    const tot = cands.reduce((s,c)=>s+c.w, 0); let r = rng()*tot, i = 0;
+    for(; i<cands.length-1; i++){ r -= cands[i].w; if(r <= 0) break; }
+    items.push(cands.splice(i,1)[0]);
+  }
+  if(!items.length) return null;
+  G.ruleVote = { season, items: items.map(it => ({ k:it.k, from:it.from, to:it.to, title:it.title, blurb:it.blurb, why:it.why, mine:!!it.mine, user:it.mine ? true : null, lobby:null })) };
+  voteNews(G, `🗳️ The clubs will vote on ${items.length} rule change${items.length>1?"s":""} this offseason: ${items.map(i=>i.title).join("; ")}.`);
+  return G.ruleVote;
+}
+// The user's ballot: true = yes, false = no, null = abstain.
+function castRuleVote(G, j, v){ if(G.ruleVote && G.ruleVote.items[j]) G.ruleVote.items[j].user = v; }
+function resolveRuleVote(G){
+  const V = G && G.ruleVote; if(!V) return null;
+  const ctx = voteCtx(G), N = ctx.length, need = Math.ceil(N*VOTE_PASS - 1e-9), me = voteUserId(G);
+  const rng = voteRand(voteHash(voteSaltOf(G), V.season, 2));
+  const out = { season: V.season, n: N, items: [] };
+  V.items.forEach(it => {
+    const def = RULE_BALLOT.find(b => b.k===it.k);
+    const mood = (rng()-0.5)*0.7;
+    const votes = {}; let yes = 0, no = 0, abst = 0;
+    ctx.forEach(c => {
+      let v;
+      if(c.id===me) v = it.user===true ? 1 : it.user===false ? 0 : null;
+      else v = ((def ? def.lean(c, it.to, it.from) : 0) + mood + (rng()-0.5)*0.7 - 0.08 + voteLobbyBias(it)) > 0 ? 1 : 0;
+      if(v===1) yes++; else if(v===0) no++; else abst++;
+      votes[c.id] = v;
+    });
+    const passed = yes >= need;
+    if(passed) voteStage(G, it.k, it.to);
+    out.items.push({ k:it.k, from:it.from, to:it.to, title:it.title, blurb:it.blurb, yes, no, abst, need, passed, user:it.user, mine:!!it.mine, lobby:it.lobby||null, votes });
+    voteNews(G, `🗳️ Rule vote: "${it.title}" ${passed ? "PASSED" : "was voted down"}, ${yes}–${no}${passed ? ` — it takes effect in ${voteNextLabel(G)}` : ` (${need} needed)`}.`);
+  });
+  (G.voteHistory = G.voteHistory || []).push(out);
+  G.voteHistory.forEach((h,i) => { if(i < G.voteHistory.length - VOTE_KEEP_DETAIL) h.items.forEach(x => { delete x.votes; }); });
+  G.ruleVote = null;
+  return out;
+}
+// What the UI says about a rule value ("Soft cap", "6 teams", "On").
+function voteValText(k, v){
+  const b = RULE_BALLOT.find(x => x.k===k);
+  if(b && b.label) return b.label(v);
+  return v===true ? "On" : v===false ? "Off" : String(v);
+}
+
+// ---- baseball's side of the rule vote: who votes, and what can be proposed ----
+function voteClubs(G){ return G.teams.map(t => ({ id:t.id, abbr:t.abbr, name:t.name, win:(t.w+t.l) ? t.w/(t.w+t.l) : 0.5, money:t.budget||150 })); }
+function voteAbbr(G, id){ const t = G.teams[id]; return t ? t.abbr : "?"; }
+function voteUserId(G){ return G.userTeamId; }
+function voteSeason(G){ return G.season; }
+function voteNextLabel(G){ return `the ${G.season+1} season`; }
+function voteStage(G, k, v){ (G.pendingRules = G.pendingRules || {})[k] = v; }
+function voteNews(G, msg){ logNews(G, "event", msg, null); }
+function voteSaltOf(G){ if(G.voteSalt==null) G.voteSalt = Math.floor(_rng()*2147483647); return G.voteSalt; }
+function voteBody(G){ return `the ${G.teams.length} clubs`; }
+const CAP_ORD = { none:0, soft:1, hard:2 };
+const LOTTERY_LEAN = c => c.str < 0.3 ? -0.9 + c.str*2 : 0.35 - Math.max(0, c.str-0.75)*0.8;
+const GOLD_LEAN = c => c.str < 0.35 ? -1 + c.str*1.5 : c.str <= 0.75 ? 0.45 : 0.1;
+const PLAYOFF_SIZES = [3,4,5,6,8];
+// ---- lobbying, campaigns and the League office (same in all four games) ----
+// Two currencies. INFLUENCE: +2 every offseason (+1 more after a good season), banked up to
+// VOTE_INF_MAX. MONEY: each game says what a push costs (voteCashPrice / voteCashHave / voteCashPay;
+// null = that game has no spare money to spend). Two things you can do with them:
+//   LOBBY     on an open ballot item — each push nudges every AI club's `lean` toward yes (or no)
+//             by VOTE_PUSH, up to VOTE_PUSH_MAX pushes, one direction per item.
+//   CAMPAIGN  pick any rule from the League office; it goes on the next offseason's ballot (first).
+// Neither touches the main RNG, and neither exists unless the user uses it, so a career that never
+// lobbies votes exactly as before.
+const VOTE_INF_MAX = 10, VOTE_PUSH = 0.10, VOTE_PUSH_MAX = 4, VOTE_CAMPAIGN_COST = 2;
+function voteInfluence(G){ return G.voteInf==null ? 3 : G.voteInf; }
+function voteGainInfluence(G){
+  const me = voteCtx(G).find(c => c.id===voteUserId(G));
+  G.voteInf = Math.min(VOTE_INF_MAX, voteInfluence(G) + 2 + (me && me.str > 0.7 ? 1 : 0));
+}
+function voteCanPay(G, how, n){
+  if(how==="inf") return voteInfluence(G) >= n;
+  const p = voteCashPrice(G); return p!=null && voteCashHave(G) >= p*n - 1e-9;
+}
+// Returns the amount of money actually taken (0 for influence), or -1 if it can't be paid.
+function votePay(G, how, n){
+  if(!voteCanPay(G, how, n)) return -1;
+  if(how==="inf"){ G.voteInf = voteInfluence(G) - n; return 0; }
+  const amt = voteCashPrice(G)*n; voteCashPay(G, amt); return amt;
+}
+function voteRefund(G, spec){
+  if(!spec) return;
+  if(spec.inf) G.voteInf = Math.min(VOTE_INF_MAX, voteInfluence(G) + spec.inf);
+  if(spec.cash) voteCashPay(G, -spec.cash);
+}
+// Push the clubs toward yes (dir 1) or no (dir -1) on one open ballot item. Returns an error string or null.
+function lobbyBallot(G, j, dir, how){
+  const it = G.ruleVote && G.ruleVote.items[j]; if(!it) return "There is no open ballot.";
+  const L = it.lobby || { dir, n:0, inf:0, cash:0 };
+  if(L.n && L.dir!==dir) return "You're already lobbying the other way on this one.";
+  if(L.n >= VOTE_PUSH_MAX) return "The clubs have heard all they're going to.";
+  const paid = votePay(G, how, 1);
+  if(paid < 0) return how==="inf" ? "Not enough influence." : "Not enough money.";
+  L.dir = dir; L.n++; if(how==="inf") L.inf++; else L.cash += paid;
+  it.lobby = L; return null;
+}
+function voteLobbyBias(it){ return it.lobby ? it.lobby.dir*VOTE_PUSH*it.lobby.n : 0; }
+// Which ballot the next campaign would land on, and whether this rule is allowed on it.
+function voteNextBallotSeason(G){
+  const season = voteSeason(G);
+  return (G.ruleVote || (G.voteHistory||[]).some(h => h.season===season)) ? season+1 : season;
+}
+// Each rule in the book with where it stands: ok | recent (voted on last offseason) | staged | na.
+function voteOfficeRows(G){
+  const next = voteNextBallotSeason(G), recent = new Set(), staged = G.pendingRules || {};
+  (G.voteHistory||[]).forEach(h => { if(h.season >= next-1) h.items.forEach(i => recent.add(i.k)); });
+  const ctx = voteCtx(G), N = ctx.length, need = Math.ceil(N*VOTE_PASS - 1e-9);
+  return RULE_BALLOT.map(b => {
+    if(b.ok && !b.ok(G)) return null;
+    const from = ruleValue(G, b.k), p = b.propose(from, G);
+    if(!p || p.to===from) return null;
+    const status = staged[b.k]!=null ? "staged" : recent.has(b.k) ? "recent" : "ok";
+    const lean = ctx.filter(c => c.id!==voteUserId(G) && (b.lean(c, p.to, from) - 0.08) > 0).length;
+    return { k:b.k, from, to:p.to, title:p.title, blurb:p.blurb, why:b.why, status, lean, n:N-1, need };
+  }).filter(Boolean);
+}
+function startCampaign(G, k, how){
+  if(G.voteCampaign) return "You're already pushing a rule — withdraw it first.";
+  const row = voteOfficeRows(G).find(r => r.k===k);
+  if(!row) return "That rule isn't available right now.";
+  if(row.status!=="ok") return row.status==="staged" ? "A rule change for that is already staged." : "That was on the ballot last offseason — give the clubs a year.";
+  const paid = votePay(G, how, VOTE_CAMPAIGN_COST);
+  if(paid < 0) return how==="inf" ? "Not enough influence." : "Not enough money.";
+  G.voteCampaign = { k, season: voteSeason(G), inf: how==="inf" ? VOTE_CAMPAIGN_COST : 0, cash: paid };
+  return null;
+}
+function withdrawCampaign(G){ if(G.voteCampaign){ voteRefund(G, G.voteCampaign); G.voteCampaign = null; } }
+// At the top of openRuleVote: a rule the user pushed goes on the ballot first.
+function voteTakeCampaign(G, cands, items){
+  const c = G.voteCampaign; if(!c) return;
+  G.voteCampaign = null;
+  const i = cands.findIndex(x => x.k===c.k);
+  if(i < 0){ voteRefund(G, c); return; }                 // can't go on this ballot — you get it back
+  const it = cands.splice(i, 1)[0]; it.mine = true; items.push(it);
+}
+function voteCashPrice(G){ return 3; }   // $M a push
+function voteCashHave(G){ const t = G.teams[G.userTeamId]; return t ? t.budget - payroll(G, t.id) : 0; }
+function voteCashPay(G, amt){ const t = G.teams[G.userTeamId]; if(t) t.budget = +(t.budget - amt).toFixed(1); }
+function voteCashText(a){ return money(a); }
+// Revenue sharing: every club's budget moves `revShare` of the way toward its group's average,
+// so the pool is conserved — the rich pay in, the poor draw out. Applied once at each rollover.
+function applyRevShare(G){
+  const r = rules(G).revShare; if(!r) return;
+  const groups = {};
+  G.teams.forEach(t => { if(t.budget!=null) (groups[0] = groups[0] || []).push(t); });
+  Object.keys(groups).forEach(g => { const ts = groups[g], mean = ts.reduce((s,t)=>s+t.budget,0)/ts.length;
+    ts.forEach(t => { t.budget = Math.round((t.budget + (mean - t.budget)*r)*10)/10; }); });
+}
+const RULE_BALLOT = [
+  { k:"capMode", w:1.2, why:"Small-budget clubs want a level field; the big spenders hate it.",
+    label: v => ({ none:"No cap", soft:"Luxury tax", hard:"Hard cap" })[v] || v,
+    propose: (from, G) => { const R = rules(G);
+      if(from==="none") return { to:"soft", title:`Luxury tax on payrolls over ${money(R.capAmount)}`, blurb:`Clubs pay ${Math.round(R.taxRate*100)}% of every dollar over the line out of next year's budget.` };
+      if(from==="soft") return { to:"hard", title:`Hard salary cap at ${money(R.capAmount)}`, blurb:"No club may carry a payroll over the cap — signings and trades that break it are blocked." };
+      return { to:"soft", title:"Soften the hard cap into a luxury tax", blurb:`Clubs could spend past ${money(R.capAmount)} again, paying ${Math.round(R.taxRate*100)}% tax on the overage.` }; },
+    lean: (c, to, from) => { const s = (0.5-c.rich)*1.7 + (0.5-c.str)*0.3; return CAP_ORD[to] > CAP_ORD[from] ? s : -s; } },
+  { k:"floorAmount", w:0.8, why:"Rich clubs want everyone to spend; the thrifty clubs would be the ones paying.",
+    label: v => v ? `${money(v)} floor` : "No floor",
+    propose: from => from ? { to:0, title:"Scrap the payroll floor", blurb:"Clubs could spend as little as they like again." }
+                          : { to:90, title:"Payroll floor: every club spends at least $90.0M", blurb:"A club under the floor pays the shortfall to the league at the rollover." },
+    lean: (c, to) => { const s = (c.rich-0.5)*1.4 + (c.str-0.5)*0.4; return to ? s : -s; } },
+  { k:"draftLottery", w:1, why:"The worst clubs want the #1 pick guaranteed; the middle of the pack wants a shot at it.",
+    ok: G => !ruleValue(G, "goldPlan"),
+    label: v => v ? "Lottery" : "Reverse standings",
+    propose: from => from ? { to:false, title:"Back to a strict reverse-order draft", blurb:"Worst record picks first, no lottery." }
+                          : { to:true, title:"Draft lottery for the top four picks", blurb:"The bottom 12 clubs enter a weighted lottery — tanking pays less." },
+    lean: (c, to) => to ? LOTTERY_LEAN(c) : -LOTTERY_LEAN(c) },
+  { k:"goldPlan", w:1.2, why:"Rebuilding clubs lose their sure top pick; mid-table clubs like being paid for winning late.",
+    ok: () => "goldPlan" in RULES_DEFAULT,
+    label: v => v ? "Gold Plan" : "Off",
+    propose: from => from ? { to:false, title:"Scrap the Gold Plan draft order", blurb:"The draft goes back to the reverse-standings order." }
+                          : { to:true, title:"Gold Plan draft: after a club is eliminated, its wins earn points toward the #1 pick", blurb:"Non-playoff clubs pick in order of the wins they collect once they're out of the race. Tanking stops paying." },
+    lean: (c, to) => to ? GOLD_LEAN(c) : -GOLD_LEAN(c) },
+  { k:"playoffTeams", w:1, why:"Bubble clubs and the gate want more October; the top seeds don't want the field watered down.",
+    label: v => `${v} per league`,
+    propose: from => { const i = PLAYOFF_SIZES.indexOf(from);
+      const to = from>=8 ? 6 : PLAYOFF_SIZES[Math.min(PLAYOFF_SIZES.length-1, (i<0?2:i)+1)];
+      return { to, title: to>from ? `Expand the playoffs to ${to} clubs per league` : `Cut the playoffs to ${to} clubs per league`,
+        blurb: to>from ? "More clubs play in October; the top seeds still get byes where the bracket allows." : "A tighter field — only the best clubs play in October." }; },
+    lean: (c, to, from) => { const s = (0.72-c.str)*1.1 - (to>=6?0.15:0) - (to>=8?0.2:0) + (c.rich-0.5)*0.2; return to>from ? s : -s; } },
+  { k:"dh", w:0.9, why:"Traditionalists miss pitchers hitting; most front offices like the extra bat.",
+    label: v => ({ universal:"Universal DH", empire:"AL-only DH", none:"Pitchers hit" })[v] || v,
+    propose: from => from==="universal" ? { to:"none", title:"Bring back pitchers hitting (no DH)", blurb:"The weakest bat in every order gives way to the pitcher." }
+                                        : { to:"universal", title:"Universal DH in every park", blurb:"Every club uses a designated hitter, home and away." },
+    lean: (c, to) => to==="none" ? c.trad*0.9 - 0.2 : -c.trad*0.9 + 0.3 },
+  { k:"extras", w:0.8, why:"Modernisers want shorter games; purists want them played out.",
+    label: v => v==="ghost" ? "Ghost runner" : "Classic",
+    propose: from => from==="ghost" ? { to:"standard", title:"Scrap the ghost runner in extra innings", blurb:"Play it out, as many innings as it takes." }
+                                    : { to:"ghost", title:"Ghost runner on second in extra innings", blurb:"A free runner starts each extra half-inning — games end sooner." },
+    lean: (c, to) => to==="ghost" ? -c.trad*0.8 + 0.05 : c.trad*0.8 + 0.1 },
+  { k:"mercy", w:0.6, why:"Struggling clubs would rather not wear the 20–2 losses; purists object.",
+    label: v => v ? `${v}-run rule` : "Off",
+    propose: from => from ? { to:0, title:"Scrap the mercy rule", blurb:"Games always go the full nine again." }
+                          : { to:10, title:"10-run mercy rule after seven innings", blurb:"A lead of 10 or more after seven ends the game early." },
+    lean: (c, to) => { const s = (0.45-c.str)*1.0 - c.trad*0.5 - 0.05; return to ? s : -s; } },
+  { k:"tradeDeadlineOn", w:0.6, why:"Contenders and big spenders want to buy all summer; everyone else wants a line drawn.",
+    label: v => v ? "On" : "Off",
+    propose: from => from ? { to:false, title:"Scrap the trade deadline", blurb:"Clubs could trade all season long." }
+                          : { to:true, title:"Bring back the trade deadline", blurb:"The market closes partway through the season." },
+    lean: (c, to) => { const s = (c.str-0.5)*0.6 + (c.rich-0.5)*0.6 - 0.05; return to ? -s : s; } },
+  { k:"seasonLen", w:0.9, why:"Small markets and tired rosters want fewer games; the big gates and the purists want the full 162.",
+    label: v => `${v} games`,
+    propose: from => from===162 ? { to:108, title:"Shorten the regular season to 108 games", blurb:"Every club plays about a third fewer games — less wear, a tighter race, fewer home dates." }
+                                : { to:162, title:"Restore the full 162-game season", blurb:"The classic schedule: every matchup count scales back up." },
+    lean: (c, to, from) => { const s = (0.45-c.rich)*0.9 + (0.45-c.str)*0.3 - c.trad*0.3; return to<from ? s : -s; } },
+  { k:"lenWC", w:0.7, why:"Bubble clubs fear a one-game coin flip; the top seeds hate a long wait-and-see.",
+    label: v => v===1 ? "One game" : `Best of ${v}`,
+    propose: from => from===1 ? { to:3, title:"Wild Card round becomes a best-of-3", blurb:"No more one-game knockout: the bubble clubs get a real series." }
+                              : { to:1, title:"Wild Card round back to a single game", blurb:"Win or go home, as before." },
+    lean: (c, to, from) => { const s = (0.55-c.str)*0.9 - 0.05; return to>from ? s : -s; } },
+  { k:"lenDS", w:0.7, why:"Favourites want a longer series to get the better team through; underdogs want a short one.",
+    label: v => `Best of ${v}`,
+    propose: from => from===5 ? { to:7, title:"Division Series becomes a best-of-7", blurb:"A longer series — the stronger club is likelier to advance." }
+                              : { to:5, title:"Division Series back to a best-of-5", blurb:"A shorter series: more upsets, more drama." },
+    lean: (c, to, from) => { const s = (c.str-0.5)*1.1 + (c.rich-0.5)*0.2 - 0.05; return to>from ? s : -s; } },
+  { k:"taxRate", w:0.7, why:"Small payrolls want the big spenders to pay more; the big spenders do not.",
+    ok: G => rules(G).capMode==="soft",
+    label: v => `${Math.round(v*100)}% tax`,
+    propose: from => from < 0.5 ? { to:0.5, title:"Raise the luxury-tax rate to 50%", blurb:"Clubs pay 50 cents on every dollar over the line out of next year's budget." }
+                                : { to:0.3, title:"Cut the luxury-tax rate back to 30%", blurb:"A lighter touch on the clubs that spend past the line." },
+    lean: (c, to, from) => { const s = (0.55-c.rich)*1.5; return to>from ? s : -s; } },
+  { k:"capAmount", w:0.8, why:"Rich clubs want the line higher; the thrifty want it where it is.",
+    ok: G => rules(G).capMode!=="none",
+    label: v => money(v),
+    propose: (from, G) => { const up = G.season % 2 === 0, to = up ? from+20 : Math.max(120, from-20);
+      return { to, title: up ? `Raise the ${rules(G).capMode==="hard"?"hard cap":"tax line"} to ${money(to)}` : `Lower the ${rules(G).capMode==="hard"?"hard cap":"tax line"} to ${money(to)}`,
+        blurb: up ? "More room before the penalty — the big spenders breathe easier." : "Less room: the clubs near the top will have to trim." }; },
+    lean: (c, to, from) => { const s = (c.rich-0.5)*1.5 + (c.str-0.5)*0.2; return to>from ? s : -s; } },
+  { k:"reseed", w:0.6, why:"The top seeds want the weakest survivor each round; everyone else likes a fixed bracket.",
+    label: v => v ? "Re-seed each round" : "Fixed bracket",
+    propose: from => from ? { to:false, title:"A fixed playoff bracket", blurb:"Win your side and the path is set — no re-seeding between rounds." }
+                          : { to:true, title:"Re-seed the playoffs each round", blurb:"The best surviving seed always draws the worst." },
+    lean: (c, to) => { const s = (c.str-0.5)*1.1; return to ? s : -s; } },
+  { k:"goldFrom", w:0.6, why:"Early-eliminated clubs like counting from the night they're out; the rest want a fairer, later start.",
+    ok: G => !!rules(G).goldPlan,
+    label: v => v==="deadline" ? "From the deadline" : "From elimination",
+    propose: from => from==="elim" ? { to:"deadline", title:"Gold Plan counts wins from the trade deadline on", blurb:"Getting eliminated early buys nothing — every non-playoff club's wins from the deadline count." }
+                                   : { to:"elim", title:"Gold Plan counts wins from the night a club is eliminated", blurb:"The PWHL's original rule: the clock starts when you're mathematically out." },
+    lean: (c, to) => { const s = (c.str-0.45)*0.9; return to==="deadline" ? s : -s; } },
+  { k:"revShare", w:0.9, why:"Small markets want the big gates shared out; the rich clubs would be the ones paying.",
+    label: v => v ? `Pool ${Math.round(v*100)}% of the gap` : "No sharing",
+    propose: (from, G) => from===0 ? { to:0.15, title:"Revenue sharing: every club's budget moves 15% of the way to the league average", blurb:"The richest clubs pay in and the poorest draw out, once a year at the rollover." }
+                         : (from < 0.3 && G.season%2===0) ? { to:0.3, title:"Double revenue sharing to 30%", blurb:"A bigger pool: budgets move 30% of the way to the league average." }
+                         : { to:0, title:"Scrap revenue sharing", blurb:"Clubs keep what they earn." },
+    lean: (c, to, from) => { const s = (0.55-c.rich)*1.6; return to>from ? s : -s; } },
+
+  { k:"rosterCap", w:0.6, why:"Deep, rich clubs like carrying extra bodies; the thrifty ones want everyone limited to the same bench.",
+    label: v => `${v} players`,
+    propose: from => from>26 ? { to:26, title:"Cut the active roster limit to 26", blurb:"A tighter bench: every club carries 26 on the big-league roster." }
+                             : { to:32, title:"Raise the roster limit back to 32", blurb:"Clubs carry up to 32 on the big-league roster again." },
+    lean: (c, to, from) => { const s = (0.5-c.rich)*0.9 + 0.05; return to<from ? s : -s; } },
+  { k:"leagueSize", w:0.7, why:"Struggling and small-budget clubs want the expansion fees; contenders don't want to lose a player or see the talent spread thinner.",
+    ok: G => G.idLayout===ID_LAYOUT && G.teams.length===rules(G).leagueSize && G.teams.length<EXPANSION_MAX && expansionDefsOpen(G).length>=2,
+    label: v => `${v} clubs`,
+    propose: (from, G) => { const nx = expansionDefsOpen(G).slice(0,2).map(d=>d[0]);
+      return { to: from+2, title:`Expand the league to ${from+2} clubs`, blurb:`${nx.join(" and ")} get clubs next season, one per league, and both leagues realign into four divisions of four. They're stocked by an expansion draft: every club protects its best ${EXP_PROTECT} players (MLB and AAA) and can lose one other. Each existing club gets a ${money(EXPANSION_FEE)} share of the fees.` }; },
+    lean: (c, to, from) => { const s = (0.5-c.rich)*0.5 + (0.5-c.str)*0.7 - c.trad*0.25 + 0.05; return to>from ? s : -s; } },
+];
 
 /* ----------------------------- name pools ------------------------------ */
 const FIRST = ["Jake","Marcus","Tyler","Diego","Carlos","Aaron","Liam","Noah","Mason","Ethan","Wyatt","Cole","Hunter","Owen","Luca","Mateo","Andre","Brett","Chase","Dax","Eli","Felix","Gavin","Hugo","Isaac","Jaylen","Kai","Logan","Miles","Nash","Omar","Parker","Quinn","Reed","Sawyer","Trent","Victor","Wade","Xander","Zane","Beau","Caleb","Drew","Emmett","Grant","Jonah","Kyle","Lane","Max","Reid","Shane","Tate","Vince","Wesley","Yusuf","Brody","Dane","Finn","Garrett","Heath",
@@ -183,67 +511,79 @@ const LAST = ["Reyes","Walker","Brooks","Cruz","Hayes","Bennett","Foster","Russo
 const genName = () => pick(FIRST) + " " + pick(LAST);
 
 /* ----------------------------- teams ----------------------------------- */
-// [city, nickname, abbr, league, division]
+// [city, nickname, abbr, league, division, fullName?] — the real 30 MLB clubs (Nov 2026).
+// League keys "American" / "National" are also the internal keys of standings, playoffs and
+// awards (renamed from the old invented "Empire" / "Pioneer" — realTeams() converts saves).
 const TEAM_DEFS = [
-  ["New York","Empires","NYE","Empire","East"],
-  ["Boston","Mariners","BOS","Empire","East"],
-  ["Philadelphia","Liberty","PHI","Empire","East"],
-  ["Washington","Sentinels","WAS","Empire","East"],
-  ["Baltimore","Crabs","BAL","Empire","East"],
-  ["Chicago","Pillars","CHP","Empire","Central"],
-  ["Detroit","Motors","DET","Empire","Central"],
-  ["Cleveland","Forge","CLE","Empire","Central"],
-  ["Minneapolis","Northmen","MIN","Empire","Central"],
-  ["Kansas City","Smoke","KC","Empire","Central"],
-  ["Los Angeles","Stars","LAS","Empire","West"],
-  ["San Francisco","Bridges","SF","Empire","West"],
-  ["Seattle","Pilots","SEA","Empire","West"],
-  ["Denver","Summit","DEN","Empire","West"],
-  ["Phoenix","Heat","PHX","Empire","West"],
-  ["Miami","Tarpons","MIA","Pioneer","East"],
-  ["Atlanta","Peaches","ATL","Pioneer","East"],
-  ["Tampa","Rays","TB","Pioneer","East"],
-  ["Charlotte","Hornets","CLT","Pioneer","East"],
-  ["Pittsburgh","Steel","PIT","Pioneer","East"],
-  ["St. Louis","Arches","STL","Pioneer","Central"],
-  ["Milwaukee","Brewers","MIL","Pioneer","Central"],
-  ["Cincinnati","Reds","CIN","Pioneer","Central"],
-  ["Houston","Comets","HOU","Pioneer","Central"],
-  ["Dallas","Drovers","DAL","Pioneer","Central"],
-  ["San Diego","Waves","SD","Pioneer","West"],
-  ["Portland","Lumber","POR","Pioneer","West"],
-  ["Sacramento","Gold","SAC","Pioneer","West"],
-  ["Las Vegas","Aces","LV","Pioneer","West"],
-  ["Austin","Outlaws","AUS","Pioneer","West"],
+  ["New York","Yankees","NYY","American","East"],
+  ["Boston","Red Sox","BOS","American","East"],
+  ["Toronto","Blue Jays","TOR","American","East"],
+  ["Baltimore","Orioles","BAL","American","East"],
+  ["Tampa Bay","Rays","TB","American","East"],
+  ["Cleveland","Guardians","CLE","American","Central"],
+  ["Detroit","Tigers","DET","American","Central"],
+  ["Kansas City","Royals","KC","American","Central"],
+  ["Minnesota","Twins","MIN","American","Central"],
+  ["Chicago","White Sox","CWS","American","Central"],
+  ["Houston","Astros","HOU","American","West"],
+  ["Seattle","Mariners","SEA","American","West"],
+  ["Texas","Rangers","TEX","American","West"],
+  ["Los Angeles","Angels","LAA","American","West"],
+  ["Sacramento","Athletics","ATH","American","West"],   // officially just "Athletics"; the UI reads city + nickname
+  ["Atlanta","Braves","ATL","National","East"],
+  ["Philadelphia","Phillies","PHI","National","East"],
+  ["New York","Mets","NYM","National","East"],
+  ["Miami","Marlins","MIA","National","East"],
+  ["Washington","Nationals","WSH","National","East"],
+  ["Milwaukee","Brewers","MIL","National","Central"],
+  ["Chicago","Cubs","CHC","National","Central"],
+  ["St. Louis","Cardinals","STL","National","Central"],
+  ["Cincinnati","Reds","CIN","National","Central"],
+  ["Pittsburgh","Pirates","PIT","National","Central"],
+  ["Los Angeles","Dodgers","LAD","National","West"],
+  ["San Diego","Padres","SD","National","West"],
+  ["San Francisco","Giants","SF","National","West"],
+  ["Arizona","Diamondbacks","ARI","National","West"],
+  ["Colorado","Rockies","COL","National","West"],
+];
+// Each club's real Triple-A affiliate (index-matched to TEAM_DEFS): [city, nickname].
+const AAA_DEFS = [
+  ["Scranton/Wilkes-Barre","RailRiders"],["Worcester","Red Sox"],["Buffalo","Bisons"],["Norfolk","Tides"],["Durham","Bulls"],
+  ["Columbus","Clippers"],["Toledo","Mud Hens"],["Omaha","Storm Chasers"],["St. Paul","Saints"],["Charlotte","Knights"],
+  ["Sugar Land","Space Cowboys"],["Tacoma","Rainiers"],["Round Rock","Express"],["Salt Lake","Bees"],["Las Vegas","Aviators"],
+  ["Gwinnett","Stripers"],["Lehigh Valley","IronPigs"],["Syracuse","Mets"],["Jacksonville","Jumbo Shrimp"],["Rochester","Red Wings"],
+  ["Nashville","Sounds"],["Iowa","Cubs"],["Memphis","Redbirds"],["Louisville","Bats"],["Indianapolis","Indians"],
+  ["Oklahoma City","Comets"],["El Paso","Chihuahuas"],["Sacramento","River Cats"],["Reno","Aces"],["Albuquerque","Isotopes"],
 ];
 
-// 24 amateur college clubs: 2 conferences (Coastal/Heartland) × 3 divisions × 4 teams.
+// 24 amateur college clubs: 2 conferences (ACC/SEC) × 3 divisions × 4 teams.
 // Same league/division shape as MLB so standings + the MLB-style playoff bracket reuse cleanly.
 const COLLEGE_DEFS = [
-  ["Tidewater","Ospreys","TDW","Coastal","East"],
-  ["Camden","Quakers","CAM","Coastal","East"],
-  ["Savannah","Pelicans","SAV","Coastal","East"],
-  ["Newport","Surf","NWP","Coastal","East"],
-  ["Lakeland","Loons","LKL","Coastal","Central"],
-  ["Cedar Falls","Hawks","CDF","Coastal","Central"],
-  ["Springfield","Pioneers","SPR","Coastal","Central"],
-  ["Carbondale","Miners","CRB","Coastal","Central"],
-  ["Fresno","Foxes","FRS","Coastal","West"],
-  ["Boulder","Bison","BLD","Coastal","West"],
-  ["Tucson","Roadrunners","TUC","Coastal","West"],
-  ["Eugene","Ducks","EUG","Coastal","West"],
-  ["Athens","Owls","ATH","Heartland","East"],
-  ["Durham","Bulls","DUR","Heartland","East"],
-  ["Lexington","Colonels","LEX","Heartland","East"],
-  ["Ithaca","Big Red","ITH","Heartland","East"],
-  ["Madison","Badgers","MAD","Heartland","Central"],
-  ["Lincoln","Huskers","LNC","Heartland","Central"],
-  ["Norman","Sooners","NOR","Heartland","Central"],
-  ["Lawrence","Jayhawks","LAW","Heartland","Central"],
-  ["Provo","Cougars","PRV","Heartland","West"],
-  ["Missoula","Grizzlies","MSL","Heartland","West"],
-  ["Spokane","Zags","SPO","Heartland","West"],
-  ["Reno","Wolfpack","RNO","Heartland","West"],
+  // 24 real college baseball powers: 12 ACC + 12 SEC, each split into three groups of four
+  ["Virginia","Cavaliers","UVA","ACC","East"],
+  ["Virginia Tech","Hokies","VT","ACC","East"],
+  ["North Carolina","Tar Heels","UNC","ACC","East"],
+  ["NC State","Wolfpack","NCST","ACC","East"],
+  ["Clemson","Tigers","CLEM","ACC","Central"],
+  ["Wake Forest","Demon Deacons","WAKE","ACC","Central"],
+  ["Duke","Blue Devils","DUKE","ACC","Central"],
+  ["Georgia Tech","Yellow Jackets","GT","ACC","Central"],
+  ["Florida State","Seminoles","FSU","ACC","West"],
+  ["Miami","Hurricanes","UM","ACC","West"],
+  ["Louisville","Cardinals","LOU","ACC","West"],
+  ["Stanford","Cardinal","STAN","ACC","West"],
+  ["Florida","Gators","UF","SEC","East"],
+  ["Georgia","Bulldogs","UGA","SEC","East"],
+  ["South Carolina","Gamecocks","SCAR","SEC","East"],
+  ["Tennessee","Volunteers","TENN","SEC","East"],
+  ["Vanderbilt","Commodores","VAN","SEC","Central"],
+  ["Kentucky","Wildcats","UK","SEC","Central"],
+  ["Alabama","Crimson Tide","ALA","SEC","Central"],
+  ["Auburn","Tigers","AUB","SEC","Central"],
+  ["LSU","Tigers","LSU","SEC","West"],
+  ["Arkansas","Razorbacks","ARK","SEC","West"],
+  ["Ole Miss","Rebels","MISS","SEC","West"],
+  ["Texas A&M","Aggies","TAMU","SEC","West"],
 ];
 
 const HIT_POS = ["C","1B","2B","3B","SS","LF","CF","RF","DH"];
@@ -251,10 +591,11 @@ const INF_OF = ["C","1B","2B","3B","SS","LF","CF","RF"];
 const FIELD_POS = ["C","1B","2B","3B","SS","LF","CF","RF"]; // 8 defensive slots (+ DH = 9th batter)
 
 /* Team-id namespace (a player's teamId tells you which roster AND level he's on):
-   MLB  0..29   · AAA 30..59 (id = 30 + parentId) · College 60..83 (24 amateur clubs).
+   MLB  0..39   · AAA 40..79 (id = 40 + parentId) · College 80.. (24 amateur clubs). Layout 2 (Nov 2026);
+   older saves used 0..29 / 30..59 / 60..83 and are moved once by remapIdLayout in migrate.
    College is a standalone amateur league that feeds the draft — NOT an MLB affiliate. */
-const AAA_OFFSET = 30;
-const COLLEGE_OFFSET = 60;
+const AAA_OFFSET = 40;
+const COLLEGE_OFFSET = 80;
 const isAAAId = id => id!=null && id>=AAA_OFFSET && id<COLLEGE_OFFSET;
 const isCollegeId = id => id!=null && id>=COLLEGE_OFFSET;
 const isMlbId = id => id!=null && id<AAA_OFFSET;
@@ -265,6 +606,143 @@ const levelOf = id => id==null?"FA":(id>=COLLEGE_OFFSET?"COL":(id>=AAA_OFFSET?"A
 function teamById(G, id){ return id==null?null
   : (id>=COLLEGE_OFFSET ? (G.collegeTeams||[])[id-COLLEGE_OFFSET]
   : (id>=AAA_OFFSET ? G.aaaTeams[id-AAA_OFFSET] : G.teams[id])); }
+
+/* ------------------------- team-id layout (v2) & expansion ------------------------- */
+// Layout 2 (Nov 2026) widened the id bands so the league can expand: MLB 0..39, AAA 40..79
+// (id = 40 + parentId), college 80+. Saves made before it used MLB 0..29, AAA 30..59, college
+// 60..83; `remapIdLayout` moves every stored AAA/college id up into the new bands, once, at the
+// top of `migrate` (before anything there builds teams with the new constants). MLB ids never move.
+// The fields were found by scanning a played save for every stored team id.
+const ID_LAYOUT = 2;
+function remapIdLayout(G){
+  const R = id => (typeof id!=="number" || id<30) ? id : id>=60 ? id+20 : id+10;
+  Object.values(G.players||{}).forEach(p=>{ if(p && p.teamId!=null) p.teamId=R(p.teamId); });
+  (G.draftClass||[]).forEach(p=>{ if(p && typeof p==="object" && p.teamId!=null) p.teamId=R(p.teamId); });
+  (G.aaaTeams||[]).forEach(t=>{ t.id = aaaIdOf(t.parent!=null ? t.parent : t.id-30); });
+  (G.collegeTeams||[]).forEach((t,i)=>{ t.id = collegeIdOf(i); });
+  [G.aaaSchedule, G.collegeSchedule].forEach(s=>(s||[]).forEach(day=>(day||[]).forEach(g=>{ g.home=R(g.home); g.away=R(g.away); })));
+  // the minor-league brackets: ids under these keys, never under box-score arrays
+  const KEYS = new Set(["hi","lo","winner","winnerId","champion","h","a"]);
+  const deep = o => {
+    if(Array.isArray(o)){ o.forEach(x=>{ if(x && typeof x==="object") deep(x); }); return; }
+    if(!o || typeof o!=="object") return;
+    Object.keys(o).forEach(k=>{
+      const v=o[k];
+      if(k==="hb" || k==="ab" || k==="ls" || k==="seeded") return;
+      if(typeof v==="number"){ if(KEYS.has(k)) o[k]=R(v); }
+      else if(v && typeof v==="object") deep(v);
+    });
+  };
+  ["aaaPlayoffs","collegePlayoffs"].forEach(k=>{ const P=G[k]; if(!P) return;
+    if(P.seeded) Object.keys(P.seeded).forEach(lg=>{ if(Array.isArray(P.seeded[lg])) P.seeded[lg]=P.seeded[lg].map(R); });
+    deep(P);
+  });
+  const cup = G.baCup;
+  if(cup){ (cup.matches||[]).forEach(m=>{ m.a=R(m.a); m.b=R(m.b); m.winner=R(m.winner); });
+    (cup.past||[]).forEach(rd=>(rd.matches||[]).forEach(m=>{ m.a=R(m.a); m.b=R(m.b); m.winner=R(m.winner); }));
+    if(Array.isArray(cup.entrants)) cup.entrants=cup.entrants.map(R); }
+  ["baCupChampions","aaaChampions","collegeChampions"].forEach(k=>(G[k]||[]).forEach(c=>{ c.id=R(c.id); }));
+  const sr=G._springReport;
+  if(sr){ ["risers","fallers"].forEach(k=>(sr[k]||[]).forEach(r=>{ r.team=R(r.team); })); if(sr.leagueStandout) sr.leagueStandout.team=R(sr.leagueStandout.team); }
+  (G.news||[]).forEach(n=>{ if(n && n.teamId!=null) n.teamId=R(n.teamId); });
+  G.idLayout = ID_LAYOUT;
+}
+
+// A league vote can grow the league from 30 to 32 clubs, one per league. The league then
+// REALIGNS into four divisions of four: each existing division gives up its highest-numbered
+// club to a new North division, which the expansion club joins. Schedules stay exact because
+// a four-club division plays 3×div + 12×league + 4×interleague, with interleague 3 a pair
+// (`gamesForLength`). The new clubs are stocked by an expansion draft — every club protects
+// its best EXP_PROTECT players (MLB + AAA, by playerValue), players 21 and under are exempt,
+// and nobody loses more than one — plus a roster of their own a notch below the league and a
+// full AAA affiliate. Every existing club gets an EXPANSION_FEE share. Your protected list is
+// automatic; the news names who you lost.
+const EXPANSION_MAX = 32, EXP_PROTECT = 15, EXPANSION_FEE = 5;
+const EXPANSION_DEFS = [
+  ["Nashville","Stars","NSH"], ["Portland","Pioneers","POR"], ["Montreal","Expos","MTL"],
+  ["Charlotte","Monarchs","CLT"], ["San Antonio","Missions","SAT"], ["Salt Lake","Gulls","SLC"],
+];
+const leaguesOf = G => G.teams.map(t=>t.league).filter((l,i,a)=>a.indexOf(l)===i);
+// Standings order: each league's divisions as "League Division" keys, East/Central/West then North.
+const DIV_SEQ = ["East","Central","West","North"];
+const divOrderOf = teams => {
+  const lgs = teams.map(t=>t.league).filter((l,i,a)=>a.indexOf(l)===i), out = [];
+  lgs.forEach(lg=>{ teams.filter(t=>t.league===lg).map(t=>t.division).filter((d,i,a)=>a.indexOf(d)===i)
+    .sort((a,b)=>(DIV_SEQ.indexOf(a)+99)%99-(DIV_SEQ.indexOf(b)+99)%99 || a.localeCompare(b)).forEach(d=>out.push(lg+" "+d)); });
+  return out;
+};
+const divSizeOf = G => { const t=G.teams[0]; return t ? G.teams.filter(x=>x.league===t.league && x.division===t.division).length : 5; };
+function expansionDefsOpen(G){
+  const used = new Set(G.teams.map(t=>t.city)), abbrs = new Set(G.teams.map(t=>t.abbr));
+  return EXPANSION_DEFS.filter(d=>!used.has(d[0]) && !abbrs.has(d[2]));
+}
+function realignToFour(G){
+  leaguesOf(G).forEach(lg=>{
+    G.teams.filter(t=>t.league===lg).map(t=>t.division).filter((d,i,a)=>a.indexOf(d)===i && d!=="North").forEach(dv=>{
+      const inDiv = G.teams.filter(t=>t.league===lg && t.division===dv);
+      if(inDiv.length<=4) return;
+      const mover = inDiv.slice().sort((a,b)=>b.id-a.id)[0];
+      mover.division = "North";
+      const aaa = G.aaaTeams[mover.id]; if(aaa) aaa.division = "North";
+      if(mover.id===G.userTeamId) logNews(G,"event",`🧭 Realignment: the ${mover.name} move to the ${lg} League's new North division.`, mover.id);
+    });
+  });
+}
+function expandLeague(G){
+  const target = Math.min(EXPANSION_MAX, rules(G).leagueSize || 30);
+  if(G.teams.length>=target || G.idLayout!==ID_LAYOUT) return [];
+  const old = G.teams.map(t=>t.id), added = [];
+  const budgets = G.teams.map(t=>t.budget).sort((a,b)=>a-b), midBudget = budgets[Math.floor(budgets.length/2)] || 160;
+  while(G.teams.length<target){
+    const d = expansionDefsOpen(G)[0]; if(!d) break;
+    const LG = leaguesOf(G), id = G.teams.length, lg = LG[added.length%LG.length];
+    const t = makeTeam([d[0], d[1], d[2], lg, "North"], id);
+    delete t._players;   // the roster is built below: an expansion draft, not a fresh 30
+    t.budget = round(midBudget*0.92); t.expansion = G.season+1;
+    G.teams.push(t); added.push(t);
+    const aaa = makeAAATeam(t); G.aaaTeams[id] = aaa;
+    buildAAARoster(aaa.id).forEach(p=>{ G.players[p.id]=p; });
+    // a base roster a notch below the league: 9 starters, 3 bench, 5 starters, 6 relievers
+    const base = [];
+    HIT_POS.forEach(pos=>base.push(makeHitter(pos,[24,33],-8)));
+    for(let i=0;i<3;i++) base.push(makeHitter(pick(INF_OF),[23,33],-10));
+    for(let i=0;i<5;i++) base.push(makePitcher("SP",[24,33],-8));
+    for(let i=0;i<6;i++) base.push(makePitcher("RP",[23,33],-9));
+    base.forEach(p=>{ p.teamId=id; G.players[p.id]=p; });
+    (G.picks||[]).map(pk=>pk.season).filter((s,i,a)=>a.indexOf(s)===i).forEach(s=>{
+      for(let round=1; round<=5; round++) G.picks.push({ id:"pk"+s+"-"+round+"-"+id, season:s, round, orig:id, owner:id });
+    });
+  }
+  if(!added.length) return [];
+  if(divSizeOf(G)!==4) realignToFour(G);
+  // the expansion draft
+  const org = id => Object.values(G.players).filter(p=>p.teamId===id || p.teamId===aaaIdOf(id));
+  const pool = {};
+  old.forEach(id=>{ const all = org(id).filter(p=>!p.amateur).sort((a,b)=>playerValue(b)-playerValue(a));
+    pool[id] = all.slice(EXP_PROTECT).filter(p=>p.age>21 && !p.injury); });
+  const raided = new Set(), took = {};
+  for(let turn=0, guard=0; raided.size<old.length && guard<200; turn++, guard++){
+    const club = added[turn%added.length], have = org(club.id);
+    const nP = have.filter(p=>p.isP).length, nH = have.length-nP;
+    let best=null, bs=-1e9;
+    old.forEach(oid=>{ if(raided.has(oid)) return; pool[oid].forEach(p=>{
+      const s = playerValue(p) + (p.isP ? (nP<nH+2 ? 3 : 0) : (nH<nP ? 3 : 0)); if(s>bs){ bs=s; best=p; } }); });
+    if(!best) break;
+    const from = isAAAId(best.teamId) ? parentIdOf(best.teamId) : best.teamId;
+    raided.add(from); took[from] = best.id;
+    best.teamId = club.id;
+  }
+  old.forEach(id=>{ const t=G.teams[id]; t.budget = +(t.budget + EXPANSION_FEE).toFixed(1);
+    if(id!==G.userTeamId){ aiAlignOrg(G, id); autoSetLineups(t, G.players); } else ensureLineup(t, G.players);
+    autoSetLineups(G.aaaTeams[id], G.players); });
+  added.forEach(t=>{ aiAlignOrg(G, t.id); autoSetLineups(t, G.players); autoSetLineups(G.aaaTeams[t.id], G.players); });
+  G.teams.forEach(t=>{ t.rivalId=null; }); assignRivals(G.teams);
+  G.expansions = (G.expansions||[]).concat([{ season:G.season+1, clubs:added.map(t=>t.id), took }]);
+  logNews(G,"event",`🏟️ Expansion: the ${added.map(t=>t.name).join(" and ")} join the league for ${G.season+1}, and both leagues realign into four divisions of four. Every club gets a ${money(EXPANSION_FEE)} share of the fees.`, null);
+  const lost = took[G.userTeamId];
+  if(lost!=null){ const p=G.players[lost], to=G.teams[isAAAId(p.teamId)?parentIdOf(p.teamId):p.teamId]; logNews(G,"roster",`📤 Expansion draft: the ${to.name} took ${p.name} off your unprotected list.`, G.userTeamId); }
+  return added;
+}
 
 /* ----------------------------- player gen ------------------------------ */
 function emptyHitStats(){return{G:0,PA:0,AB:0,H:0,_2B:0,_3B:0,HR:0,R:0,RBI:0,BB:0,SO:0,SB:0,CS:0,SF:0,HBP:0,GIDP:0,TC:0,E:0};}
@@ -443,13 +921,13 @@ function seasonPerf(p){
 // pf>1 = hitter-friendly, pf<1 = pitcher-friendly. The 30 factors are a symmetric spread
 // (avg exactly 1.0) so the LEAGUE-WIDE run environment is unchanged — parks just move WHERE
 // runs are scored. (A game's park nudges both clubs equally, so W/L balance is untouched.)
-const BALLPARK_NAMES = [
-  "Liberty Park","Harborview Field","Summit Stadium","Cascade Park","Ironside Field",
-  "Bayfront Park","Granite Stadium","Sunset Field","Riverside Park","Highland Field",
-  "Coronado Park","Thunderdome Field","Pioneer Park","Maple Grove Stadium","Coastline Field",
-  "Crestwood Park","Union Stadium","Lakeshore Field","Diamond Heights","Copperline Park",
-  "Frontier Field","Sequoia Stadium","Beacon Park","Stonewall Field","Meridian Park",
-  "Cedar Ridge Stadium","Saltflats Field","Vanguard Park","Northgate Stadium","Emerald Field",
+const BALLPARK_NAMES = [   // each club's real park, index-matched to TEAM_DEFS (Coors Field gets the top factor)
+  "Yankee Stadium","Fenway Park","Rogers Centre","Oriole Park at Camden Yards","Tropicana Field",
+  "Progressive Field","Comerica Park","Kauffman Stadium","Target Field","Rate Field",
+  "Daikin Park","T-Mobile Park","Globe Life Field","Angel Stadium","Sutter Health Park",
+  "Truist Park","Citizens Bank Park","Citi Field","loanDepot park","Nationals Park",
+  "American Family Field","Wrigley Field","Busch Stadium","Great American Ball Park","PNC Park",
+  "Dodger Stadium","Petco Park","Oracle Park","Chase Field","Coors Field",
 ];
 function parkFactorFor(idx){ return Math.round((1.0 + ((idx-14.5)/14.5)*0.06)*1000)/1000; }   // ~0.94..1.06, avg 1.0
 // Handedness bias derived from the SAME drawn outfield geometry (seeded by the park name): a
@@ -570,7 +1048,7 @@ function playoffPayout(G, tid){
   const inS=(s,amt)=>{ if(s && s.done && (s.hi===tid||s.lo===tid) && s.winner!==tid) pay=Math.max(pay,amt); };
   if(po.ws) inS(po.ws, PAYOUTS.wsLoser);
   const tier = { cs:PAYOUTS.csLoser, ds:PAYOUTS.dsLoser, wc:PAYOUTS.wcLoser };
-  ["Empire","Pioneer"].forEach(lg=>{ const b=po[lg]; if(!b) return;
+  ["American","National"].forEach(lg=>{ const b=po[lg]; if(!b) return;
     if(b.rounds){                                  // generic bracket: pay by round depth
       const nR = po.nRounds || b.rounds.length;
       b.rounds.forEach((rd,i)=>{ const amt=tier[roundKeyFor(i,nR)]; (rd||[]).forEach(s=>inS(s,amt)); });
@@ -616,9 +1094,9 @@ function finBonus(G, t, madePlayoffs, champ){
 }
 
 function makeTeam(def, idx){
-  const [city,nick,abbr,league,division] = def;
+  const [city,nick,abbr,league,division,full] = def;
   const t = { id: idx, city, nick, abbr, league, division,
-    name: city+" "+nick, w:0, l:0, rs:0, ra:0, ballpark: makeBallpark(idx),
+    name: full || city+" "+nick, w:0, l:0, rs:0, ra:0, ballpark: makeBallpark(idx),
     budget: rint(120,225), lineup:[], rotation:[], userControlled:false, academy:{level:1},
     sponsors:{jersey:null,broadcast:null,wall:null}, facilities:{training:1, medical:1}, scouting:1, ticketPlan:"standard",
     fanMood:60, form:[], identity: pick(["normal","normal","normal","aggressive","aggressive","conservative"]) };
@@ -636,10 +1114,11 @@ function makeTeam(def, idx){
 
 /* ----------------------------- AAA affiliate --------------------------- */
 function makeAAATeam(parent){
+  const A = AAA_DEFS[parent.id];   // the club's real Triple-A affiliate
   return { id: aaaIdOf(parent.id), parent: parent.id,
-    city: parent.city, nick: parent.nick, abbr: parent.abbr,
+    city: A ? A[0] : parent.city, nick: A ? A[1] : parent.nick, abbr: parent.abbr,
     league: parent.league, division: parent.division,
-    name: parent.name+" (AAA)", aaa:true,
+    name: A ? A[0]+" "+A[1] : parent.name+" (AAA)", aaa:true,
     w:0, l:0, rs:0, ra:0, lineup:[], rotation:[], pos:{},
     userControlled: parent.userControlled };
 }
@@ -775,9 +1254,9 @@ function aiAlignOrg(G, mlbId){
 function shuffledTeamDefs(pinIdx){
   const defs = TEAM_DEFS.map(d=>d.slice());
   const slots = defs.map((_,i)=>i).filter(i=>i!==pinIdx);
-  const ids = slots.map(i=>[defs[i][0],defs[i][1],defs[i][2]]);
+  const ids = slots.map(i=>[defs[i][0],defs[i][1],defs[i][2],defs[i][5]]);
   for(let i=ids.length-1;i>0;i--){ const j=Math.floor(_rng()*(i+1)); [ids[i],ids[j]]=[ids[j],ids[i]]; }
-  slots.forEach((slot,k)=>{ defs[slot][0]=ids[k][0]; defs[slot][1]=ids[k][1]; defs[slot][2]=ids[k][2]; });
+  slots.forEach((slot,k)=>{ defs[slot][0]=ids[k][0]; defs[slot][1]=ids[k][1]; defs[slot][2]=ids[k][2]; defs[slot][5]=ids[k][3]; });
   return defs;
 }
 
@@ -894,7 +1373,7 @@ function finishFantasyDraft(G){
   G.teams.forEach(t=>{ aiAlignOrg(G, t.id); });
   G.teams.forEach(t=>{ ensureLineup(t, G.players); autoSetLineups(t, G.players); });
   G.aaaTeams.forEach(t=>autoSetLineups(t, G.players));
-  logNews(G,"event",`🎲 Fantasy draft complete — all 30 clubs built from scratch.`, null);
+  logNews(G,"event",`🎲 Fantasy draft complete — all ${G.teams.length} clubs built from scratch.`, null);
   G.fantasyDraft = null;
 }
 
@@ -917,15 +1396,17 @@ const SEASON_PRESETS = {
 };
 const SEASON_LENGTHS = [162,108,72,54];
 // Build the `gamesBetween`-shaped function for a chosen season length.
-function gamesForLength(len){
-  const t = SEASON_PRESETS[len] || SEASON_PRESETS[162];
+// After an expansion the league has four divisions of four: 3 rivals × div + 12 × lg + 4 mirror-division
+// clubs × 3 interleague lands on the same exact totals (162 = 54 + 96 + 12).
+function gamesForLength(len, divSize){
+  const t = SEASON_PRESETS[len] || SEASON_PRESETS[162], inter = divSize===4 ? 3 : t.inter;
   return (a,b)=>{
     if(a.league===b.league) return a.division===b.division ? t.div : t.lg;
-    return a.division===b.division ? t.inter : 0;
+    return a.division===b.division ? inter : 0;
   };
 }
 // The MLB matchup function for this franchise's active season-length rule.
-function leagueGames(G){ return gamesForLength(rules(G).seasonLen); }
+function leagueGames(G){ return gamesForLength(rules(G).seasonLen, divSizeOf(G)); }
 // How many games a club is scheduled for across a built calendar.
 function countScheduledGames(schedule, teamId){
   let n=0; (schedule||[]).forEach(day=>day.forEach(g=>{ if(g.home===teamId||g.away===teamId) n++; }));
@@ -1193,7 +1674,7 @@ function pitcherAtBat(p, cache){
 function simGame(home, away, players, idx, recordSplits, tactics, R){
   R = R || RULES_DEFAULT;
   // DESIGNATED HITTER rule — the HOME park governs, as in real baseball.
-  const useDH = R.dh==="universal" ? true : R.dh==="none" ? false : (home && home.league==="Empire");
+  const useDH = R.dh==="universal" ? true : R.dh==="none" ? false : (home && home.league==="American");
   const out = { home, away, hbp:0 };   // hbp: combined hit-batters (brawl fuel, read by simDay)
   const park = (home && home.ballpark && home.ballpark.pf) || 1;   // home park nudges this game's run environment
   const parkHand = (home && home.ballpark && home.ballpark.hand) || 0;   // +RF short (favors LHB), −LF short (favors RHB)
@@ -1643,6 +2124,59 @@ function playoffSeeds(teams, league, n){
   // then the best remaining records fill out to `n`. n=5 is the classic shape.
   const want = Math.max(2, Math.min(n==null?5:n, lt.length));
   return [...winners, ...rest].slice(0, want);
+}
+/* GOLD PLAN. A club is out when, even winning every game it has left while every rival in its
+   league loses every game they have left, it still can't reach the playoff field — asked of
+   playoffSeeds itself, so it can never disagree with the bracket. Conservative (rivals who play
+   each other can't all lose), so a club is sometimes "out" a few days after it really was. The
+   first night it's out, its record is stamped on `t.gold`; whatever it wins afterwards is read off
+   later as a difference. Draws no randomness. */
+const GOLD_GAMES = new WeakMap();   // schedule → games per club (counted once a season, never saved)
+function goldEliminated(G){
+  const field=rules(G).playoffTeams, out={};
+  // games left come off the real calendar, not the rule: a save can be mid-way through a season
+  // built under a different length than the one now staged
+  let tot=GOLD_GAMES.get(G.schedule);
+  if(!tot){ tot={}; G.teams.forEach(t=>{ tot[t.id]=countScheduledGames(G.schedule, t.id); }); GOLD_GAMES.set(G.schedule, tot); }
+  const left=t=>Math.max(0, tot[t.id]-(t.w+t.l));
+  ["American","National"].forEach(lg=>{
+    G.teams.filter(t=>t.league===lg).forEach(t=>{
+      const shadow=G.teams.map(u=> u.id===t.id ? {...u, w:u.w+left(u)+0.01} : (u.league===lg ? {...u, l:u.l+left(u)} : u));
+      out[t.id] = !playoffSeeds(shadow, lg, field).some(x=>x.id===t.id);
+    });
+  });
+  return out;
+}
+function trackGold(G){
+  if(!rules(G).goldPlan || G.phase!=="regular") return;
+  if(rules(G).goldFrom==="deadline"){
+    // everyone's line is stamped once, at the deadline; only non-playoff clubs are ranked later
+    const dl = G.tradeDeadline!=null ? G.tradeDeadline : Math.round(G.schedule.length*0.58);
+    if(G.day < dl || G.teams.some(t=>t.gold && t.gold.season===G.season)) return;
+    G.teams.forEach(t=>{ t.gold={ season:G.season, day:G.day, w:t.w, l:t.l }; });
+    logNews(G,"event",`🥇 Deadline passed: from here, every win a non-playoff club earns counts toward the Gold Plan draft order.`, null);
+    return;
+  }
+  // nothing to decide until a few weeks in; the check is 30 bracket builds, so skip the obvious days
+  if(G.day < 20) return;
+  const pending=G.teams.filter(t=>!(t.gold && t.gold.season===G.season));
+  if(!pending.length) return;
+  const out=goldEliminated(G);
+  pending.forEach(t=>{
+    if(!out[t.id]) return;
+    t.gold={ season:G.season, day:G.day, w:t.w, l:t.l };
+    if(t.id===G.userTeamId) logNews(G,"event",`🥇 You're mathematically out of the race. Every win from here goes to the Gold Plan table — win, and you climb the draft.`, t.id);
+  });
+}
+// The side table: non-playoff clubs, most post-elimination wins first, then the club eliminated
+// EARLIER (it had less to play for), then the worse record. Never out = 0 wins, picks last of them.
+function goldTable(G){
+  const field=rules(G).playoffTeams;
+  const inField=new Set([...playoffSeeds(G.teams,"American",field), ...playoffSeeds(G.teams,"National",field)].map(t=>t.id));
+  return G.teams.filter(t=>!inField.has(t.id)).map(t=>{
+    const g = t.gold && t.gold.season===G.season ? t.gold : null;
+    return { id:t.id, gold: g ? t.w-g.w : 0, games: g ? (t.w+t.l)-(g.w+g.l) : 0, day: g ? g.day : Infinity, pct: pct(t) };
+  }).sort((a,b)=> b.gold-a.gold || a.day-b.day || a.pct-b.pct);
 }
 // How many rounds a league bracket of `n` teams needs before it has a champion.
 const bracketRounds = n => Math.max(1, Math.ceil(Math.log2(Math.max(2,n))));
@@ -2137,6 +2671,68 @@ function logTrade(G, desc){
 
 // Forward-compatibility: backfill fields added by newer versions so an existing
 // franchise keeps loading (and playing) across updates instead of being wiped.
+// ---- real teams for old saves (Nov 2026) -------------------------------------------------
+// Saves from before Nov 2026 have invented clubs (New York Empires…) in the "Empire" and
+// "Pioneer" leagues and an invented college league (Coastal / Heartland). realTeams() gives
+// every club the real identity of its slot — same league, same division, so standings and
+// history still line up — renames the league keys everywhere in the save (object keys,
+// values, text), the AAA affiliates, colleges and ballparks, and rewrites old names kept as
+// text. Guarded by G.teamsV; newGame stamps it.
+const TEAMS_V = 1;
+const _rtEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function realTeams(G){
+  if(!G || !Array.isArray(G.teams) || G.teamsV===TEAMS_V) return;
+  const nameMap = {}, abbrMap = {};
+  const setName = (t, city, nick, abbr, full) => {
+    const name = full || (city+" "+nick);
+    if(t.name && t.name!==name) nameMap[t.name] = name;
+    if(abbr && t.abbr && t.abbr!==abbr) abbrMap[t.abbr] = abbr;
+    t.city = city; t.nick = nick; t.name = name; if(abbr) t.abbr = abbr;
+  };
+  G.teams.forEach((t,i) => { const d = TEAM_DEFS[i]; if(!d) return;
+    const oldPark = t.ballpark && t.ballpark.name;
+    setName(t, d[0], d[1], d[2], d[5]);
+    if(t.ballpark && BALLPARK_NAMES[i]){ if(oldPark && oldPark!==BALLPARK_NAMES[i]) nameMap[oldPark] = BALLPARK_NAMES[i]; t.ballpark.name = BALLPARK_NAMES[i]; } });
+  (G.aaaTeams||[]).forEach(at => { const A = AAA_DEFS[at.parent], P = G.teams[at.parent]; if(!A || !P) return;
+    if(at.name && at.name!==A[0]+" "+A[1]) nameMap[at.name] = A[0]+" "+A[1];
+    at.city = A[0]; at.nick = A[1]; at.name = A[0]+" "+A[1]; at.abbr = P.abbr; });
+  (G.collegeTeams||[]).forEach((ct,i) => { const d = COLLEGE_DEFS[i]; if(!d) return; setName(ct, d[0], d[1], d[2]); ct.league = d[3]; ct.division = d[4]; });
+  const LEAGUE = { Empire:"American", Pioneer:"National", Coastal:"ACC", Heartland:"SEC" };
+  const names = Object.keys(nameMap).sort((a,b)=>b.length-a.length);
+  const nameRe = names.length ? new RegExp("(?<![\\w])(" + names.map(_rtEsc).join("|") + ")(?![\\w])", "g") : null;
+  const lgRe = /\b(Empire|Pioneer|Coastal|Heartland)\b(?! Park)/g;
+  const ABBR_KEY = /abbr|team|club|opp|org|from|^to$|win|los|home|away|^h$|^a$/i;
+  const fixStr = (x, k) => {
+    if(nameMap[x]) return nameMap[x];
+    if(LEAGUE[x]) return LEAGUE[x];
+    if(abbrMap[x] && ABBR_KEY.test(k)) return abbrMap[x];
+    let y = x; if(nameRe && y.length>4) y = y.replace(nameRe, m=>nameMap[m]);
+    return y.replace(lgRe, m=>LEAGUE[m]);
+  };
+  const seen = new Set(), skip = new Set([...G.teams, ...(G.aaaTeams||[]), ...(G.collegeTeams||[])]);
+  const walk = (v, own) => {
+    if(!v || typeof v!=="object" || seen.has(v)) return;
+    seen.add(v);
+    for(const k of Object.keys(v)){
+      if(own && (k==="name" || k==="abbr" || k==="city" || k==="nick" || k==="league" || k==="division")) continue;
+      const x = v[k];
+      const nk = Array.isArray(v) ? k : k.replace(lgRe, m=>LEAGUE[m]);
+      let nx = x;
+      if(typeof x==="string") nx = fixStr(x, k);
+      else if(x && typeof x==="object"){ if(x!==G.teams && x!==G.aaaTeams && x!==G.collegeTeams) walk(x, false); }
+      if(nk!==k){ delete v[k]; v[nk] = nx; } else if(nx!==x) v[k] = nx;
+    }
+  };
+  skip.forEach(t => { seen.add(t); for(const k of Object.keys(t)){ if(["name","abbr","city","nick","division"].includes(k)) continue;
+    const x = t[k]; if(typeof x==="string") t[k] = fixStr(x, k); else if(x && typeof x==="object") walk(x, false); } });
+  for(const k of Object.keys(G)){ const x = G[k]; if(x===G.teams || x===G.aaaTeams || x===G.collegeTeams) continue;
+    const nk = k.replace(lgRe, m=>LEAGUE[m]);
+    if(typeof x==="string"){ const y = fixStr(x, k); if(y!==x) G[k] = y; } else if(x && typeof x==="object") walk(x, false);
+    if(nk!==k){ G[nk] = G[k]; delete G[k]; } }
+  const u = G.teams[G.userTeamId];
+  if(u && names.length && typeof logNews==="function") logNews(G, "news", `⚾ The league now uses the REAL clubs: you run the ${u.name}. Leagues are the American and National Leagues.`, u.id);
+  G.teamsV = TEAMS_V;
+}
 function migrate(G){
   if(!G || !Array.isArray(G.teams)) return G;
   try{
@@ -2148,6 +2744,9 @@ function migrate(G){
     Object.values(G.players||{}).forEach(p=>{ if(typeof p.id==="number" && p.id>maxId) maxId=p.id; });
     (G.draftClass||[]).forEach(p=>{ if(p && typeof p.id==="number" && p.id>maxId) maxId=p.id; });
     uid.atLeast(maxId);
+    // the id bands moved (layout 2): shift every stored AAA/college id BEFORE anything below builds teams
+    if(G.idLayout!==ID_LAYOUT) remapIdLayout(G);
+    try{ realTeams(G); }catch(e){ console.error("[pocketgm] real-teams rename failed", e); }   // invented clubs → the real MLB clubs
     if(!G.aaaTeams){ G.aaaTeams = G.teams.map(t=>makeAAATeam(t)); }
     if(!G.aaaSchedule) G.aaaSchedule = buildSchedule(G.aaaTeams);
     // college league (amateur draft pipeline) — build it for saves created before this feature
@@ -2195,6 +2794,10 @@ function migrate(G){
       }
     }
     if(G.pendingRules===undefined) G.pendingRules=null;
+    // League rule votes: an old save never chose, so they stay off (null) until the offseason card asks
+    if(G.ruleVotes===undefined) G.ruleVotes=null;
+    if(G.ruleVote===undefined) G.ruleVote=null;
+    if(!G.voteHistory) G.voteHistory=[];
     if(!G.difficulty) G.difficulty="normal";
     // Repair saves written while markGamesPlayed stored the roster INDEX in `_lastD`
     // instead of the day number. Those saves round-trip through IndexedDB's structured
@@ -2291,12 +2894,14 @@ function migrate(G){
         if(typeof s.hw!=='number') s.hw = (s.done&&s.winner===s.hi)?need:0;
         if(typeof s.lw!=='number') s.lw = (s.done&&s.winner===s.lo)?need:0;
       };
-      ["Empire","Pioneer"].forEach(lg=>{ const b=po[lg]; if(!b) return;
+      ["American","National"].forEach(lg=>{ const b=po[lg]; if(!b) return;
         if(b.rounds) b.rounds.forEach(rd=>(rd||[]).forEach(s=>norm(s,4)));
         else { (b.wc||[]).forEach(s=>norm(s,1)); (b.ds||[]).forEach(s=>norm(s,3)); norm(b.cs,4); }
       });
       norm(po.ws,4);
     }
+    // award voting arrived after some saves had already handed out this season's awards
+    try{ backfillVotes(G); }catch(e){ console.error("[pocketgm] vote backfill skipped", e); }
     G.version = SAVE_VERSION;
   }catch(e){
     // Best-effort: a partial migration still beats a crash, so we keep the
@@ -2348,7 +2953,7 @@ function newGame(userTeamId, opts={}){
   const collegeSchedule = buildSchedule(collegeTeams, cgb);
   padSchedules(schedule, aaaSchedule, collegeSchedule);
   const G = {
-    season: 2026, day: 0, phase: "regular", version: SAVE_VERSION,
+    season: 2026, day: 0, phase: "regular", version: SAVE_VERSION, idLayout: ID_LAYOUT, teamsV: TEAMS_V,
     seed: (opts && opts.seed!=null && !Number.isNaN(opts.seed)) ? (opts.seed>>>0) : null,
     userTeamId, teams, aaaTeams, collegeTeams, players, schedule, aaaSchedule, collegeSchedule,
     picks: buildPicksMulti(2027, teams),   // next 3 drafts' picks are all tradeable
@@ -2357,6 +2962,7 @@ function newGame(userTeamId, opts={}){
     tradeDeadline: Math.round(schedule.length*0.58), tradeOffers: [], waivers: [],
     settings: { injuries: true }, gmStrikes: 0, gmFired: null,
     rules: startRules, pendingRules: null,
+    ruleVotes: !!(opts && opts.ruleVotes), ruleVote: null, voteHistory: [],   // the UI passes ruleVotes:true for a new career
     difficulty: (opts && opts.difficulty) || "normal",
   };
   setOwnerMandate(G);   // owner sets the first-season mandate
@@ -2378,7 +2984,7 @@ function assignRivals(teams){
     if(arr[2]&&arr[3]){ arr[2].rivalId=arr[3].id; arr[3].rivalId=arr[2].id; }
   });
   ["East","Central","West"].forEach(d=>{
-    const a=byDiv["Empire|"+d], b=byDiv["Pioneer|"+d];
+    const a=byDiv["American|"+d], b=byDiv["National|"+d];
     if(a&&b&&a[4]&&b[4]){ a[4].rivalId=b[4].id; b[4].rivalId=a[4].id; }
   });
   teams.forEach(t=>{ if(t.rivalId==null){ const dm=teams.find(o=>o.id!==t.id && o.league===t.league && o.division===t.division); if(dm) t.rivalId=dm.id; } });
@@ -2426,7 +3032,7 @@ function App(){
 
   if(screen==="menu") return <MainMenu onLoad={openSlot} onNew={()=>setScreen("splash")} />;
   if(screen==="splash" || !G) return <Splash onStart={(id,opts)=>{
-    const g=newGame(id,opts); g.slotId=null;
+    const g=newGame(id,Object.assign({ruleVotes:true},opts)); g.slotId=null;
     if(opts && opts.fantasy){ startFantasyDraft(g); fantasyAutoUntilUser(g); }
     commit(g); setTab("hub"); setScreen("play");
   }} onBack={listSlots().length?()=>setScreen("menu"):null} />;
@@ -2625,6 +3231,189 @@ function SettingsModal({G, commit, tShow, onClose}){
 // The commissioner's desk. Structural rules (calendar, bracket) are STAGED and take
 // effect at the next season rollover — `setRule` decides, and staged values show a
 // "next season" tag so nothing silently reshapes a season in progress.
+/* ---- league rule votes: the offseason ballot card, results and history ---- */
+// One club's roll call for a decided item: who voted yes, who voted no.
+function VoteRollCall({G, it}){
+  if(!it.votes) return <div className="text-xs text-slate-500 mt-1">The club-by-club roll call is only kept for recent votes.</div>;
+  const me = voteUserId(G);
+  const ids = v => Object.keys(it.votes).filter(id => it.votes[id]===v).map(Number);
+  const chip = id => <span key={id} className={"inline-block px-1.5 py-0.5 rounded text-[10px] mr-1 mb-1 "+(id===me?"bg-sky-500 text-slate-900 font-bold":"bg-[#16213a] text-slate-300")}>{voteAbbr(G, id)}</span>;
+  const row = (lab, v, cls) => { const xs = ids(v); return xs.length ? <div className="mt-1"><div className={"text-[10px] font-semibold uppercase tracking-wide mb-0.5 "+cls}>{lab} · {xs.length}</div>{xs.map(chip)}</div> : null; };
+  return <div className="mt-1">{row("Yes", 1, "text-emerald-400")}{row("No", 0, "text-rose-400")}{row("Didn't vote", null, "text-slate-500")}</div>;
+}
+// The tally for one decided item: a bar with the two-thirds line marked.
+function VoteResultRow({G, it}){
+  const [roll, setRoll] = useState(false);
+  const tot = Math.max(1, it.yes + it.no + it.abst);
+  const mine = it.user===true ? "Yes" : it.user===false ? "No" : "didn't vote";
+  return (
+    <div className="py-2 border-b border-[#1d2940] last:border-0">
+      <div className="flex items-start gap-2">
+        <span className={"text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 "+(it.passed?"bg-emerald-500 text-slate-900":"bg-rose-500/80 text-white")}>{it.passed?"PASSED":"FAILED"}</span>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-semibold">{it.title}</div>
+          <div className="text-xs text-slate-400">{voteValText(it.k, it.from)} → {voteValText(it.k, it.to)} · you: {mine}{it.mine?" · your proposal":""}{it.lobby?` · you lobbied ${it.lobby.n}× ${it.lobby.dir>0?"for":"against"}`:""}</div>
+        </div>
+        <div className="text-sm font-bold tnum shrink-0">{it.yes}–{it.no}</div>
+      </div>
+      <div className="relative h-2 rounded bg-rose-500/40 mt-1.5 overflow-hidden">
+        <div className="absolute inset-y-0 left-0 bg-emerald-500" style={{width:(it.yes/tot*100)+"%"}}/>
+        <div className="absolute inset-y-0 w-0.5 bg-white" style={{left:(it.need/tot*100)+"%"}} title={`${it.need} needed`}/>
+      </div>
+      <div className="flex justify-between text-[10px] text-slate-500 mt-0.5"><span>{it.need} of {tot} needed (two-thirds)</span>
+        <button className="text-sky-400 hover:underline" onClick={()=>setRoll(r=>!r)}>{roll?"Hide":"How the clubs voted"}</button></div>
+      {roll && <VoteRollCall G={G} it={it}/>}
+    </div>
+  );
+}
+function VoteHistoryList({G}){
+  const hist = (G.voteHistory||[]).slice().reverse();
+  if(!hist.length) return <div className="text-xs text-slate-500">No votes held yet.</div>;
+  return <div className="space-y-2">{hist.map(h => (
+    <div key={h.season}>
+      <div className="text-xs font-semibold text-slate-400">{h.season} offseason</div>
+      {h.items.map((it,i) => <div key={i} className="flex gap-2 text-xs py-0.5">
+        <span>{it.passed?"✅":"❌"}</span><span className="flex-1">{it.title}</span><span className="tnum text-slate-400">{it.yes}–{it.no}</span></div>)}
+    </div>))}</div>;
+}
+// Top of the offseason screen: the open ballot, or this offseason's results.
+function RuleVoteCard({G, commit, tShow}){
+  const [, force] = useState(0);
+  const [past, setPast] = useState(false);
+  const redraw = () => { force(x=>x+1); commit(G); };
+  const V = G.ruleVote, hist = G.voteHistory || [];
+  const last = hist[hist.length-1];
+  const done = !V && last && last.season===voteSeason(G) ? last : null;
+  const btn = "px-3 py-1.5 rounded-lg text-xs font-semibold ";
+  if(G.ruleVotes==null) return (
+    <Card className="border-sky-700/40">
+      <div className="font-bold">🗳️ League rule votes</div>
+      <div className="text-sm text-slate-400 mt-1">Once every offseason the clubs can vote on rule changes put to the league. Two-thirds carries a vote, and a passed rule starts next season. This career predates the votes, so they're off until you switch them on.</div>
+      <div className="flex gap-2 mt-3">
+        <button className={btn+"bg-emerald-500 text-slate-900"} onClick={()=>{ G.ruleVotes = true; openRuleVote(G); redraw(); tShow("🗳️ League rule votes on"); }}>Turn on</button>
+        <button className={btn+"bg-[#16213a] text-slate-300"} onClick={()=>{ G.ruleVotes = false; redraw(); }}>No thanks</button>
+      </div>
+    </Card>);
+  if(!V && !done) return null;
+  return (
+    <Card className="border-sky-700/40">
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-bold">🗳️ League rule vote</div>
+        <div className="text-xs text-slate-500">{voteSeason(G)} offseason</div>
+      </div>
+      {V && <>
+        <div className="text-xs text-slate-400 mt-1">The league puts {V.items.length} proposal{V.items.length>1?"s":""} to {voteBody(G)}. Two-thirds of the clubs must vote yes; a passed rule takes effect in {voteNextLabel(G)}. Vote now, or the clubs decide without you when the new season starts.</div>
+        {V.items.map((it,j) => (
+          <div key={j} className="mt-3 p-3 rounded-lg bg-[#0b1322] border border-[#1d2940]">
+            <div className="text-sm font-semibold">{it.title}</div>
+            <div className="text-xs text-slate-400 mt-0.5">{it.blurb}</div>
+            <div className="text-xs text-slate-500 mt-1">Now: <b className="text-slate-300">{voteValText(it.k, it.from)}</b> → proposed: <b className="text-slate-300">{voteValText(it.k, it.to)}</b></div>
+            {it.mine && <div className="text-xs text-emerald-300 mt-1">📣 Put forward by your club</div>}
+            {it.why && <div className="text-xs text-amber-300/80 mt-1">{it.why}</div>}
+            <LobbyRow G={G} j={j} it={it} act={fn=>{ fn(G); redraw(); }} say={tShow}/>
+            <div className="flex gap-2 mt-2">
+              {[[true,"Yes"],[false,"No"],[null,"Abstain"]].map(([v,lab]) => (
+                <button key={lab} onClick={()=>{ castRuleVote(G, j, v); redraw(); }}
+                  className={btn+(it.user===v ? (v===true?"bg-emerald-500 text-slate-900":v===false?"bg-rose-500 text-white":"bg-slate-500 text-white") : "bg-[#16213a] text-slate-300")}>{lab}</button>))}
+            </div>
+          </div>))}
+        <button className={btn+"bg-sky-500 text-slate-900 mt-3 w-full py-2 text-sm"}
+          onClick={()=>{ const r = resolveRuleVote(G); redraw(); if(r) tShow(`🗳️ ${r.items.filter(i=>i.passed).length} of ${r.items.length} passed`); }}>Cast your ballot</button>
+      </>}
+      {done && <div className="mt-1">{done.items.map((it,i) => <VoteResultRow key={i} G={G} it={it}/>)}
+        {done.items.some(i=>i.passed) && <div className="text-xs text-emerald-300/80 mt-2">Passed rules are staged in 📋 Rules and take effect in {voteNextLabel(G)}.</div>}</div>}
+      {hist.length > (done?1:0) && <div className="mt-3">
+        <button className="text-xs text-sky-400 hover:underline" onClick={()=>setPast(p=>!p)}>{past?"Hide past votes":`Past votes (${hist.length})`}</button>
+        {past && <div className="mt-2"><VoteHistoryList G={G}/></div>}
+      </div>}
+    </Card>
+  );
+}
+
+// ---- League office: what could be voted on, who'd back it, and how to push for it ----
+// `act(fn)` runs fn on the game state and redraws; `say(msg)` toasts. Both come from the host screen.
+function LobbyRow({G, j, it, act, say}){
+  const L = it.lobby, n = L ? L.n : 0, cash = voteCashPrice(G);
+  const btn = "px-2 py-1 rounded text-[11px] font-semibold bg-[#16213a] text-slate-200 hover:bg-[#1c2c4a] disabled:opacity-40 disabled:hover:bg-[#16213a]";
+  const go = (d, how) => act(g => { const e = lobbyBallot(g, j, d, how); if(e) say(e); });
+  return (
+    <div className="mt-2 pt-2 border-t border-[#1d2940]">
+      <div className="text-[11px] text-slate-400">Lobby the clubs{n ? <> — <b className="text-slate-200">{n} push{n>1?"es":""} {L.dir>0?"for":"against"}</b></> : ""} · you have {voteInfluence(G)} influence{cash!=null ? ` and can spend ${voteCashText(cash)} a push` : ""}</div>
+      <div className="flex flex-wrap gap-1 mt-1">
+        {[[1,"👍 Toward yes"],[-1,"👎 Toward no"]].map(([d,lab]) => (
+          <React.Fragment key={d}>
+            <button className={btn} disabled={n>=VOTE_PUSH_MAX || (n>0 && L.dir!==d)} onClick={()=>go(d,"inf")}>{lab} · 1 influence</button>
+            {cash!=null && <button className={btn} disabled={n>=VOTE_PUSH_MAX || (n>0 && L.dir!==d)} onClick={()=>go(d,"cash")}>{lab} · {voteCashText(cash)}</button>}
+          </React.Fragment>))}
+      </div>
+    </div>
+  );
+}
+function LeagueOffice({G, act, say}){
+  const [past, setPast] = useState(false);
+  const rows = voteOfficeRows(G), camp = G.voteCampaign, cash = voteCashPrice(G);
+  const btn = "px-2.5 py-1 rounded text-xs font-semibold bg-sky-500 text-slate-900 disabled:opacity-40";
+  const hist = G.voteHistory || [];
+  const push = (k, how) => act(g => { const e = startCampaign(g, k, how); say(e || "📣 On the next offseason's ballot"); });
+  const nextWhen = voteNextBallotSeason(G)===voteSeason(G) ? "this offseason's ballot" : `the ${voteNextBallotSeason(G)} offseason's ballot`;
+  return (
+    <div>
+      <Card className="border-sky-700/40">
+        <div className="flex items-start justify-between gap-2">
+          <div><div className="font-bold">🏛️ League office</div>
+            <div className="text-xs text-slate-400 mt-0.5">Every offseason the clubs vote on a few rule changes. Here you can see what could come up, which clubs would back it, and push for one to be put to a vote — with influence or money. You can also lobby on a live ballot (on the offseason screen).</div></div>
+          <div className="text-right shrink-0"><div className="text-xl font-bold tnum">{voteInfluence(G)}<span className="text-xs text-slate-500">/{VOTE_INF_MAX}</span></div><div className="text-[10px] text-slate-500 uppercase">influence</div></div>
+        </div>
+        <div className="text-[11px] text-slate-500 mt-1">Influence: +2 every offseason (+1 after a strong season). A push costs 1 influence{cash!=null ? ` or ${voteCashText(cash)}` : ""}; putting a rule on the ballot costs {VOTE_CAMPAIGN_COST} pushes.</div>
+        {G.ruleVotes!==true && <div className="text-xs text-amber-300/90 mt-2">League rule votes are {G.ruleVotes==null?"not switched on for this career":"off"} — turn them on in Rules to use any of this.</div>}
+        {camp && (() => { const r = rows.find(x => x.k===camp.k); return (
+          <div className="mt-2 p-2 rounded bg-emerald-900/20 border border-emerald-800/40 text-xs flex items-center gap-2">
+            <span className="flex-1">📣 You're pushing <b>{r ? r.title : camp.k}</b> — it goes first on {nextWhen}.</span>
+            <button className="px-2 py-1 rounded bg-[#16213a] text-slate-300 text-[11px]" onClick={()=>act(g => withdrawCampaign(g))}>Withdraw (refund)</button>
+          </div>); })()}
+      </Card>
+      <Card className="mt-3">
+        <div className="font-bold mb-1">What could come to a vote</div>
+        {rows.map(r => {
+          const frac = r.lean / Math.max(1, r.n), needFrac = r.need / Math.max(1, r.n+1);
+          const verdict = r.lean >= r.need ? "Would pass" : r.lean >= r.need*0.8 ? "Close" : r.lean >= r.need*0.55 ? "Uphill" : "Long shot";
+          const vcls = r.lean >= r.need ? "text-emerald-400" : r.lean >= r.need*0.8 ? "text-amber-300" : "text-rose-400";
+          const mine = camp && camp.k===r.k;
+          return (
+            <div key={r.k} className="py-2.5 border-b border-[#1d2940] last:border-0">
+              <div className="flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold">{r.title}</div>
+                  <div className="text-xs text-slate-400">{voteValText(r.k, r.from)} → {voteValText(r.k, r.to)}</div>
+                </div>
+                <span className={"text-[11px] font-bold shrink-0 "+vcls}>{verdict}</span>
+              </div>
+              <div className="relative h-1.5 rounded bg-rose-500/30 mt-1.5 overflow-hidden" title={`${r.lean} of ${r.n} other clubs lean yes today (${r.need} needed)`}>
+                <div className="absolute inset-y-0 left-0 bg-emerald-500/80" style={{width:(frac*100)+"%"}}/>
+                <div className="absolute inset-y-0 w-0.5 bg-white" style={{left:(needFrac*100)+"%"}}/>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{r.lean} of {r.n} other clubs lean yes today · {r.need} needed · {r.why}</div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                {r.status==="ok" && !mine && <>
+                  <button className={btn} disabled={!!camp || !voteCanPay(G,"inf",VOTE_CAMPAIGN_COST)} onClick={()=>push(r.k,"inf")}>📣 Push for a vote · {VOTE_CAMPAIGN_COST} influence</button>
+                  {cash!=null && <button className={btn} disabled={!!camp || !voteCanPay(G,"cash",VOTE_CAMPAIGN_COST)} onClick={()=>push(r.k,"cash")}>📣 {voteCashText(cash*VOTE_CAMPAIGN_COST)}</button>}
+                </>}
+                {mine && <span className="text-xs text-emerald-300">📣 On {nextWhen}</span>}
+                {r.status==="recent" && <span className="text-xs text-slate-500">Voted on last offseason — back in a year</span>}
+                {r.status==="staged" && <span className="text-xs text-amber-300/80">Already staged for next season</span>}
+              </div>
+            </div>);
+        })}
+        {!rows.length && <div className="text-xs text-slate-500">Nothing is up for change under the current rules.</div>}
+      </Card>
+      {hist.length > 0 && <Card className="mt-3">
+        <button className="text-sm font-bold" onClick={()=>setPast(p=>!p)}>{past?"▾":"▸"} Past votes ({hist.length})</button>
+        {past && <div className="mt-2"><VoteHistoryList G={G}/></div>}
+      </Card>}
+    </div>
+  );
+}
+
 function RuleRow({label, desc, staged, children}){
   return (
     <div className="py-2.5 border-b border-[#15203a] last:border-0">
@@ -2655,7 +3444,7 @@ function RulePick({value, options, onPick}){
     </div>
   );
 }
-const RULE_TABS = [["game","Game"],["season","Season"],["playoffs","Playoffs"],["money","Money"],["diff","Difficulty"]];
+const RULE_TABS = [["game","Game"],["office","League office"],["season","Season"],["playoffs","Playoffs"],["money","Money"],["diff","Difficulty"]];
 function LeagueRulesModal({G, commit, tShow, onClose}){
   const [, force] = useState(0);
   const [tab, setTab] = useState("game");
@@ -2697,10 +3486,10 @@ function LeagueRulesModal({G, commit, tShow, onClose}){
           {tab==="game" && <>
             <RuleRow label="Designated hitter"
               desc={R.dh==="none" ? "Pitchers bat — the weakest bat in the order gives way to the arm."
-                  : R.dh==="empire" ? "Empire clubs use a DH at home; Pioneer parks make pitchers hit."
+                  : R.dh==="empire" ? "American League clubs use a DH at home; National League parks make pitchers hit."
                   : "Every club uses a DH in every park."}>
               <RulePick value={R.dh} onPick={v=>set("dh",v)}
-                options={[["universal","Universal"],["empire","Empire only"],["none","Pitchers hit"]]}/>
+                options={[["universal","Universal"],["empire","AL only"],["none","Pitchers hit"]]}/>
             </RuleRow>
             <RuleRow label="Extra innings"
               desc={R.extras==="ghost" ? "A free runner starts on 2nd base each extra half-inning — games end sooner."
@@ -2730,7 +3519,14 @@ function LeagueRulesModal({G, commit, tShow, onClose}){
             </RuleRow>
           </>}
 
+          {tab==="office" && <LeagueOffice G={G} act={fn=>{ fn(G); force(x=>x+1); commit(G); }} say={tShow}/>}
           {tab==="season" && <>
+            <RuleRow label="League rule votes"
+              desc={G.ruleVotes ? "Every offseason the clubs vote on proposed rule changes; two-thirds passes and a passed rule starts next season." : "Off — only you, as commissioner, change the rules."}>
+              <RulePick value={!!G.ruleVotes} onPick={v=>{ G.ruleVotes=v; if(v && G.phase==="offseason") openRuleVote(G); force(x=>x+1); commit(G); tShow(v?"🗳️ Rule votes on":"Rule votes off"); }}
+                options={[[true,"On"],[false,"Off"]]}/>
+            </RuleRow>
+            {(G.voteHistory||[]).length>0 && <div className="mb-3 p-3 rounded-lg bg-[#0b1322] border border-[#1d2940]"><div className="text-xs font-semibold text-slate-300 mb-1">🗳️ Past votes</div><VoteHistoryList G={G}/></div>}
             <RuleRow label="Season length" staged={staged.seasonLen!=null}
               desc={`${val("seasonLen")} games — ${SEASON_PRESETS[val("seasonLen")] ? `${SEASON_PRESETS[val("seasonLen")].div} per division rival, ${SEASON_PRESETS[val("seasonLen")].lg} per league opponent` : ""}. A shorter year means a whole franchise arc in one sitting.`}>
               <RulePick value={val("seasonLen")} onPick={v=>set("seasonLen",v)}
@@ -2747,6 +3543,18 @@ function LeagueRulesModal({G, commit, tShow, onClose}){
               <RulePick value={val("draftLottery")} onPick={v=>set("draftLottery",v)}
                 options={[[false,"Reverse"],[true,"Lottery"]]}/>
             </RuleRow>
+            <RuleRow label="Gold Plan draft order" staged={staged.goldPlan!=null}
+              desc={val("goldPlan") ? "Replaces the order above: clubs knocked out of the playoff race earn a point for every win from then on — most points picks first. Tanking stops paying."
+                                    : "Off — the draft order above decides."}>
+              <RulePick value={val("goldPlan")} onPick={v=>set("goldPlan",v)}
+                options={[[false,"Off"],[true,"Gold Plan"]]}/>
+            </RuleRow>
+            {val("goldPlan") && <RuleRow label="Gold Plan counts from" staged={staged.goldFrom!=null}
+              desc={val("goldFrom")==="deadline" ? "Every non-playoff club's wins from the trade deadline on — getting eliminated early buys nothing."
+                                                 : "Each club's wins from the night it's mathematically out (the PWHL rule)."}>
+              <RulePick value={val("goldFrom")} onPick={v=>set("goldFrom",v)}
+                options={[["elim","Elimination"],["deadline","Trade deadline"]]}/>
+            </RuleRow>}
             <RuleRow label="Roster limit"
               desc={`Clubs carry at most ${R.rosterCap} players on the big-league roster.`}>
               <RulePick value={R.rosterCap} onPick={v=>set("rosterCap",v)}
@@ -3164,7 +3972,7 @@ function Splash({onStart, onBack}){
               {arr.map(([d,i])=>(
                 <button key={i} onClick={()=>setSel(i)}
                   className={"text-left px-2 py-1.5 rounded text-sm "+(sel===i?"bg-emerald-500 text-slate-900 font-semibold":"hover:bg-[#16213a]")}>
-                  {d[0]} {d[1]}
+                  {d[5] || d[0]+" "+d[1]}
                 </button>
               ))}
             </div>
@@ -3198,7 +4006,7 @@ function Splash({onStart, onBack}){
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-slate-300 w-28">Designated hitter</span>
             {pickBtn("universal", dh, setDh, "Universal")}
-            {pickBtn("empire", dh, setDh, "Empire only")}
+            {pickBtn("empire", dh, setDh, "AL only")}
             {pickBtn("none", dh, setDh, "Pitchers hit")}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -3221,7 +4029,7 @@ function Splash({onStart, onBack}){
       </Card>
 
       <button onClick={start} className="mt-6 px-8 py-3 bg-emerald-500 text-slate-900 font-bold rounded-xl hover:bg-emerald-400">
-        {randomTeam ? "Start with a random club →" : `Start as ${TEAM_DEFS[sel][0]} ${TEAM_DEFS[sel][1]} →`}
+        {randomTeam ? "Start with a random club →" : `Start as ${TEAM_DEFS[sel][5] || TEAM_DEFS[sel][0]+" "+TEAM_DEFS[sel][1]} →`}
       </button>
     </div>
   );
@@ -3345,7 +4153,7 @@ const MPKEYS=["G","OUT","H","ER","BB","SO","W","L","SV","HRA"];
 function monthIdx(G){ return Math.min(5, Math.floor(G.day / Math.max(1, G.schedule.length/6))); }
 function snapshotMonth(G){ Object.values(G.players).forEach(p=>{ if(isMlbId(p.teamId)) p._monthSnap=Object.assign({}, p.stats); }); }
 function finishMonth(G, m){
-  const lg={Empire:{h:[],p:[]}, Pioneer:{h:[],p:[]}};
+  const lg={American:{h:[],p:[]}, National:{h:[],p:[]}};
   Object.values(G.players).forEach(p=>{
     if(!isMlbId(p.teamId)) return; const t=teamById(G,p.teamId); if(!t||!lg[t.league]) return;
     const keys=p.isP?MPKEYS:MHKEYS, snap=p._monthSnap||{}, line={}; keys.forEach(k=>line[k]=(p.stats[k]||0)-(snap[k]||0));
@@ -3353,7 +4161,7 @@ function finishMonth(G, m){
     (p._monthly=p._monthly||[]).push({m, isP:p.isP, line}); if(p._monthly.length>6) p._monthly.shift();
     if(p.isP) lg[t.league].p.push({p,line}); else lg[t.league].h.push({p,line});
   });
-  ["Empire","Pioneer"].forEach(L=>{
+  ["American","National"].forEach(L=>{
     const b=lg[L];
     // weight by playing time (mvpScore/cyScore scale with PA/IP) so a full-month regular/starter wins,
     // not a small-sample hot reliever or part-timer
@@ -3498,6 +4306,7 @@ function simDay(G){
     const pr = pickPresser(G);
     if(pr) G.presser = pr;
   }
+  trackGold(G);   // Gold Plan: stamp the night each club is mathematically eliminated
   if(G.day>=G.schedule.length){ enterPlayoffs(G); }
 }
 
@@ -3718,7 +4527,7 @@ function Hub({G, commit, tShow, setTab}){
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <div className="text-xs font-semibold text-amber-300">⭐ {ag.season} All-Star Game</div>
-                <div className="text-sm text-slate-200">Pioneer <b className="tnum">{ag.pioneerScore}</b> – <b className="tnum">{ag.empireScore}</b> Empire <span className="text-slate-500">· {ag.winner} wins</span></div>
+                <div className="text-sm text-slate-200">National <b className="tnum">{ag.pioneerScore}</b> – <b className="tnum">{ag.empireScore}</b> American <span className="text-slate-500">· {ag.winner} wins</span></div>
                 {ag.mvp && <div className="text-xs text-slate-400 mt-0.5">MVP: <PlayerLink p={G.players[ag.mvp.id]} text={ag.mvp.name}/> {ag.mvp.team?`(${ag.mvp.team})`:""}</div>}
               </div>
               {ag.box && <button onClick={()=>setAsgBox(ag.box)} className="px-3 py-2 bg-[#16213a] hover:bg-[#1c2c4a] rounded-lg text-sm whitespace-nowrap">Box score →</button>}
@@ -4351,6 +5160,18 @@ function PlayerModal({p, team, onClose, G}){
             </div>
           );
         })()}
+        {p.av && p.av.length>0 && (
+          <div className="mt-3">
+            <div className="text-xs font-semibold text-slate-400 mb-1">Award voting</div>
+            {p.av.slice().reverse().slice(0,12).map((v,i)=>(
+              <div key={i} className="flex items-center gap-2 text-sm py-0.5 border-b border-[#15203a]">
+                <span className="w-10 text-slate-500 tnum text-xs">{v[0]}</span>
+                <span className={"w-8 tnum "+(v[2]===1?"text-amber-300 font-bold":"text-slate-300")}>{ordinal(v[2])}</span>
+                <span className="flex-1 truncate">{v[4]?v[4]+" ":""}{v[1]}</span>
+                <span className="tnum text-slate-400 text-xs">{v[3]} pts</span>
+              </div>))}
+          </div>)}
+        {G && scoutConf(p)>=0.85 && <CompareCard key={p.id} G={G} p={p} />}
         <YearByYear history={p.history} isP={p.isP} accolades={p.accolades} ringSeasons={p.rings} postStats={p.postStats} cupStats={p.cupStats} />
       </div>
     </div>
@@ -4784,7 +5605,7 @@ function TeamRosterModal({G, team, onClose}){
 function Standings({G}){
   const [selTeam, setSelTeam] = useState(null);
   const byDiv = standings(G.teams);
-  const order = ["Empire East","Empire Central","Empire West","Pioneer East","Pioneer Central","Pioneer West"];
+  const order = divOrderOf(G.teams);   // "American East" …; after an expansion each league adds a North
   const teamCell = t => (
     <button onClick={()=>setSelTeam(t)} className="text-left hover:text-emerald-300 hover:underline"><Crest t={t} size={16}/>{t.city} {t.nick}</button>
   );
@@ -4797,7 +5618,9 @@ function Standings({G}){
     Object.values(byD).forEach(arr=>{ arr.sort((a,b)=>pct(b)-pct(a)); winners.add(arr[0].id); });
     return lt.filter(t=>!winners.has(t.id)).sort((a,b)=>pct(b)-pct(a));
   };
-  const WILD = 2;   // wild-card spots per league (the two play-in teams)
+  // wild-card spots per league: the playoff field less the division winners (2 in the classic 5-club field
+  // with three divisions; 1 once an expansion makes it four divisions)
+  const WILD = Math.max(0, rules(G).playoffTeams - divOrderOf(G.teams).filter(k=>k.startsWith(G.teams[0].league+" ")).length);
   return (
     <div className="space-y-5">
       <div className="grid md:grid-cols-2 gap-4">
@@ -4831,13 +5654,13 @@ function Standings({G}){
 
       {/* Wild Card races — one per league */}
       <div className="grid md:grid-cols-2 gap-4">
-        {["Empire","Pioneer"].map(league=>{
+        {["American","National"].map(league=>{
           const race = wildCardRace(league);
           const cut = race[WILD-1];   // last team currently holding a wild-card spot
           return (
             <Card key={league}>
               <h3 className="font-bold mb-1">Wild Card — <span className="text-sky-300">{league} League</span></h3>
-              <p className="text-[11px] text-slate-500 mb-2">Top {WILD} non-division-leaders grab the wild cards and meet in a 1-game play-in. GB is games behind the final wild-card spot.</p>
+              <p className="text-[11px] text-slate-500 mb-2">Top {WILD} non-division-leader{WILD===1?"":"s"} grab{WILD===1?"s the wild card":" the wild cards"} and play{WILD===1?"s":""} into the bracket. GB is games behind the final wild-card spot.</p>
               <table className="w-full text-sm tnum">
                 <thead><tr className="text-slate-400 text-xs"><th className="text-left">Team</th><th>W</th><th>L</th><th>PCT</th><th>GB</th></tr></thead>
                 <tbody>
@@ -4924,7 +5747,7 @@ const prospectETA = p => p.ovr>=70?"ready":p.ovr>=63?"1 yr":p.ovr>=55?"2 yr":"3+
 function AAALeague({G}){
   const aaaUserId = aaaIdOf(G.userTeamId);
   const byDiv = standings(G.aaaTeams);
-  const order = ["Empire East","Empire Central","Empire West","Pioneer East","Pioneer Central","Pioneer West"];
+  const order = divOrderOf(G.teams);   // "American East" …; after an expansion each league adds a North
   // league-wide prospect rankings: AAA players + young MLB rookies, by scouting grade
   const prospects = Object.values(G.players)
     .filter(p=>p.teamId!=null && (isAAAId(p.teamId) || p.age<=22))
@@ -5135,7 +5958,7 @@ function CollegeLeague({G}){
   const teams = G.collegeTeams||[];
   if(!teams.length) return <Card>College league not initialized — reload, or start a new franchise.</Card>;
   const byDiv = standings(teams);
-  const order = ["Coastal East","Coastal Central","Coastal West","Heartland East","Heartland Central","Heartland West"];
+  const order = ["ACC East","ACC Central","ACC West","SEC East","SEC Central","SEC West"];
   const players = Object.values(G.players).filter(p=>isCollegeId(p.teamId));
   const gpMax = Math.max(1, ...teams.map(t=>t.w+t.l));
   const paQual = Math.max(10, round(gpMax*2.2));
@@ -5319,7 +6142,9 @@ function Leaders({G}){
 // Full game box score: inning-by-inning line score + batting & pitching lines for both clubs.
 // `box` is the compact shape saved by simGame (player ids + ints); names/teams resolve here.
 function BoxScore({G, box, onClose}){
+  const [wi,setWi]=useState(false);   // the "What if?" panel (your own games only)
   if(!box) return null;
+  let canWI=false; try{ canWI=!!(G && whatIfSetup(G, box)); }catch(e){}
   const homeT=teamById(G,box.h)||box.homeT, awayT=teamById(G,box.a)||box.awayT;
   const nm = pid => { const p=G.players[pid]; return p?p.name:"—"; };
   const pos = pid => { const p=G.players[pid]; return p?p.pos:""; };
@@ -5408,9 +6233,13 @@ function BoxScore({G, box, onClose}){
       <div className="bg-[#101a30] border border-[#1d2940] rounded-xl p-4 max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <div className="font-bold">{awayT?awayT.abbr:"?"} {box.as} <span className="text-slate-500">@</span> {homeT?homeT.abbr:"?"} {box.hs}</div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 text-sm">✕ close</button>
+          <div className="flex items-center gap-3">
+            {canWI && <button onClick={()=>setWi(v=>!v)} className={"text-xs rounded px-2 py-1 border "+(wi?"bg-emerald-500 text-slate-900 border-emerald-500 font-semibold":"bg-[#16213a] border-[#1d2940] hover:bg-[#1d2940]")}>🔁 What if?</button>}
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-200 text-sm">✕ close</button>
+          </div>
         </div>
         <Card className="mb-3"><LineScore/></Card>
+        {wi && canWI && <WhatIfPanel G={G} box={box} />}
         {box.plays && box.plays.length>0 && (()=>{
           const describe = pl => { const bat = pl.b!=null ? nm(pl.b) : ""; const sc = pl.r===1?"1 run scores":pl.r+" runs score";
             switch(pl.k){
@@ -6433,6 +7262,361 @@ function checkMilestones(G){
     });
   });
 }
+/* ============ Football-port features: award voting · season card · what-if replay ============
+   Engine side only (the UI lives next to the Awards tab). Everything here either runs once at
+   the awards step (voting) or is a pure read of the save (season card, what-if). */
+
+/* ------------------------------- Award voting ------------------------------- */
+// MVP, Cy Young and Rookie of the Year are decided by a writers' ballot, not a straight
+// "best score" pick: 30 voters per league, each naming three players worth 5-3-1 points.
+// The winner of a voted award IS the vote leader. Ballots live on the awards object
+// (`G.awards.leagues[lg].votes[award]`, so they ride along in `G.awardHistory` too) and the
+// top five of each ballot are stamped on the player as `p.av` = [season, award, place, pts, league].
+const AWARD_VOTERS = 30, VOTE_PTS = [5,3,1], VOTE_KEYS = ["first","second","third"];
+const VOTED_AWARDS = ["MVP","Cy Young","Rookie of the Year"];
+function awardRec(G, p, st){ return p ? {id:p.id, name:p.name, pos:p.pos, team:(teamById(G,p.teamId)||{}).abbr||"", ovr:p.ovr, line:awardLine(st,p.isP)} : null; }
+// cands: [player, score][]; n voters; win: optional player id that must finish first (used
+// when re-building ballots for an award that was already announced). Draws from `_rng`.
+function ballot(G, cands, n, win){
+  let c = (cands||[]).filter(x=>x && x[0] && x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  if(win!=null && G.players[win]){
+    const top = c.length ? c[0][1] : 1;
+    c = c.filter(x=>x[0].id!==win); c.unshift([G.players[win], top*1.05]); c = c.slice(0,8);
+  }
+  if(!c.length) return [];
+  const top = c[0][1];
+  // exponent 9: a clearly better season dominates, close races still split the room
+  const w0 = c.map(x=>Math.pow(x[1]/top, 9));
+  const rows = c.map(x=>({p:x[0], pts:0, first:0, second:0, third:0}));
+  for(let v=0; v<n; v++){
+    const w = w0.slice();
+    VOTE_PTS.forEach((pt,slot)=>{
+      const tot = w.reduce((a,b)=>a+b,0); if(tot<=0) return;     // fewer than three candidates
+      let r = _rng()*tot, i = 0;
+      for(; i<w.length-1; i++){ if(r<w[i]) break; r-=w[i]; }
+      if(w[i]<=0) i = w.findIndex(x=>x>0);
+      rows[i].pts += pt; rows[i][VOTE_KEYS[slot]]++; w[i] = 0;   // nobody is named twice on one ballot
+    });
+  }
+  const res = rows.filter(r=>r.pts>0).sort((a,b)=>b.pts-a.pts || b.first-a.first);
+  if(win!=null && res.length && res[0].p.id!==win){
+    const i = res.findIndex(r=>r.p.id===win);
+    if(i>0){ const t=res[0].p; res[0].p=res[i].p; res[i].p=t; }
+  }
+  return res;
+}
+// Runs the ballot, writes votes[name] (top 6) + p.av (top 5), returns the winner or null.
+function voteAward(G, votes, name, lg, cands, n, S, win){
+  const v = ballot(G, cands, n, win);
+  if(!v.length) return null;
+  votes[name] = v.slice(0,6).map(r=>Object.assign(awardRec(G, r.p, S(r.p)), {pts:r.pts, first:r.first, second:r.second, third:r.third}));
+  v.slice(0,5).forEach((r,i)=>{ (r.p.av = r.p.av||[]).push([G.season, name, i+1, r.pts, lg]); });
+  return v[0].p;
+}
+// Old saves: this season's awards were handed out before voting existed. Re-run the ballots
+// with the announced winner forced on top, so no trophy changes hands. Only possible while
+// the season's stats are still live; idempotent because `votes` then exists.
+function backfillVotes(G){
+  const a = G.awards;
+  if(!a || !a.leagues || a.season!==G.season || G.phase==="regular") return;
+  const ml = new Map(); const S = p=>{ if(!ml.has(p.id)) ml.set(p.id, levelStats(p,"MLB")); return ml.get(p.id); };
+  let warCtx = null;
+  ["American","National"].forEach(lg=>{
+    const L = a.leagues[lg]; if(!L || L.votes) return;
+    const live = r => { const p = r && G.players[r.id]; if(!p) return false; const s = S(p); return p.isP ? s.OUT>0 : s.PA>0; };
+    const pool = Object.values(G.players).filter(p=>{ const t=teamById(G,p.teamId); return t&&!t.aaa&&!t.college&&t.league===lg; });
+    const votes = {};
+    if(live(L.mvp)) voteAward(G, votes, "MVP", lg, pool.filter(p=>!p.isP).map(p=>[p, mvpScore(S(p))]), AWARD_VOTERS, S, L.mvp.id);
+    if(live(L.cy)) voteAward(G, votes, "Cy Young", lg, pool.filter(p=>p.isP).map(p=>[p, cyScore(S(p))]), AWARD_VOTERS, S, L.cy.id);
+    if(live(L.roy)){
+      warCtx = warCtx || leagueWarCtx(G,"MLB");
+      const rk = pool.filter(p=> !(p.history||[]).some(h=>h.level==="MLB") && (p.isP ? S(p).OUT>=60 : S(p).PA>=150));
+      voteAward(G, votes, "Rookie of the Year", lg, rk.map(p=>[p, warOf(p,warCtx,S(p))]), AWARD_VOTERS, S, L.roy.id);
+    }
+    L.votes = votes;
+  });
+}
+
+/* -------------------------------- Season card -------------------------------- */
+// How far a club went in the postseason that `G.playoffs` currently holds (null = not in it).
+// Stamped onto the team history row at the rollover (`post`), because the bracket is wiped.
+function playoffRunOf(G, tid){
+  const po = G.playoffs; if(!po) return null;
+  const mine = s => s && (s.hi===tid || s.lo===tid);
+  const sc = s => { const a = s.hi===tid ? s.hw : s.lw, b = s.hi===tid ? s.lw : s.hw; return (a+b)>1 ? ` ${a}–${b}` : ""; };
+  if(mine(po.ws)){
+    if(!po.ws.done) return "Reached the World Series";
+    return (po.ws.winner===tid ? "Won the World Series" : "Lost the World Series") + sc(po.ws);
+  }
+  const NAME = { wc:"Wild Card", ds:"Division Series", cs:"League Championship Series" };
+  let out = null, seeded = false;
+  ["American","National"].forEach(lg=>{
+    const b = po[lg]; if(!b) return;
+    if((b.seeds||[]).some(x=>x===tid || (x && x.id===tid))) seeded = true;
+    const rounds = [];
+    if(b.rounds){ const nR = po.nRounds || b.rounds.length; b.rounds.forEach((rd,i)=>rounds.push([roundKeyFor(i,nR), rd||[]])); }
+    else { rounds.push(["wc", b.wc||[]], ["ds", b.ds||[]], ["cs", b.cs?[b.cs]:[]]); }
+    rounds.forEach(([key,rd])=>rd.forEach(s=>{
+      if(!mine(s)) return; seeded = true;
+      if(s.done && s.winner!==tid){ const one = (s.hw+s.lw)<=1; out = `Lost the ${NAME[key]||"playoff"} ${one?"game":"series"}`.replace("Series series","Series") + sc(s); }
+    }));
+  });
+  return out || (seeded ? "Made the playoffs" : null);
+}
+const ordinal = n => n + (n%100>=11&&n%100<=13 ? "th" : (["th","st","nd","rd"][n%10] || "th"));
+// award -> priority on the card (anything not listed is left off)
+const CARD_HONORS = { "MVP":4, "Cy Young":4, "Perfect Game":3, "Rookie of the Year":3, "Reliever of the Year":3,
+  "Comeback Player":3, "All-Star MVP":3, "No-Hitter":2, "All-MLB 1st":2, "Silver Slugger":1, "Gold Glove":1, "All-Star":0 };
+const CARD_HONOR_LABEL = { "MVP":"League MVP", "All-MLB 1st":"All-MLB First Team", "Comeback Player":"Comeback Player of the Year" };
+// Everything the shareable season card shows, derived from the save (nothing is stored).
+// Works for the season in progress / just finished (live table + live stats) and for any
+// past season that has a team history row. Returns null when there is nothing to show.
+function seasonCardData(G, tid, season){
+  const t = G.teams[tid]; if(!t) return null;
+  let row = (t.history||[]).find(h=>h.season===season);
+  const live = !row && season===G.season;
+  if(!row){
+    if(!live || (t.w+t.l)===0) return null;
+    const div = standings(G.teams)[t.league+" "+t.division] || [];
+    const post = playoffRunOf(G, tid);
+    row = { season, w:t.w, l:t.l, made:!!post, place:div.findIndex(x=>x.id===tid)+1, rs:t.rs, ra:t.ra, post };
+  }
+  const has = (arr)=>(arr||[]).some(c=>c && c.season===season && c.id===tid);
+  const champ = has(G.champions) || !!row.champ, cup = has(G.baCupChampions), dbl = has(G.doubles);
+  const finish = champ ? "World Series Champions" : (row.post && row.post!=="Made the playoffs" ? row.post : (row.made ? "Made the playoffs" : "Missed the playoffs"));
+  const extras = [];
+  if(row.place===1) extras.push(`${t.league} ${t.division} champions`);
+  else if(row.place) extras.push(`${ordinal(row.place)} in the ${t.league} ${t.division}`);
+  if(dbl) extras.push("The Double"); else if(cup) extras.push("BA Cup winners");
+  if(dbl) extras.push("BA Cup winners");
+  // who played for this club that year: the season's MLB history row (teams[] carries the
+  // club label), or — before history rows are written — whoever is on the roster now.
+  const members = []; let ctx = null;
+  const src = Object.values(G.players).concat((G.hof||[]).filter(h=>h&&h.history), (G.hofBallot||[]).filter(h=>h&&h.history));
+  src.forEach(p=>{
+    const hist = p.history||[];
+    const h = hist.find(x=>x.season===season && x.level==="MLB" && (x.teams||[]).includes(t.abbr));
+    if(h && h.stats){ members.push({p, st:h.stats, war:typeof h.war==="number"?h.war:null}); return; }
+    // live season: membership the way recordSeasonHistory will decide it (the MLB label in
+    // `_yrTeams`), so a deadline trade / option to AAA / release keeps his line on this card
+    // and the card matches the one rebuilt from history rows after the rollover.
+    const wore = (p._yrTeams||[]).includes(teamLabel(t));
+    if(season===G.season && wore && p.stats && !hist.some(x=>x.season===season)){
+      // a released player's last stint isn't banked yet; recordSeasonHistory's flushLevel files
+      // a free agent's stint as MLB, so read it the same way here
+      const st = levelStats(levelOf(p.teamId)==="FA" ? Object.assign({}, p, {teamId:0}) : p, "MLB");
+      if(!(p.isP ? st.OUT>0 : st.PA>0)) return;
+      ctx = ctx || leagueWarCtx(G,"MLB");
+      members.push({p, st, war:warOf(p,ctx,st)});
+    }
+  });
+  const gms = Math.max(1, row.w+row.l);
+  const best = (arr, fn)=>arr.reduce((b,m)=>(b==null||fn(m)>fn(b))?m:b, null);
+  const hit = members.filter(m=>!m.p.isP && m.st.AB>0), pit = members.filter(m=>m.p.isP && m.st.OUT>0);
+  const qual = (arr, ok)=>{ const q = arr.filter(ok); return q.length ? q : arr; };
+  const leaders = [];
+  const add = (label, m, val)=>{ if(m) leaders.push({label, name:m.p.name, val}); };
+  let m = best(hit, x=>x.st.HR||0);                                   add("HR", m, m && String(m.st.HR||0));
+  m = best(qual(hit, x=>(x.st.PA||0)>=2.2*gms), x=>avg(x.st));        add("AVG", m, m && f3(avg(m.st)));
+  m = best(pit, x=>x.st.W||0);                                        add("W", m, m && String(m.st.W||0));
+  m = best(qual(pit, x=>x.st.OUT>=2*gms), x=>-era(x.st));             add("ERA", m, m && f2(era(m.st)));
+  m = best(members.filter(x=>x.war!=null), x=>x.war);                 add("WAR", m, m && m.war.toFixed(1));
+  const honors = [];
+  members.forEach(mm=>(mm.p.accolades||[]).forEach(a=>{
+    if(a.season!==season || CARD_HONORS[a.award]==null) return;
+    if(honors.some(h=>h.name===mm.p.name && h.award===a.award)) return;
+    honors.push({name:mm.p.name, award:a.award, label:CARD_HONOR_LABEL[a.award]||a.award, w:CARD_HONORS[a.award]});
+  }));
+  honors.sort((a,b)=>b.w-a.w);
+  const car = (tid===G.userTeamId && G.career && G.career.seasons) ? G.career.seasons.filter(s=>s.season<=season) : null;
+  const [c1,c2] = crestColors(t.id);
+  return { season, tid, city:t.city, nick:t.nick, abbr:t.abbr, league:t.league, division:t.division, c1, c2,
+    w:row.w, l:row.l, place:row.place||null, made:!!row.made||champ, champ, cup, dbl, finish, extras,
+    rs:row.rs!=null?row.rs:null, ra:row.ra!=null?row.ra:null, leaders, honors,
+    gm:(t.gm&&t.gm.name)||null, careerW:car?car.reduce((a,s)=>a+s.w,0):null, careerL:car?car.reduce((a,s)=>a+s.l,0):null };
+}
+// Pure drawing onto a canvas element (sets its own size). System fonts and the save's own
+// colours only — nothing external, so the canvas is never tainted and toBlob works offline.
+const CARD_FONT = "'Avenir Next Condensed','Barlow Condensed','Arial Narrow','Helvetica Neue',sans-serif";
+function drawSeasonCard(cv, d){
+  const W = 1080, H = 1350; cv.width = W; cv.height = H;
+  const x = cv.getContext("2d"); if(!x) return;
+  const font = (px, wt, it)=>{ x.font = `${it?"italic ":""}${wt||700} ${px}px ${CARD_FONT}`; };
+  const fit = (txt, max)=>{ let s = String(txt); if(x.measureText(s).width<=max) return s;
+    while(s.length>1 && x.measureText(s+"…").width>max) s = s.slice(0,-1); return s+"…"; };
+  const g = x.createLinearGradient(0,0,W,H);
+  g.addColorStop(0, d.c1); g.addColorStop(.55, "#0b111e"); g.addColorStop(1, "#05080f");
+  x.fillStyle = g; x.fillRect(0,0,W,H);
+  // watermark: the two-digit year
+  x.save(); x.globalAlpha = .08; x.fillStyle = d.c2; font(620, 900, true); x.textAlign = "right";
+  x.fillText(String(d.season).slice(-2), W-30, 640); x.restore();
+  x.strokeStyle = "rgba(255,255,255,.05)"; x.lineWidth = 2;
+  for(let i=0;i<9;i++){ const y = 760+i*62; x.beginPath(); x.moveTo(0,y); x.lineTo(W,y); x.stroke(); }
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = "rgba(255,255,255,.75)"; font(34, 700);
+  x.fillText(fit(`${d.season} SEASON  ·  ${d.league} ${d.division}`.toUpperCase(), W-140), 70, 110);
+  // city — shrink until it fits
+  let px = 124; const city = String(d.city||"").toUpperCase();
+  x.fillStyle = "#fff"; font(px, 900, true);
+  while(px>60 && x.measureText(city).width > W-140){ px -= 6; font(px, 900, true); }
+  x.fillText(city, 70, 232);
+  x.fillStyle = d.c2; font(84, 800);
+  x.fillText(fit(String(d.nick||"").toUpperCase(), W-140), 70, 320);
+  x.fillStyle = "#fff"; font(290, 900);
+  x.fillText(`${d.w}–${d.l}`, 62, 580);
+  // finish line: gold with a drawn star for a title (no emoji — that depends on the platform font)
+  font(54, 800);
+  if(d.champ){
+    x.fillStyle = "#facc15";
+    x.beginPath();
+    for(let i=0;i<10;i++){ const r = i%2 ? 11 : 26, a = -Math.PI/2 + i*Math.PI/5; x[i?"lineTo":"moveTo"](96+Math.cos(a)*r, 646+Math.sin(a)*r); }
+    x.closePath(); x.fill();
+    x.fillText(fit(d.finish.toUpperCase(), W-210), 136, 666);
+  } else { x.fillStyle = "#e5e7eb"; x.fillText(fit(d.finish.toUpperCase(), W-140), 70, 666); }
+  x.fillStyle = "rgba(255,255,255,.82)"; font(38, 700);
+  if(d.extras.length) x.fillText(fit(d.extras.join("  ·  "), W-140), 70, 724);
+  x.fillStyle = "rgba(255,255,255,.6)"; font(32, 600);
+  if(d.rs!=null) x.fillText(fit(`${d.rs} runs scored  ·  ${d.ra} allowed`, W-140), 70, 772);
+  x.fillStyle = d.c2; x.fillRect(70, 800, 120, 8);
+  // team leaders — two columns
+  x.fillStyle = "rgba(255,255,255,.55)"; font(28, 800); x.fillText("TEAM LEADERS", 70, 858);
+  if(d.leaders.length){
+    d.leaders.slice(0,6).forEach((l,i)=>{
+      const cx = 70 + (i%2)*480, cy = 906 + Math.floor(i/2)*46;
+      x.fillStyle = d.c2; font(34, 800); x.fillText(l.label, cx, cy);
+      x.fillStyle = "#fff"; font(34, 800); x.fillText(l.val, cx+88, cy);
+      const vw = x.measureText(l.val).width;
+      x.fillStyle = "rgba(255,255,255,.82)"; font(32, 600); x.fillText(fit(l.name, 460-98-vw-14), cx+98+vw, cy);
+    });
+  } else { x.fillStyle = "rgba(255,255,255,.7)"; font(32, 600); x.fillText("No stat lines on file for this club.", 70, 906); }
+  // honors — up to six
+  x.fillStyle = "rgba(255,255,255,.55)"; font(28, 800); x.fillText("HONORS", 70, 1076);
+  x.fillStyle = "#fff"; font(32, 600);
+  if(d.honors.length) d.honors.slice(0,6).forEach((h,i)=>{
+    x.fillText(fit(`${h.name} — ${h.label}`, 460), 70 + (i%2)*480, 1124 + Math.floor(i/2)*46); });
+  else x.fillText("A season in the books.", 70, 1124);
+  x.fillStyle = "rgba(255,255,255,.5)"; font(26, 700);
+  if(d.gm) x.fillText(fit(`GM ${d.gm}` + (d.careerW!=null && (d.careerW+d.careerL)>0 ? `  ·  career ${d.careerW}–${d.careerL}` : ""), 640), 70, 1296);
+  x.textAlign = "right"; x.fillText("POCKET GM BASEBALL", W-70, 1296); x.textAlign = "left";
+}
+
+/* ------------------------------ What-if replay ------------------------------ */
+// "Replay this game with one decision changed." The sim is not seedable (it mixes `_rng`
+// with raw Math.random, and the clubs' state on the day is long gone), so one replay could
+// never reproduce the real score. Instead this is an honest RE-ROLL: the game is replayed
+// `n` times as it was set up and `n` times with the change, and the two win splits are shown
+// beside the real result.
+//
+// NOTHING IN THE SAVE CHANGES. `simGame` writes stats/fatigue straight onto the player
+// objects it is handed, so it is never given real ones: both clubs are rebuilt from slim
+// COPIES (the players named in the box score + today's bullpen), the team objects are
+// shallow copies with their own lineup/rotation/bullpen arrays, and no real game, standing,
+// stat, injury or fatigue value is read back. Draws come from the ambient RNG, which real
+// games don't run on a seeded stream either, so nothing downstream is perturbed.
+const WHATIF_N = 1000;   // per setup (~0.3 s for both on a laptop); the gap's noise is about ±4 points
+const WHATIF_HEAVY = ["history","career","accolades","_splits","_monthly","postStats","cupStats","asgStats","_levelStats","_levelSnap","av","offers","draftInfo"];
+function whatIfClone(p, teamId){
+  const c = {};
+  for(const k in p){ if(WHATIF_HEAVY.indexOf(k)<0) c[k] = p[k]; }
+  c.stats = Object.assign({}, p.stats); c.batStats = p.batStats ? Object.assign({}, p.batStats) : undefined;
+  c.teamId = teamId; c.injury = null; c.susp = null; c._rest = 0; c._tired = 0; c._yrTeams = [];
+  return c;
+}
+// Every player id one side used in a boxed game (batters + pitchers), "h" or "a".
+function whatIfBoxIds(box, sd){
+  const ids = new Set();
+  ((sd==="h" ? box.hb : box.ab)||[]).forEach(l=>ids.add(l[0]));
+  ((sd==="h" ? box.hp : box.ap)||[]).forEach(l=>ids.add(l[0]));
+  return ids;
+}
+// The user's side of a finished game, as it was actually played (read from the box score),
+// plus who is available to change it to. Null when the box isn't one of the user's games.
+function whatIfSetup(G, box){
+  if(!box || !box.hb || !box.hp) return null;
+  const uid = G.userTeamId, side = box.h===uid ? "h" : box.a===uid ? "a" : null;
+  const T = side && G.teams[uid], oppT = side && teamById(G, side==="h" ? box.a : box.h);
+  if(!T || !oppT) return null;
+  const bat = side==="h" ? box.hb : box.ab, pit = side==="h" ? box.hp : box.ap;
+  // anyone who played for the OTHER club in this game stays on that side, even if he has
+  // since joined the user's staff — otherwise he could start (or relieve) for both clubs
+  const theirs = whatIfBoxIds(box, side==="h" ? "a" : "h");
+  const ok = id => !!G.players[id] && !theirs.has(id);
+  const starter = pit.length && ok(pit[0][0]) ? pit[0][0] : null;
+  const arms = Object.values(G.players).filter(p=>p.isP && p.teamId===uid && !theirs.has(p.id));
+  const penNow = bullpenOrder(T, G.players).filter(id=>id!==starter && !theirs.has(id));
+  const used = pit.slice(1).map(l=>l[0]).filter(ok);
+  const pen = penNow.concat(used.filter(id=>penNow.indexOf(id)<0 && (T.rotation||[]).indexOf(id)<0));
+  return { side, home:side==="h", opp:oppT.id, us:side==="h"?box.hs:box.as, them:side==="h"?box.as:box.hs,
+    lineup: bat.map(l=>l[0]).filter(ok), starter, pen, closer: pen[0]!=null ? pen[0] : null,
+    starters: arms.filter(p=>p.id!==starter).sort((a,b)=>((b.role==="SP")-(a.role==="SP")) || b.ovr-a.ovr).map(p=>p.id) };
+}
+// change: { starter?: pid, lineup?: pid[], closer?: pid, hook?: "quick"|"normal"|"long" } — any one (or none).
+function whatIfReplay(G, box, change, n){
+  const su = whatIfSetup(G, box); if(!su) return null;
+  n = n || WHATIF_N; change = change || {};
+  const uid = G.userTeamId, R = rules(G);
+  const homeT = teamById(G, box.h), awayT = teamById(G, box.a);
+  const useDH = R.dh==="universal" ? true : R.dh==="none" ? false : (homeT.league==="American");
+  // one club, rebuilt on copies: the nine who batted, the man who started, and a bullpen
+  // `block`: ids this club may not use — the other club's box-score players, plus anyone the
+  // other club's copy already holds (one player can't suit up for both sides; the shared
+  // `players` dict would hold only one clone of him).
+  const side = (T, bat, pit, ch, block)=>{
+    const P = G.players, ids = new Set(), free = id => P[id] && !block.has(id);
+    const cur = Object.values(P).filter(p=>p.teamId===T.id && !block.has(p.id));
+    let starter = (ch && ch.starter!=null && free(ch.starter) && P[ch.starter].isP) ? ch.starter : (pit.length && free(pit[0][0]) ? pit[0][0] : null);
+    if(starter==null){ const s = cur.filter(p=>p.isP).sort((a,b)=>((b.role==="SP")-(a.role==="SP")) || b.ovr-a.ovr)[0]; starter = s ? s.id : null; }
+    let lineup = ((ch && ch.lineup) || bat.map(l=>l[0])).filter(id=>free(id) && !P[id].isP);
+    lineup = lineup.filter((id,i)=>lineup.indexOf(id)===i).slice(0,9);
+    if(lineup.length<9){   // the pitcher's slot (no DH) or a player who has since left the save
+      const extra = cur.filter(p=>!p.isP && lineup.indexOf(p.id)<0).sort((a,b)=>useDH ? b.ovr-a.ovr : a.ovr-b.ovr);
+      while(lineup.length<9 && extra.length) lineup.push(extra.shift().id);
+    }
+    const rot = T.rotation||[];
+    let pen = bullpenOrder(T, P).filter(id=>id!==starter && !block.has(id));
+    pit.slice(1).forEach(l=>{ const id=l[0]; if(free(id) && id!==starter && pen.indexOf(id)<0 && rot.indexOf(id)<0) pen.push(id); });
+    if(ch && ch.closer!=null && pen.indexOf(ch.closer)>=0) pen = [ch.closer].concat(pen.filter(id=>id!==ch.closer));
+    lineup.forEach(id=>ids.add(id)); pen.forEach(id=>ids.add(id)); if(starter!=null) ids.add(starter);
+    const team = Object.assign({}, T, { rotation: starter!=null?[starter]:[], lineup: lineup.slice(), lineupVsL:null, posVsL:null,
+      bullpen: pen.slice(), pos: Object.assign({}, T.pos||{}), w:0, l:0, poGi:0 });
+    return { team, players: Array.from(ids).map(id=>whatIfClone(P[id], T.id)) };
+  };
+  const whatIfSides = ch => {
+    const aBox = whatIfBoxIds(box,"a");
+    const hs = side(homeT, box.hb, box.hp, box.h===uid ? ch : null, aBox);
+    // hs never holds an away-box id (blocked above), so this is exactly what the home copy took
+    const blockA = new Set(hs.players.map(p=>p.id));
+    const as = side(awayT, box.ab, box.ap, box.a===uid ? ch : null, blockA);
+    return { hs, as };
+  };
+  if(change._sides) return { base: whatIfSides(null), alt: whatIfSides(change) };   // harness peek: who is on each copy
+  const run = ch => {
+    const { hs, as } = whatIfSides(ch);
+    const all = hs.players.concat(as.players), players = {};
+    all.forEach(p=>{ players[p.id] = p; });
+    if(hs.players.filter(p=>!p.isP).length<9 || as.players.filter(p=>!p.isP).length<9 || !hs.team.rotation.length || !as.team.rotation.length) return null;
+    const idx = rosterIndex(players);
+    const base = all.map(p=>[p, p.stats, p.batStats]);
+    const hook = (ch && ch.hook) || (G.managerMode && G.tactics ? G.tactics.hook : "normal");
+    const tactics = { teamId:uid, steal:(G.managerMode && G.tactics && G.tactics.steal) || "normal", hook };
+    let w = 0, pf = 0, pa = 0; const tally = {};
+    for(let k=0;k<n;k++){
+      base.forEach(b=>{ b[0].stats = Object.assign({}, b[1]); b[0].batStats = b[2] ? Object.assign({}, b[2]) : undefined; b[0]._tired = 0; });
+      const o = simGame(hs.team, as.team, players, idx, false, tactics, R);
+      const us = su.home ? o.hs : o.as, them = su.home ? o.as : o.hs;
+      if(us>them) w++; pf += us; pa += them;
+      const key = us+"-"+them; tally[key] = (tally[key]||0)+1;
+    }
+    const common = Object.keys(tally).sort((a,b)=>tally[b]-tally[a])[0].split("-").map(Number);
+    return { w, l:n-w, p:w/n, pf:pf/n, pa:pa/n, common };
+  };
+  const base = run(null), alt = run(change);
+  if(!base || !alt) return null;
+  // ~2 standard errors of the gap between two independent win shares
+  const moe = 2*Math.sqrt((base.p*(1-base.p) + alt.p*(1-alt.p))/n);
+  return { n, home:su.home, opp:su.opp, real:{us:su.us, them:su.them, won:su.us>su.them}, base, alt, diff:alt.p-base.p, moe };
+}
+
 // Hand out season awards (run at end of the regular season, before stats reset).
 function computeAwards(G){
   // MLB-only season line per player (a called-up player's AAA stats don't count toward MLB awards)
@@ -6440,10 +7624,14 @@ function computeAwards(G){
   const recOf=p=>p?{id:p.id,name:p.name,pos:p.pos,team:(teamById(G,p.teamId)||{}).abbr||"",ovr:p.ovr,line:awardLine(S(p),p.isP)}:null;
   const warCtx=leagueWarCtx(G,"MLB");
   const out={season:G.season, leagues:{}};
-  ["Empire","Pioneer"].forEach(lg=>{
+  ["American","National"].forEach(lg=>{
     const pool=Object.values(G.players).filter(p=>{const t=teamById(G,p.teamId);return t&&!t.aaa&&!t.college&&t.league===lg;});
     const hitters=pool.filter(p=>!p.isP), pitchers=pool.filter(p=>p.isP);
-    const mvp=bestBy(hitters,p=>mvpScore(S(p))), cy=bestBy(pitchers,p=>cyScore(S(p)));
+    // MVP / Cy Young / Rookie of the Year go to a writers' ballot — the vote leader wins.
+    // (bestBy is only the fallback for a season so young that nobody has a positive score.)
+    const votes={};
+    const mvp=voteAward(G,votes,"MVP",lg,hitters.map(p=>[p,mvpScore(S(p))]),AWARD_VOTERS,S) || bestBy(hitters,p=>mvpScore(S(p)));
+    const cy=voteAward(G,votes,"Cy Young",lg,pitchers.map(p=>[p,cyScore(S(p))]),AWARD_VOTERS,S) || bestBy(pitchers,p=>cyScore(S(p)));
     const asHit=[];
     ["C","1B","2B","3B","SS","LF","CF","RF","DH"].forEach(pos=>{
       const poolPos = pos==="DH" ? hitters.filter(p=>!asHit.includes(p))
@@ -6458,7 +7646,8 @@ function computeAwards(G){
     asPit.forEach(p=>addAccolade(p,G.season,"All-Star",lg));
     // Rookie of the Year — best WAR among true rookies (no prior MLB season)
     const rookies = pool.filter(p=> !(p.history||[]).some(h=>h.level==="MLB") && (p.isP? S(p).OUT>=60 : S(p).PA>=150));
-    const roy = rookies.reduce((b,p)=> (b==null||warOf(p,warCtx,S(p))>warOf(b,warCtx,S(b)))?p:b, null);
+    const roy = voteAward(G,votes,"Rookie of the Year",lg,rookies.map(p=>[p,warOf(p,warCtx,S(p))]),AWARD_VOTERS,S)
+      || rookies.reduce((b,p)=> (b==null||warOf(p,warCtx,S(p))>warOf(b,warCtx,S(b)))?p:b, null);
     // Reliever of the Year — saves + holds + run prevention over a relief workload
     const relScore = s => (s.SV||0)*1.0 + (s.HLD||0)*0.5 + (s.SO||0)*0.05 + (3.5-era(s))*12;   // ERA matters most
     const relYr = pitchers.filter(p=> S(p).GS<5 && S(p).OUT>=90)
@@ -6497,7 +7686,7 @@ function computeAwards(G){
       });
       return bestSc>=3 ? best : null;
     })();
-    Object.assign(out.leagues[lg], { roy:recOf(roy), relYr:recOf(relYr), cpoy:recOf(cpoy?cpoy.p:null), gg:gg.map(recOf), ss:ss.map(recOf) });
+    Object.assign(out.leagues[lg], { roy:recOf(roy), relYr:recOf(relYr), cpoy:recOf(cpoy?cpoy.p:null), gg:gg.map(recOf), ss:ss.map(recOf), votes });
     if(cpoy){ addAccolade(cpoy.p,G.season,"Comeback Player",lg);
       logNews(G,"award",`🏅 ${cpoy.p.name} won the ${lg} Comeback Player of the Year${cpoy.missedLast?" (return season)":""}`, cpoy.p.teamId); }
     if(roy){ addAccolade(roy,G.season,"Rookie of the Year",lg); logNews(G,"award",`🏅 ${roy.name} won the ${lg} Rookie of the Year`, roy.teamId); }
@@ -6531,7 +7720,7 @@ function computeAwards(G){
 }
 
 /* ------------------------------ All-Star Game ------------------------------ */
-// A mid-season exhibition (Empire vs Pioneer) played with the REAL sim, banked separately so
+// A mid-season exhibition (American vs National) played with the REAL sim, banked separately so
 // it never touches regular-season stats (like the BA Cup). Rosters are picked from current
 // MLB form (best at each lineup slot + top arms), mirroring the season-end All-Star selection.
 const ASG_HOME_ID=900, ASG_AWAY_ID=901;   // ad-hoc team ids (outside the MLB/AAA/college namespace)
@@ -6557,7 +7746,7 @@ function makeAllStarTeam(G, lg, id, roster){
   const lineup=roster.hitters.slice().sort((a,b)=>(b.con+b.eye)-(a.con+a.eye)).map(p=>p.id).slice(0,9);
   const sp=roster.pitchers.filter(p=>p.role==="SP");
   const starter=sp[0]||roster.pitchers[0];
-  return { id, name:lg+" All-Stars", city:lg, nick:"All-Stars", abbr: lg==="Empire"?"EMP":"PIO",
+  return { id, name:lg+" All-Stars", city:lg, nick:"All-Stars", abbr: lg==="American"?"AL":"NL",
            league:lg, division:"AS", w:0,l:0,poGi:0,rs:0,ra:0, streak:0,
            lineup, pos, rotation:[starter.id], bullpen:roster.pitchers.filter(p=>p.id!==starter.id).map(p=>p.id) };
 }
@@ -6570,10 +7759,10 @@ function asgScore(s0, s, isP, onWinner){
   return v + (onWinner?2.5:0);
 }
 function playAllStarGame(G){
-  const eR=pickAllStars(G,"Empire"), pR=pickAllStars(G,"Pioneer");
+  const eR=pickAllStars(G,"American"), pR=pickAllStars(G,"National");
   if(eR.hitters.length<9 || pR.hitters.length<9 || !eR.pitchers.length || !pR.pitchers.length) return;
-  // home = Pioneer, away = Empire (arbitrary, neutral exhibition)
-  const home=makeAllStarTeam(G,"Pioneer",ASG_HOME_ID,pR), away=makeAllStarTeam(G,"Empire",ASG_AWAY_ID,eR);
+  // home = National, away = American (arbitrary, neutral exhibition)
+  const home=makeAllStarTeam(G,"National",ASG_HOME_ID,pR), away=makeAllStarTeam(G,"American",ASG_AWAY_ID,eR);
   const homeRoster=[...pR.hitters,...pR.pitchers], awayRoster=[...eR.hitters,...eR.pitchers];
   const idx={ [ASG_HOME_ID]:homeRoster, [ASG_AWAY_ID]:awayRoster };
   const roster=[...homeRoster,...awayRoster];
@@ -6594,11 +7783,11 @@ function playAllStarGame(G){
   res.box.homeT={abbr:home.abbr, nick:home.nick}; res.box.awayT={abbr:away.abbr, nick:away.nick};
   res.box.plays=res.plays; res.box.walkoff=res.walkoff; res.box.finalInning=res.finalInning;   // scoring-play game log
   G.allStarGame={ season:G.season, day:G.day,
-                  empireScore: res.as, pioneerScore: res.hs,   // away=Empire, home=Pioneer
-                  winner: homeWon?"Pioneer":"Empire",
+                  empireScore: res.as, pioneerScore: res.hs,   // away=American, home=National
+                  winner: homeWon?"National":"American",
                   mvp: mvp?{id:mvp.id, name:mvp.name, team:(teamById(G,mvp.teamId)||{}).abbr||"", isP:mvp.isP}:null,
                   box: res.box };
-  logNews(G,"award",`⭐ ${G.season} All-Star Game: Pioneer ${res.hs}, Empire ${res.as}`, null);
+  logNews(G,"award",`⭐ ${G.season} All-Star Game: National ${res.hs}, American ${res.as}`, null);
 }
 
 // Update each franchise's all-time, single-season record book. Run at season end
@@ -6780,7 +7969,7 @@ function buildSeasonRecap(G){
   const bestTeam=G.teams.reduce((b,t)=>(b==null||t.w>b.w)?t:b,null);
   // awards won by the user's players this season
   const userAwards=[];
-  ["Empire","Pioneer"].forEach(lg=>{ const L=G.awards&&G.awards.leagues&&G.awards.leagues[lg]; if(!L) return;
+  ["American","National"].forEach(lg=>{ const L=G.awards&&G.awards.leagues&&G.awards.leagues[lg]; if(!L) return;
     [["mvp","MVP"],["cy","Cy Young"],["roy","Rookie of the Year"],["relYr","Reliever of the Year"],["cpoy","Comeback Player"]].forEach(([k,lbl])=>{
       const r=L[k]; if(r && r.team===u.abbr) userAwards.push(`${lbl}: ${r.name}`); }); });
   const hs=(G.records&&G.records.season&&G.records.season.hitStreak);
@@ -6850,15 +8039,15 @@ function enterPlayoffs(G){
     const { series, byes } = pairRound(seeds);
     return { seeds, rounds:[series], byes };     // `byes` = teams waiting for the next round
   };
-  G.playoffs = { Empire: mk("Empire"), Pioneer: mk("Pioneer"),
+  G.playoffs = { American: mk("American"), National: mk("National"),
                  ri:0, nRounds, round: roundKeyFor(0, nRounds), wsWinner:null, ws:null };
   // AAA + college postseasons auto-sim instantly and are shown as finished brackets.
   // AAA mirrors MLB (Bo5/Bo7); college is the same shape but best-of-3.
   try{
-    G.aaaPlayoffs = runAutoPlayoffs(G, G.aaaTeams, ["Empire","Pioneer"], {wc:1,ds:5,cs:7,final:7});
+    G.aaaPlayoffs = runAutoPlayoffs(G, G.aaaTeams, ["American","National"], {wc:1,ds:5,cs:7,final:7});
     (G.aaaChampions=G.aaaChampions||[]).push({season:G.season, id:G.aaaPlayoffs.champion});
     if(G.collegeTeams && G.collegeTeams.length){
-      G.collegePlayoffs = runAutoPlayoffs(G, G.collegeTeams, ["Coastal","Heartland"], {wc:1,ds:3,cs:3,final:3});
+      G.collegePlayoffs = runAutoPlayoffs(G, G.collegeTeams, ["ACC","SEC"], {wc:1,ds:3,cs:3,final:3});
       (G.collegeChampions=G.collegeChampions||[]).push({season:G.season, id:G.collegePlayoffs.champion});
       const cc=teamById(G,G.collegePlayoffs.champion);
       if(cc) logNews(G,"champ",`🎓 ${cc.name} won the ${G.season} College Championship!`, null);
@@ -6949,31 +8138,31 @@ function activeSeriesList(po){
   if(!po) return [];
   if(po.round==="ws") return po.ws?[po.ws]:[];
   // legacy fixed bracket — a postseason already in flight when the rules update landed
-  if(!po.Empire || !po.Empire.rounds){
-    if(po.round==="wc") return [...po.Empire.wc, ...po.Pioneer.wc];
-    if(po.round==="ds") return [...po.Empire.ds, ...po.Pioneer.ds];
-    if(po.round==="cs") return [po.Empire.cs, po.Pioneer.cs];
+  if(!po.American || !po.American.rounds){
+    if(po.round==="wc") return [...po.American.wc, ...po.National.wc];
+    if(po.round==="ds") return [...po.American.ds, ...po.National.ds];
+    if(po.round==="cs") return [po.American.cs, po.National.cs];
     return [];
   }
   const ri = po.ri||0;
-  return [...((po.Empire.rounds||[])[ri]||[]), ...((po.Pioneer.rounds||[])[ri]||[])];
+  return [...((po.American.rounds||[])[ri]||[]), ...((po.National.rounds||[])[ri]||[])];
 }
 
 // once a round's series are all decided, build the next round's matchups
 function buildNextRound(G){
   const po=G.playoffs;
   // legacy fixed bracket (postseason in flight from before configurable playoffs)
-  if(po.round!=="ws" && po.Empire && !po.Empire.rounds){
+  if(po.round!=="ws" && po.American && !po.American.rounds){
     if(po.round==="wc"){
-      ["Empire","Pioneer"].forEach(lg=>{ const b=po[lg];
+      ["American","National"].forEach(lg=>{ const b=po[lg];
         b.ds=[ mkSeries(b.seeds[0], b.wc[0].winner), mkSeries(b.seeds[1], b.seeds[2]) ]; });
       po.round="ds"; return;
     }
     if(po.round==="ds"){
-      ["Empire","Pioneer"].forEach(lg=>{ const b=po[lg]; b.cs=mkSeries(b.ds[0].winner, b.ds[1].winner); });
+      ["American","National"].forEach(lg=>{ const b=po[lg]; b.cs=mkSeries(b.ds[0].winner, b.ds[1].winner); });
       po.round="cs"; return;
     }
-    po.ws=mkSeries(po.Empire.cs.winner, po.Pioneer.cs.winner); po.round="ws"; return;
+    po.ws=mkSeries(po.American.cs.winner, po.National.cs.winner); po.round="ws"; return;
   }
   const nR = po.nRounds || bracketRounds(rules(G).playoffTeams);
   const reseed = rules(G).reseed;
@@ -6981,7 +8170,7 @@ function buildNextRound(G){
     // Survivors + anyone who had a bye advance. Re-seeding (a rule) re-sorts them by
     // original seed so the best remaining club always draws the worst; without it the
     // bracket positions hold and an upset can hand a low seed an easy path.
-    ["Empire","Pioneer"].forEach(lg=>{
+    ["American","National"].forEach(lg=>{
       const b=po[lg];
       const winners = (b.rounds[po.ri]||[]).map(s=>s.winner).filter(x=>x!=null);
       let alive = [...(b.byes||[]), ...winners];
@@ -6995,7 +8184,7 @@ function buildNextRound(G){
     // both league brackets are finished — their champions meet in the World Series
     const champOf = lg => { const b=po[lg]; const last=b.rounds[b.rounds.length-1]||[];
       return last.length ? last[0].winner : (b.byes&&b.byes[0]) ; };
-    po.ws=mkSeries(champOf("Empire"), champOf("Pioneer")); po.round="ws";
+    po.ws=mkSeries(champOf("American"), champOf("National")); po.round="ws";
   } else if(po.round==="ws"){
     if(po.wsWinner!=null) return;          // already crowned — guard against double-click
     po.wsWinner=po.ws.winner; G.champion={id:po.ws.winner, season:G.season};
@@ -7087,7 +8276,7 @@ function Playoffs({G, commit, tShow}){
       </Card>}
 
       <div className="grid md:grid-cols-2 gap-4">
-        {["Empire","Pioneer"].map(lg=>{
+        {["American","National"].map(lg=>{
           const b=po[lg];
           return (
             <Card key={lg}>
@@ -7298,7 +8487,7 @@ function BACup({G, commit, tShow}){
       <div className="space-y-4">
         <Card>
           <h3 className="font-bold mb-1">⚾ BA Cup <span className="text-slate-400 font-normal text-sm">— the all-comers knockout</span></h3>
-          <p className="text-sm text-slate-300 mb-3">A single-game knockout open to <b>all 60 clubs</b> — every MLB team and its AAA affiliate. Rounds are <b>sprinkled through the regular season</b> (a round every couple of weeks), playing automatically as you sim. One loss and you're out. Cup games don't affect league stats.</p>
+          <p className="text-sm text-slate-300 mb-3">A single-game knockout open to <b>all {G.teams.length*2} clubs</b> — every MLB team and its AAA affiliate. Rounds are <b>sprinkled through the regular season</b> (a round every couple of weeks), playing automatically as you sim. One loss and you're out. Cup games don't affect league stats.</p>
           {t && <div className="text-center bg-[#13203a] rounded-lg py-3">
             <div className="text-3xl">🏆</div>
             <div className="font-black text-emerald-400 text-lg">{teamLabel(t)}</div>
@@ -7386,13 +8575,13 @@ function onFreeAgentSigned(G, p, newTeamId){
 function startOffseason(G){
   G.phase="offseason";
   G.offStep = "intro";
+  openRuleVote(G);   // the clubs' rule-change ballot for this offseason (if votes are on)
 }
 
-function OffseasonHub({G, commit, tShow, setTab}){
-  const champ = G.champion? G.teams[G.champion.id]:null;
-  const step = G.offStep||"intro";
-
-  const doProgression = ()=>{
+// The offseason's "process" step — ageing, development, retirements, the Hall vote, contracts,
+// the draft class and the opening of free agency. Lifted out of OffseasonHub so the headless
+// harnesses (tools/, lab/) can run a whole career without rendering anything.
+function processOffseason(G){
     const warCtx = leagueWarCtx(G);   // league avg wOBA/FIP for the season that just ended (before any reset)
     Object.values(G.players).forEach(p=>{
       recordSeasonHistory(p, G.season);   // log the year that just ended (team[s], stats) before aging
@@ -7535,6 +8724,13 @@ function OffseasonHub({G, commit, tShow, setTab}){
     // before you even look — act fast or lose targets), then leave fresh offers on the board.
     processFAWave(G, 0.10); refreshFAMarket(G);
     processIFAWave(G, 0.08);   // a few international prospects are already off the board when you look
+}
+function OffseasonHub({G, commit, tShow, setTab}){
+  const champ = G.champion? G.teams[G.champion.id]:null;
+  const step = G.offStep||"intro";
+
+  const doProgression = ()=>{
+    processOffseason(G);
     commit(G);
     tShow("Players aged & contracts processed");
   };
@@ -7542,6 +8738,7 @@ function OffseasonHub({G, commit, tShow, setTab}){
   if(step==="intro"){
     return (
       <div className="space-y-4">
+        <RuleVoteCard G={G} commit={commit} tShow={tShow}/>
         {champ && <Card className="text-center">
           <div className="text-3xl mb-1">🏆</div>
           <div className="text-xl font-black text-emerald-400">{champ.name}</div>
@@ -7553,7 +8750,10 @@ function OffseasonHub({G, commit, tShow, setTab}){
           const ldr=(lbl,o)=> o?<div className="flex gap-2 text-sm"><span className="text-slate-400 text-xs w-10">{lbl}</span><span className="flex-1 truncate"><PlayerLink p={G.players[o.id]} text={o.name}/> <span className="text-slate-500 text-xs">{o.team}</span></span><span className="tnum text-amber-300 font-semibold">{o.val}</span></div>:null;
           return (
             <Card>
-              <h3 className="font-bold mb-2">📰 {rc.season} Season Recap — {u.abbr}</h3>
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <h3 className="font-bold">📰 {rc.season} Season Recap — {u.abbr}</h3>
+                <SeasonCardBtn G={G} tid={u.id} season={rc.season} />
+              </div>
               <div className="text-sm text-slate-300 mb-2">
                 {champedHere ? <span className="text-emerald-300 font-semibold">🏆 World Series Champions!</span> : <span>Your club went <b className="tnum">{rc.userW}-{rc.userL}</b> ({rc.runDiff>=0?"+":""}{rc.runDiff} run diff) and {finish}.</span>}
               </div>
@@ -7604,6 +8804,7 @@ function OffseasonHub({G, commit, tShow, setTab}){
   const dep = G._lastOffseasonDepartures || {retired:[], expired:[]};
   return (
     <div className="space-y-4">
+      <RuleVoteCard G={G} commit={commit} tShow={tShow}/>
       {(dep.retired.length>0 || dep.expired.length>0) && <Card className="border-amber-700/40">
         <h3 className="font-bold mb-2 text-amber-300">⚠ Org Departures</h3>
         {dep.retired.length>0 && <div className="mb-2">
@@ -8027,7 +9228,14 @@ function buildDraft(G){
   // a weighted lottery for the top 4 picks (worst record = best odds), and the rest of
   // round 1 falls back to reverse order. Discourages tanking for the #1 pick.
   let worstFirst=[...G.teams].sort((a,b)=>pct(a)-pct(b)).map(t=>t.id);
-  if(rules(G).draftLottery){
+  if(rules(G).goldPlan){
+    const tbl=goldTable(G), outIds=new Set(tbl.map(r=>r.id));
+    const recordFirst=worstFirst.slice();
+    worstFirst=[...tbl.map(r=>r.id), ...worstFirst.filter(id=>!outIds.has(id))];
+    G.goldResult={ season:G.season, table:tbl.map(r=>({...r, day:r.day===Infinity?null:r.day})), from:recordFirst.indexOf(worstFirst[0])+1 };
+    const w0=G.teams[worstFirst[0]];
+    if(w0) logNews(G,"event",`🥇 Gold Plan: ${w0.name} win the #1 overall pick with ${tbl[0].gold} wins after elimination.`, null);
+  } else if(rules(G).draftLottery){
     const pool = worstFirst.slice(0,12);
     const weights = pool.map((id,i)=>Math.pow(12-i, 1.35));   // worst club ~5x the 12th club's odds
     const won=[];
@@ -8116,6 +9324,23 @@ function aiSignIFAs(G){
   });
 }
 
+// Draft-day paperwork for the pick on the clock: stamp the draft line, rookie deal, off to AAA.
+function assignDraftee(g,pid,ownerId){ const p=g.players[pid]; if(!p) return;        // draftees start in AAA
+  const pk=(g.draftPicks||[])[g.draftPick]||{};
+  p.draftInfo={ year:g.season+1, round:pk.round||0, overall:g.draftPick+1,
+                by:(g.teams[ownerId]?g.teams[ownerId].abbr:ownerId),
+                from:(p.fromHS?"HS":"College") };
+  p.amateur=false; delete p.classYr;            // turns pro on draft day
+  setContract(p, 0.7, 4, []);                   // standard rookie-scale deal
+  p.teamId=aaaIdOf(ownerId); }
+// Run every remaining pick with the AI's board (the user's included). Headless/sim use.
+function autoDraftAll(G){
+  const picksArr=G.draftPicks||[]; let guard=0;
+  while(G.draftPick<picksArr.length && guard++<picksArr.length+5){
+    const owner=picksArr[G.draftPick].owner, best=aiDraftSelect(G, owner); if(best==null) break;
+    assignDraftee(G,best,owner); G.draftClass=G.draftClass.filter(x=>x!==best); G.draftPick++;
+  }
+}
 const MODE_STYLE = { "Win-now":"text-emerald-300 bg-emerald-900/30", "Contender":"text-sky-300 bg-sky-900/30", "Retool":"text-amber-300 bg-amber-900/30", "Rebuild":"text-rose-300 bg-rose-900/30" };
 function Draft({G, commit, tShow, setTab}){
   const [showSits,setShowSits]=useState(false);
@@ -8142,14 +9367,7 @@ function Draft({G, commit, tShow, setTab}){
   const avail = G.draftClass.map(id=>G.players[id]).filter(Boolean);
   const pickInRound = picksArr.slice(0,G.draftPick).filter(p=>p.round===round).length+1;
 
-  const assign=(g,pid,ownerId)=>{ const p=g.players[pid]; if(!p) return;        // draftees start in AAA
-    const pk=(g.draftPicks||[])[g.draftPick]||{};
-    p.draftInfo={ year:g.season+1, round:pk.round||0, overall:g.draftPick+1,
-                  by:(g.teams[ownerId]?g.teams[ownerId].abbr:ownerId),
-                  from:(p.fromHS?"HS":"College") };
-    p.amateur=false; delete p.classYr;            // turns pro on draft day
-    setContract(p, 0.7, 4, []);                   // standard rookie-scale deal
-    p.teamId=aaaIdOf(ownerId); };
+  const assign=assignDraftee;
   const draftPlayer=(pid)=>{
     if(!G.players[pid]) return;
     const p=G.players[pid];
@@ -8203,6 +9421,22 @@ function Draft({G, commit, tShow, setTab}){
           </div>
         </div>
       </Card>
+
+      {/* Gold Plan: the side table that set the order, top six. */}
+      {G.goldResult && G.goldResult.season===G.season && G.goldResult.table.length>0 && (
+        <Card>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm mb-1">
+            <span className="text-slate-400">🥇 Gold Plan</span>
+            <span className={"font-semibold "+(G.goldResult.table[0].id===G.userTeamId?"text-emerald-300":"")}>{G.teams[G.goldResult.table[0].id].name}</span>
+            <span className="text-slate-400">{G.goldResult.from===1 ? "had the worst record and won it anyway" : `would have picked #${G.goldResult.from} on record`}</span>
+          </div>
+          <div className="text-xs text-slate-500 flex flex-wrap gap-x-3">
+            {G.goldResult.table.slice(0,6).map((r,i)=>(
+              <span key={r.id} className={r.id===G.userTeamId?"text-emerald-300":""}>{i+1}. {G.teams[r.id].abbr} {r.gold} W{r.games?` in ${r.games} G`:" (never out)"}</span>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-3">
         {/* best available — takes 2/3 on wide screens */}
@@ -8478,6 +9712,7 @@ function rollEconomicShocks(G){
 }
 
 function startNewSeason(G){
+  resolveRuleVote(G);    // an unanswered rule ballot is decided without you; passes stage into pendingRules
   tickGMs(G);            // rival GM legacies: title credit, firings, fresh faces
   rollSeasonEvents(G);   // black-swan shocks land first, so a takeover's war chest gets spent below
   // Competitive AI free agency: several market waves where clubs land their best-FIT targets
@@ -8516,14 +9751,17 @@ function startNewSeason(G){
   pruneFreeAgents(G);
   // archive the season that just finished into each team's record history
   const champId = G.champion ? G.champion.id : null;
-  const empSeeds = playoffSeeds(G.teams,"Empire").map(t=>t.id);
-  const pioSeeds = playoffSeeds(G.teams,"Pioneer").map(t=>t.id);
+  const empSeeds = playoffSeeds(G.teams,"American").map(t=>t.id);
+  const pioSeeds = playoffSeeds(G.teams,"National").map(t=>t.id);
   aiTickSponsors(G);   // deal years tick down; AI clubs re-fill their empty slots
   G.teams.forEach(t=>{
     t.history = t.history||[];
-    const made = (t.league==="Empire"?empSeeds:pioSeeds).includes(t.id);
+    const made = (t.league==="American"?empSeeds:pioSeeds).includes(t.id);
     const champ = t.id===champId;
-    t.history.push({ season:G.season, w:t.w, l:t.l, made, champ });
+    // place / runs / postseason run are for the season card (older rows simply lack them)
+    let place=null, post=null;
+    try{ place=(standings(G.teams)[t.league+" "+t.division]||[]).findIndex(x=>x.id===t.id)+1 || null; post=playoffRunOf(G,t.id); }catch(e){}
+    t.history.push({ season:G.season, w:t.w, l:t.l, made, champ, place, rs:t.rs, ra:t.ra, post });
     // revenue/budget evolves with ATTENDANCE — winning (and a recent winner's momentum) fills seats —
     // but regresses gently toward a market mean so a dynasty can't run the payroll away forever.
     // Commercial money (sponsors/naming/prize/tickets, minus luxury tax) folds in as a bounded bonus.
@@ -8563,6 +9801,8 @@ function startNewSeason(G){
   G._curMonth=null;
   (G.collegeTeams||[]).forEach(t=>{ t.w=0;t.l=0;t.rs=0;t.ra=0;t.poGi=0; });
   applyPendingRules(G);        // structural rule changes take effect on the new calendar
+  applyRevShare(G);            // a passed revenue-sharing vote pools budgets from this season on
+  expandLeague(G);             // a passed expansion vote: two clubs, realignment, expansion draft (before the calendar)
   G.schedule = buildSchedule(G.teams, leagueGames(G));
   G.aaaSchedule = buildSchedule(G.aaaTeams, leagueGames(G));
   G.collegeSchedule = G.collegeTeams ? buildSchedule(G.collegeTeams, collegeGamesFor(G)) : null;
@@ -8682,6 +9922,7 @@ function HallOfFame({G}){
   const mostTitles = Object.entries(titlesByTeam).sort((a,b)=>b[1]-a[1]).slice(0,5);
   return (
     <div className="space-y-4">
+      <SeasonBySeason G={G} />
       {/* GM LEGACY: your whole career, one row per season managed */}
       {(()=>{ const car=G.career; if(!car||!car.seasons||!car.seasons.length) return null;
         const ss=car.seasons;
@@ -8938,6 +10179,356 @@ function NewsFeed({G}){
 }
 
 /* ----------------------------- Awards UI ------------------------------- */
+/* ---------------- Award voting · Compare · Season card · What-if (UI) ---------------- */
+// One ballot as a table: rank, club, name, line, a stacked bar (gold = 1st-place points,
+// grey = 2nd, brown = 3rd, scaled to the winner's total) and total points. Rows are frozen
+// snapshots, so a player who has since been traded or retired still renders.
+function VoteTable({G, votes, w=VOTE_PTS}){
+  if(!votes || !votes.length) return null;
+  const max = Math.max(1, votes[0].pts||1);
+  const seg = [["first","#facc15"],["second","#94a3b8"],["third","#a16207"]];
+  return (
+    <div>
+      {votes.map((v,i)=>{ const t=G.teams.find(x=>x.abbr===v.team); return (
+        <div key={i} className="flex items-center gap-2 py-1 border-b border-[#15203a]">
+          <span className={"w-5 text-center tnum "+(i===0?"text-amber-300 font-black text-base":"text-slate-500 text-xs")}>{i+1}</span>
+          <span className="w-6 shrink-0">{t ? <Crest t={t} size={18}/> : <span className="inline-block w-4 h-4 rounded bg-slate-600"/>}</span>
+          <div className="w-40 sm:w-52 min-w-0">
+            <div className="text-sm truncate"><PlayerLink p={G.players[v.id]} text={v.name} className={i===0?"font-semibold":""}/></div>
+            <div className="text-[11px] text-slate-500 truncate tnum">{v.pos} · {v.team||"—"} · {v.line}</div>
+          </div>
+          <div className="flex-1 flex h-2.5 rounded overflow-hidden bg-[#16213a]">
+            {seg.map(([k,c],j)=><div key={k} style={{width:((v[k]||0)*w[j]/max*100)+"%", background:c}}/>)}
+          </div>
+          <span className="w-10 text-right tnum text-sm font-semibold">{v.pts}</span>
+        </div>
+      ); })}
+      <div className="flex gap-3 text-[11px] text-slate-500 mt-1.5">
+        <span><span className="inline-block w-2 h-2 rounded-sm mr-1" style={{background:"#facc15"}}/>1st-place points</span>
+        <span><span className="inline-block w-2 h-2 rounded-sm mr-1" style={{background:"#94a3b8"}}/>2nd</span>
+        <span><span className="inline-block w-2 h-2 rounded-sm mr-1" style={{background:"#a16207"}}/>3rd</span>
+      </div>
+    </div>
+  );
+}
+function AwardVoting({G, A, voters=AWARD_VOTERS}){
+  const [sel,setSel]=useState(null);
+  const items=[];
+  ["American","National"].forEach(lg=>{ const V=A && A.leagues && A.leagues[lg] && A.leagues[lg].votes; if(!V) return;
+    VOTED_AWARDS.forEach(n=>{ if(V[n] && V[n].length) items.push({ key:lg+"|"+n, label:lg+" "+n.replace(" of the Year",""), rows:V[n] }); }); });
+  if(!items.length) return null;
+  const cur = items.find(i=>i.key===sel) || items[0];
+  const a=cur.rows[0], b=cur.rows[1];
+  return (
+    <Card>
+      <div className="flex items-baseline justify-between gap-2 flex-wrap mb-2">
+        <h3 className="font-bold text-sm">How the voting went</h3>
+        <span className="text-[11px] text-slate-500">{voters} voters · 5 points for first, 3 for second, 1 for third</span>
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto pb-2 mb-1">
+        {items.map(i=><button key={i.key} onClick={()=>setSel(i.key)}
+          className={"px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap "+(i.key===cur.key?"bg-emerald-500 text-slate-900":"bg-[#16213a] text-slate-300 hover:text-white")}>{i.label}</button>)}
+      </div>
+      <VoteTable G={G} votes={cur.rows}/>
+      <p className="text-xs text-slate-400 mt-2">{a.name} took {a.first} of {voters} first-place votes{b?`; ${b.name} was the runner-up with ${b.first}.`:"."}</p>
+    </Card>
+  );
+}
+
+// Mirrored bar: A's value left, label centre, B's value right, split in proportion.
+function CompareBar({label, a, b, ca, cb, fmt=x=>x, lowBetter}){
+  const pa=Math.max(0,a||0), pb=Math.max(0,b||0), tot=pa+pb;
+  let share = tot>0 ? pa/tot : .5; if(lowBetter && tot>0) share = 1-share;
+  return (
+    <div className="flex items-center gap-2 text-xs py-0.5">
+      <span className="w-12 text-right tnum font-semibold" style={{color:ca}}>{fmt(a||0)}</span>
+      <div className="flex-1 min-w-0">
+        <div className="text-center text-[10px] text-slate-500 leading-tight">{label}</div>
+        <div className="flex h-1.5 rounded overflow-hidden bg-[#16213a]">
+          <div style={{width:(share*100)+"%", background:ca}}/><div style={{flex:1, background:cb, opacity:.85}}/>
+        </div>
+      </div>
+      <span className="w-12 tnum font-semibold" style={{color:cb}}>{fmt(b||0)}</span>
+    </div>
+  );
+}
+const CMP_AWARD_W = { "MVP":100, "Cy Young":95, "Rookie of the Year":80, "Reliever of the Year":75, "All-Star MVP":70,
+  "Comeback Player":65, "All-MLB 1st":62, "Silver Slugger":61, "Gold Glove":60, "All-Star":60, "Perfect Game":60, "No-Hitter":60 };
+// accolades grouped by award, heaviest first (rings count as hardware too)
+function awardChips(p){
+  const ct={}; (p.accolades||[]).forEach(a=>{ ct[a.award]=(ct[a.award]||0)+1; });
+  const out=Object.keys(ct).map(a=>({a, n:ct[a], w:CMP_AWARD_W[a]||0}));
+  const rings=(p.rings||[]).length; if(rings) out.push({a:"World Series ring", n:rings, w:90});
+  return out.sort((x,y)=>y.w-x.w || y.n-x.n);
+}
+// Side by side with any player. Lives on the player page; no saved state at all.
+function CompareCard({G, p}){
+  const [q,setQ]=useState("");
+  const [oid,setOid]=useState(null);
+  const lvlOf = x => { const l=levelOf(x.teamId); return l==="FA" ? "MLB" : l; };
+  const sugg = useMemo(()=>Object.values(G.players).filter(x=>x.id!==p.id && x.teamId!=null && x.isP===p.isP
+      && (p.isP ? x.role===p.role : x.pos===p.pos) && lvlOf(x)===lvlOf(p))
+    .sort((a,b)=>Math.abs(scoutedOvr(a)-p.ovr)-Math.abs(scoutedOvr(b)-p.ovr)).slice(0,4), [p.id]);
+  const hits = useMemo(()=>{ const s=q.trim().toLowerCase(); if(s.length<2) return null;
+    return Object.values(G.players).filter(x=>x.id!==p.id && (x.name||"").toLowerCase().includes(s))
+      .sort((a,b)=>((b.isP===p.isP)-(a.isP===p.isP)) || b.ovr-a.ovr).slice(0,8); }, [q, p.id]);
+  const o = oid!=null ? G.players[oid] : null;
+  const tOf = x => teamById(G, x.teamId);
+  const abbrOf = x => { const t=tOf(x); return t ? teamLabel(t) : "FA"; };
+  const colOf = x => { const t=tOf(x); return t ? crestColors(isAAAId(t.id)?parentIdOf(t.id):t.id)[1] : "#94a3b8"; };
+  if(!o){
+    const noHit = hits && !hits.length, list = (hits && hits.length) ? hits : sugg;
+    return (
+      <div className="mt-3 border border-[#1d2940] rounded-lg p-3">
+        <div className="flex items-baseline justify-between mb-2"><h4 className="font-bold text-sm">Compare</h4><span className="text-[11px] text-slate-500">side by side with any player</span></div>
+        <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Type a name…" className="w-full bg-[#0b1220] border border-[#1d2940] rounded px-2 py-1.5 text-sm mb-2"/>
+        <div className="flex gap-1.5 flex-wrap">
+          {list.map(x=>(
+            <button key={x.id} onClick={()=>setOid(x.id)} className="flex items-center gap-1.5 bg-[#16213a] hover:bg-[#1d2940] rounded px-2 py-1 text-xs">
+              <span className="text-slate-500">{x.pos}</span><span className="font-medium">{x.name}</span><ScoutOvrPill p={x}/><span className="text-slate-500">{abbrOf(x)}</span>
+            </button>))}
+        </div>
+        <div className="text-[11px] text-slate-500 mt-2">{noHit ? "No match — showing similar players." : hits ? "" : (sugg.length ? "Suggestions: the closest players at his position." : "Type a name to find someone.")}</div>
+      </div>
+    );
+  }
+  const ca=colOf(p); let cb=colOf(o); if(cb===ca) cb="#f472b6";
+  const same = !!o.isP===!!p.isP, exactO = scoutConf(o)>=0.85;
+  const RL = p.isP ? [["STU","stu"],["CTL","ctl"],["STM","stm"]] : [["CON","con"],["POW","pow"],["EYE","eye"],["SPD","spd"],["DEF","def"]];
+  // career line at one level = history rows + the live season when he is at that level now
+  const tot = (x, L)=>{ const t = x.isP?emptyPitStats():emptyHitStats(); let war=0;
+    (x.history||[]).forEach(h=>{ if(h.level!==L || !h.stats) return; for(const k in t) t[k]=(t[k]||0)+(h.stats[k]||0); if(typeof h.war==="number") war+=h.war; });
+    if(L===levelOf(x.teamId)){ const cs=levelStats(x,L); for(const k in t) t[k]=(t[k]||0)+(cs[k]||0); }
+    t._war=war; return t; };
+  const played = t => (t.G||0)>0 || (t.PA||0)>0 || (t.OUT||0)>0;
+  const int = v => Math.round(v).toLocaleString();
+  const rowsFor = L => {
+    if(!same) return [["Games","G",int]].concat(L==="MLB"?[["WAR","_war",v=>v.toFixed(1)]]:[]);
+    const r = p.isP
+      ? [["Games","G",int],["Wins","W",int],["Saves","SV",int],["Strikeouts","SO",int],["Innings",t=>t.OUT/3,v=>v.toFixed(1)],["ERA",t=>t.OUT?era(t):0,f2,true]]
+      : [["Games","G",int],["Hits","H",int],["Home runs","HR",int],["RBI","RBI",int],["Stolen bases","SB",int],["AVG",t=>t.AB?avg(t):0,f3]];
+    return L==="MLB" ? r.concat([["WAR","_war",v=>v.toFixed(1)]]) : r;
+  };
+  const N=RL.length, R=70, C=95;
+  const xy = (r,i)=>{ const a=-Math.PI/2+i*2*Math.PI/N; return [C+Math.cos(a)*r, C+Math.sin(a)*r]; };
+  const pt = (v,i)=>xy(clamp((v-20)/79,.04,1)*R, i);
+  const poly = x => RL.map(([,k],i)=>pt(x[k]||20,i).join(",")).join(" ");
+  const head = (x,c)=>(
+    <div className="min-w-0">
+      <div className="text-[11px] text-slate-500">{x.pos} · {abbrOf(x)} · age {x.age}</div>
+      <div className="font-bold truncate" style={{color:c}}><PlayerLink p={x} text={x.name}/></div>
+      <div className="text-xs text-slate-300 tnum">{scoutConf(x)>=0.85 ? `${x.ovr} / ${x.pot}` : `${scoutedOvr(x)}~ / ${scoutedPot(x)}~`} <span className="text-slate-600">OVR / POT</span></div>
+    </div>);
+  return (
+    <div className="mt-3 border border-[#1d2940] rounded-lg p-3">
+      <div className="flex items-baseline justify-between mb-2"><h4 className="font-bold text-sm">Compare</h4>
+        <button onClick={()=>{ setOid(null); setQ(""); }} className="text-[11px] text-emerald-300 hover:underline">pick someone else</button></div>
+      <div className="grid grid-cols-2 gap-3 mb-3">{head(p,ca)}{head(o,cb)}</div>
+      {!same ? <div className="text-xs text-slate-400 mb-3">Different positions — ratings don't line up, so here are the careers.</div>
+       : !exactO ? <div className="text-xs text-slate-400 mb-3">Ratings hidden — {o.name} hasn't been scouted enough to line them up.</div>
+       : <div className="grid sm:grid-cols-2 gap-3 items-center mb-3">
+          <svg viewBox="0 0 190 190" className="w-full max-w-[220px] mx-auto">
+            {[.25,.5,.75,1].map(f=><polygon key={f} points={RL.map((_,i)=>pt(20+79*f,i).join(",")).join(" ")} fill="none" stroke="#1d2940" strokeWidth="1"/>)}
+            <polygon points={poly(p)} fill={ca} fillOpacity=".18" stroke={ca} strokeWidth="2"/>
+            <polygon points={poly(o)} fill={cb} fillOpacity=".18" stroke={cb} strokeWidth="2"/>
+            {RL.map(([l],i)=>{ const [x,y]=xy(R+13,i); return <text key={l} x={x} y={y+3} textAnchor="middle" fontSize="9" fill="#94a3b8">{l}</text>; })}
+          </svg>
+          <div>{RL.map(([l,k])=><CompareBar key={k} label={l} a={p[k]} b={o[k]} ca={ca} cb={cb}/>)}</div>
+        </div>}
+      <div className="grid sm:grid-cols-2 gap-3 mb-3">
+        {[["MLB","MLB career"],["AAA","AAA career"],["COL","College career"]].map(([L,title])=>{
+          const ta=tot(p,L), tb=tot(o,L); if(!played(ta) && !played(tb)) return null;
+          return (
+            <div key={L} className="bg-[#0b1220] rounded-lg p-2">
+              <div className="text-[11px] font-semibold text-slate-400 mb-1">{title}</div>
+              {rowsFor(L).map(([label,k,fmt,low])=>{ const g = typeof k==="function" ? k : (t=>t[k]||0);
+                return <CompareBar key={label} label={label} a={g(ta)} b={g(tb)} ca={ca} cb={cb} fmt={fmt} lowBetter={low}/>; })}
+            </div>);
+        })}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {[p,o].map((x,i)=>{ const ch=awardChips(x).filter(c=>c.w>=60).slice(0,5); return (
+          <div key={i} className="text-xs">
+            <div className="text-[11px] font-semibold text-slate-400 mb-1">Awards</div>
+            {ch.length ? ch.map(c=><div key={c.a} className="text-slate-300">{c.n}× {c.a}</div>) : <div className="text-slate-500">No major awards</div>}
+          </div>); })}
+      </div>
+    </div>
+  );
+}
+
+// Opens the shareable season card (a 1080×1350 poster drawn on a canvas) for one club-season.
+// Nothing is saved — it is drawn on demand. The modal is portalled to <body> and sits above
+// every other layer so it works from inside cards, tabs and other modals alike.
+function SeasonCardBtn({G, tid, season, label="📸 Season card", className}){
+  const [open,setOpen]=useState(false);
+  const ref=useRef(null);
+  const d = useMemo(()=>{ if(!open) return null; try{ return seasonCardData(G, tid, season); }catch(e){ console.error(e); return null; } }, [open, tid, season]);
+  useEffect(()=>{ if(open && d && ref.current){ try{ drawSeasonCard(ref.current, d); }catch(e){ console.error("[pocketgm] season card", e); } } }, [open]);
+  const close = e=>{ if(e) e.stopPropagation(); setOpen(false); };
+  const save = ()=>{
+    const cv=ref.current; if(!cv || !cv.toBlob || !d) return;
+    cv.toBlob(blob=>{
+      if(!blob) return;
+      const file = `${String(d.nick||"season").replace(/\W+/g,"-").toLowerCase()}-${d.season}.png`;
+      let f=null; try{ f=new File([blob], file, {type:"image/png"}); }catch(e){}
+      if(f && navigator.canShare && navigator.canShare({files:[f]})){
+        navigator.share({files:[f], title:`${d.season} ${d.city} ${d.nick}`}).catch(()=>{});   // cancelling the share sheet is not an error
+        return;
+      }
+      const url=URL.createObjectURL(blob), a=document.createElement("a");
+      a.href=url; a.download=file; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url), 4000);
+    }, "image/png");
+  };
+  return (<>
+    <button onClick={e=>{ e.stopPropagation(); setOpen(true); }} title="Shareable season card"
+      className={className || "text-xs bg-[#16213a] hover:bg-[#1d2940] border border-[#1d2940] rounded px-2 py-1 whitespace-nowrap"}>{label}</button>
+    {open && ReactDOM.createPortal(
+      <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4" style={{zIndex:90}} onClick={close}>
+        <div className="bg-[#101a30] border rounded-xl p-4 w-full max-w-md max-h-[94vh] overflow-y-auto" style={{borderColor:d?d.c2:"#1d2940"}} onClick={e=>e.stopPropagation()}>
+          {d ? <canvas ref={ref} style={{width:"100%", maxWidth:420, height:"auto", borderRadius:14, display:"block", margin:"0 auto"}}/>
+             : <div className="text-sm text-slate-400 py-6 text-center">There's no record of that season to draw.</div>}
+          <div className="flex gap-2 mt-3">
+            {d && <button onClick={save} className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold rounded px-3 py-2 text-sm">Save or share the image</button>}
+            <button onClick={close} className={(d?"":"flex-1 ")+"bg-[#16213a] hover:bg-[#1d2940] border border-[#1d2940] rounded px-3 py-2 text-sm"}>Close</button>
+          </div>
+        </div>
+      </div>, document.body)}
+  </>);
+}
+// Your club, one row per season, each with its season card.
+function SeasonBySeason({G}){
+  const u=G.teams[G.userTeamId]; if(!u) return null;
+  const rows=(u.history||[]).slice();
+  if(G.phase!=="regular" && (u.w+u.l)>0 && !rows.some(r=>r.season===G.season)){
+    const cd=seasonCardData(G, u.id, G.season);
+    if(cd) rows.push({ season:G.season, w:cd.w, l:cd.l, made:cd.made, champ:cd.champ, place:cd.place, post:cd.finish });
+  }
+  if(!rows.length) return null;
+  const has=(arr,s)=>(arr||[]).some(c=>c && c.season===s && c.id===u.id);
+  return (
+    <Card>
+      <h3 className="font-bold mb-2">📅 Season by season <span className="text-slate-500 text-sm font-normal">— {u.city} {u.nick}</span></h3>
+      <div className="overflow-x-auto max-h-80 overflow-y-auto">
+        <table className="w-full text-sm tnum">
+          <thead><tr className="text-slate-400 text-xs border-b border-[#1d2940]"><th className="text-left py-1">Season</th><th>W</th><th>L</th><th className="text-left pl-3">Finish</th><th></th></tr></thead>
+          <tbody>
+            {rows.slice().reverse().map(r=>{ const champ=r.champ||has(G.champions,r.season), cup=has(G.baCupChampions,r.season);
+              return (
+              <tr key={r.season} className="border-b border-[#15203a]">
+                <td className="py-1">{r.season}</td><td className="text-center">{r.w}</td><td className="text-center">{r.l}</td>
+                <td className={"pl-3 text-left "+(champ?"text-amber-300 font-semibold":r.made?"text-emerald-300":"text-slate-400")}>
+                  {champ?"🏆 World Series Champions":(r.post||(r.made?"Made the playoffs":"Missed the playoffs"))}{cup?" · 🏅 BA Cup":""}</td>
+                <td className="text-right"><SeasonCardBtn G={G} tid={u.id} season={r.season} label="📸"/></td>
+              </tr>); })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+// "What if?" on one of your finished games: change one decision and re-roll it. Lives inside
+// the box score. Result is component state only — nothing is written to the save.
+function WhatIfPanel({G, box}){
+  const su = useMemo(()=>{ try{ return whatIfSetup(G, box); }catch(e){ return null; } }, [box]);
+  const [kind,setKind]=useState("starter");
+  const [starter,setStarter]=useState(null);
+  const [order,setOrder]=useState(null);
+  const [closer,setCloser]=useState(null);
+  const [hook,setHook]=useState(null);
+  const [res,setRes]=useState(null);
+  const [busy,setBusy]=useState(false);
+  if(!su) return null;
+  const P=G.players, nm=id=>P[id]?P[id].name:"—";
+  const baseHook=(G.managerMode && G.tactics && G.tactics.hook) || "normal";
+  const HOOKS=[["quick","Quick hook"],["normal","Normal leash"],["long","Long leash"]].filter(h=>h[0]!==baseHook);
+  const lineup=order||su.lineup;
+  const penAlt=su.pen.filter(id=>id!==su.closer);
+  const sId = starter!=null ? starter : su.starters[0];
+  const cId = closer!=null ? closer : penAlt[0];
+  const hk = hook || HOOKS[0][0];
+  const sameOrder = lineup.every((id,i)=>id===su.lineup[i]);
+  let change=null, desc="";
+  if(kind==="starter" && sId!=null){ change={starter:sId}; desc=`Starting ${nm(sId)}${su.starter!=null?` instead of ${nm(su.starter)}`:""}`; }
+  if(kind==="lineup" && !sameOrder){ change={lineup}; desc="Your new batting order"; }
+  if(kind==="closer" && cId!=null){ change={closer:cId}; desc=`${nm(cId)} closing${su.closer!=null?` instead of ${nm(su.closer)}`:""}`; }
+  if(kind==="hook"){ change={hook:hk}; desc=`A ${hk==="quick"?"quick hook":hk==="long"?"long leash":"normal leash"} for your starter`; }
+  const pick = k=>{ setKind(k); setRes(null); };
+  const move = (i,d)=>{ const a=lineup.slice(), j=i+d; if(j<0||j>=a.length) return; [a[i],a[j]]=[a[j],a[i]]; setOrder(a); setRes(null); };
+  const run = ()=>{ if(!change || busy) return; setBusy(true);
+    // let the button repaint as "Replaying…" before the synchronous sims block the thread
+    setTimeout(()=>{ let r=null; try{ r=whatIfReplay(G, box, change, WHATIF_N); }catch(e){ console.error("[pocketgm] what-if", e); }
+      setRes(r ? Object.assign({desc}, r) : {fail:true}); setBusy(false); }, 30); };
+  const sel="w-full bg-[#0b1220] border border-[#1d2940] rounded px-2 py-1.5 text-sm";
+  const pc=v=>Math.round(v*100)+"%";
+  const tile=(title, big, sub, cls)=>(
+    <div className="bg-[#0b1220] rounded-lg p-2 text-center">
+      <div className="text-[10px] uppercase tracking-wide text-slate-500">{title}</div>
+      <div className={"text-xl font-black tnum "+cls}>{big}</div>
+      <div className="text-[11px] text-slate-400 tnum">{sub}</div>
+    </div>);
+  return (
+    <Card className="mb-3 border-emerald-800/50">
+      <div className="flex items-baseline justify-between gap-2 flex-wrap mb-2">
+        <h3 className="font-bold text-sm">🔁 What if?</h3>
+        <span className="text-[11px] text-slate-500">change one decision · a re-roll with your change</span>
+      </div>
+      <div className="flex gap-1.5 flex-wrap mb-2">
+        {[["starter","Starting pitcher"],["lineup","Lineup order"],["closer","Closer"],["hook","Starter's leash"]].map(([k,l])=>(
+          <button key={k} onClick={()=>pick(k)} className={"px-3 py-1 rounded-full text-xs font-semibold "+(kind===k?"bg-emerald-500 text-slate-900":"bg-[#16213a] text-slate-300 hover:text-white")}>{l}</button>))}
+      </div>
+      {kind==="starter" && (su.starters.length ? <div>
+        <div className="text-xs text-slate-400 mb-1">{su.starter!=null?`${nm(su.starter)} started. `:""}Hand the ball to:</div>
+        <select value={sId} onChange={e=>{ setStarter(Number(e.target.value)); setRes(null); }} className={sel}>
+          {su.starters.map(id=><option key={id} value={id}>{P[id].name} — {P[id].role||"P"} · {P[id].ovr} OVR</option>)}
+        </select></div> : <div className="text-xs text-slate-500">No other arm on the staff to start.</div>)}
+      {kind==="lineup" && <div>
+        <div className="flex items-center gap-2 mb-1 flex-wrap">
+          <span className="text-xs text-slate-400 flex-1">Move hitters up or down the order.</span>
+          <button onClick={()=>{ setOrder(su.lineup.slice().sort((a,b)=>P[b].ovr-P[a].ovr)); setRes(null); }} className="text-[11px] bg-[#16213a] rounded px-2 py-0.5">Best bats on top</button>
+          <button onClick={()=>{ setOrder(su.lineup.slice().reverse()); setRes(null); }} className="text-[11px] bg-[#16213a] rounded px-2 py-0.5">Flip it</button>
+          <button onClick={()=>{ setOrder(null); setRes(null); }} className="text-[11px] bg-[#16213a] rounded px-2 py-0.5">Reset</button>
+        </div>
+        {lineup.map((id,i)=>(
+          <div key={id} className="flex items-center gap-2 text-sm py-0.5 border-b border-[#15203a]">
+            <span className="w-4 text-slate-500 text-xs tnum">{i+1}</span>
+            <span className="text-slate-500 text-[11px] w-6">{P[id].pos}</span>
+            <span className="flex-1 truncate">{P[id].name}</span>
+            <span className="text-slate-500 text-xs tnum">{P[id].ovr}</span>
+            <button onClick={()=>move(i,-1)} disabled={i===0} className="px-1.5 text-slate-300 disabled:opacity-30">▲</button>
+            <button onClick={()=>move(i,1)} disabled={i===lineup.length-1} className="px-1.5 text-slate-300 disabled:opacity-30">▼</button>
+          </div>))}
+      </div>}
+      {kind==="closer" && (penAlt.length ? <div>
+        <div className="text-xs text-slate-400 mb-1">{su.closer!=null?`${nm(su.closer)} is your closer. `:""}Give the ninth to:</div>
+        <select value={cId} onChange={e=>{ setCloser(Number(e.target.value)); setRes(null); }} className={sel}>
+          {penAlt.map(id=><option key={id} value={id}>{P[id].name} — {P[id].ovr} OVR</option>)}
+        </select></div> : <div className="text-xs text-slate-500">No other reliever available.</div>)}
+      {kind==="hook" && <div>
+        <div className="text-xs text-slate-400 mb-1">How long your starter stays in (it was a {baseHook==="normal"?"normal leash":baseHook==="quick"?"quick hook":"long leash"}):</div>
+        <select value={hk} onChange={e=>{ setHook(e.target.value); setRes(null); }} className={sel}>
+          {HOOKS.map(([k,l])=><option key={k} value={k}>{l}</option>)}
+        </select></div>}
+      <button onClick={run} disabled={!change || busy} className="mt-3 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-900 font-semibold rounded px-3 py-2 text-sm">
+        {busy ? "Replaying…" : !change ? "Change something first" : res && !res.fail ? "Run it again" : `Replay this game ${WHATIF_N} times`}</button>
+      {res && res.fail && <div className="text-xs text-red-300 mt-2">Couldn't rebuild this game — too many of its players have left the league.</div>}
+      {res && !res.fail && (()=>{ const up=res.diff>=0, noise=Math.abs(res.diff)<res.moe;
+        return (<div className="mt-3">
+          <div className="grid grid-cols-3 gap-2">
+            {tile("What really happened", `${res.real.won?"W":"L"} ${res.real.us}–${res.real.them}`, "the real result", res.real.won?"text-emerald-300":"text-red-300")}
+            {tile("As it was played", pc(res.base.p), `${res.base.w}–${res.base.l} · avg ${res.base.pf.toFixed(1)}–${res.base.pa.toFixed(1)}`, "text-slate-100")}
+            {tile("With your change", pc(res.alt.p), `${res.alt.w}–${res.alt.l} · avg ${res.alt.pf.toFixed(1)}–${res.alt.pa.toFixed(1)}`, noise?"text-slate-100":up?"text-emerald-300":"text-red-300")}
+          </div>
+          <p className="text-xs text-slate-300 mt-2">{res.desc} moves your win chance from {pc(res.base.p)} to {pc(res.alt.p)} ({up?"+":"−"}{Math.abs(Math.round(res.diff*100))} points).
+            {noise ? ` That gap is inside the luck of the draw (about ±${Math.round(res.moe*100)} points over ${res.n} re-rolls) — call it no real difference.` : ` That is more than luck alone explains (about ±${Math.round(res.moe*100)} points).`}</p>
+        </div>); })()}
+      <p className="text-[11px] text-slate-500 mt-2">A re-roll, not a rewind: each setup is replayed {WHATIF_N} times with the players from this box score at today's ratings and today's bullpen. Nothing in your save changes.</p>
+    </Card>
+  );
+}
+
 function Awards({G}){
   const a=G.awards; const hist=G.awardHistory||[];
   // live mid-season award races (computed from current MLB stats, a few weeks in)
@@ -8966,7 +10557,7 @@ function Awards({G}){
       <Card>
         <h3 className="font-bold mb-1">📊 {G.season} Award Watch <span className="text-slate-500 text-sm font-normal">— mid-season races</span></h3>
         <div className="grid md:grid-cols-2 gap-4 mt-2">
-          {["Empire","Pioneer"].map(lg=>{
+          {["American","National"].map(lg=>{
             const hitters=pool.filter(p=>!p.isP && inLg(p,lg) && S(p).PA>=80);
             const pitchers=pool.filter(p=>p.isP && inLg(p,lg) && S(p).OUT>=60);
             const rookies=hitters.concat(pitchers).filter(p=>!(p.history||[]).some(h=>h.level==="MLB"));
@@ -9015,7 +10606,7 @@ function Awards({G}){
         </div>
       </Card>}
       <div className="grid md:grid-cols-2 gap-4">
-        {["Empire","Pioneer"].map(lg=>{
+        {["American","National"].map(lg=>{
           const L=a.leagues[lg]; if(!L) return null;
           return (
             <Card key={lg}>
@@ -9037,11 +10628,12 @@ function Awards({G}){
           );
         })}
       </div>
+      <AwardVoting G={G} A={a} voters={AWARD_VOTERS} />
       {hist.length>1 && <Card>
         <h3 className="font-bold mb-2">Award History</h3>
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead><tr className="text-slate-400 text-xs border-b border-[#1d2940]"><th className="text-left py-1">Season</th><th className="text-left">League</th><th className="text-left">MVP</th><th className="text-left">Cy Young</th></tr></thead>
-          <tbody>{hist.map(h=>["Empire","Pioneer"].map(lg=>{const L=h.leagues&&h.leagues[lg]; if(!L) return null; return (
+          <tbody>{hist.map(h=>["American","National"].map(lg=>{const L=h.leagues&&h.leagues[lg]; if(!L) return null; return (
             <tr key={h.season+lg} className="border-b border-[#15203a]"><td className="py-1">{h.season}</td><td className="text-slate-400">{lg}</td><td>{L.mvp?<><PlayerLink p={L.mvp.id?G.players[L.mvp.id]:null} text={L.mvp.name}/> <span className="text-slate-500 text-xs">({L.mvp.team})</span></>:"—"}</td><td>{L.cy?<><PlayerLink p={L.cy.id?G.players[L.cy.id]:null} text={L.cy.name}/> <span className="text-slate-500 text-xs">({L.cy.team})</span></>:"—"}</td></tr>
           );}))}</tbody>
         </table></div>

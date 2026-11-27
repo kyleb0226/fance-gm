@@ -1,7 +1,7 @@
 # Pocket GM — Baseball
 
 Single-file baseball **GM simulation** game (inspired by the iOS *Pocket GM Football/Basketball* apps).
-You run the front office of a fictional 30-team baseball league: roster, lineup/rotation, season
+You run the front office of one of the real 30 MLB clubs (players are fictional): roster, lineup/rotation, season
 sim, trades, free agency, amateur draft, contracts/budget, playoffs, and a multi-season franchise loop.
 
 ## Run it
@@ -435,7 +435,7 @@ sim, trades, free agency, amateur draft, contracts/budget, playoffs, and a multi
   (or a productive return after missing last year, +bonus). Needs prior MLB experience + a real down/lost
   year + ≥3 WAR now. Accolade "Comeback Player" + Awards tab (`cpoy`) + news.
 - **All-Star Game** (`playAllStarGame`, fired at the season midpoint in `simDay`): a real-sim exhibition
-  (Empire vs Pioneer) on ad-hoc team objects + a custom roster index; banked into `p.asgStats` (like the
+  (American vs National) on ad-hoc team objects + a custom roster index; banked into `p.asgStats` (like the
   BA Cup) so it never touches regular-season stats. All-Star MVP accolade + news. Shown on the Hub with a
   clickable box score (`BoxScore` gained `box.homeT/awayT` label fallbacks for the ad-hoc teams). `G.allStarGame`.
 - **Owner mandate / GM hot seat** (USER team only): `setOwnerMandate` (in `newGame`+`startNewSeason`) sets a
@@ -551,7 +551,7 @@ sim, trades, free agency, amateur draft, contracts/budget, playoffs, and a multi
     float, so every preset is an EXACT per-club game count. `gamesForLength`/`leagueGames(G)` feed
     `buildSchedule(teams, gb)`; `collegeGamesFor(G)` scales the amateur slate to match.
     `countScheduledGames` is used by `migrate` to infer which preset an old save was built under.
-  - **DH (`R.dh`):** `universal` / `empire` (home park governs) / `none`. With pitchers hitting,
+  - **DH (`R.dh`):** `universal` / `empire` (= AL-only; the old key name is kept; home park governs) / `none`. With pitchers hitting,
     the weakest bat in `lineups[tid]` is replaced by the `PITCHER_SLOT` sentinel, which resolves at
     each PA to `cur[batId].p` — so a pitching change changes the batter. `pitcherAtBat(p, cache)`
     returns a proxy whose `.stats` points at **`p.batStats`**, kept apart from `p.stats` (whose
@@ -616,3 +616,174 @@ sim, trades, free agency, amateur draft, contracts/budget, playoffs, and a multi
   full simulated seasons: season lengths, W/L balance, DH, pace rules, every playoff field size,
   **save serializability**, fantasy draft, difficulty, pressers, rule staging. `node tools/simtest.js`
   for all, or pass a check name. Add a case to `CHECKS` when you add a rule.
+
+## Football-port batch (2026-11): award voting, compare on the player page, season card, what-if
+Engine code sits in one block right above `computeAwards`; the UI block sits right above `Awards`.
+- **Award voting (`ballot`, `voteAward`, `backfillVotes`, `AwardVoting`, `VoteTable`):** MVP, Cy Young
+  and Rookie of the Year are now decided by a ballot — `AWARD_VOTERS` (30) per league, 5-3-1 points,
+  each slot drawn with weight `(score/top)^9` from the top 8 by the same scores as before
+  (`mvpScore`/`cyScore`/rookie WAR). **The vote leader IS the winner** (`bestBy` is only the fallback
+  when nobody has a positive score). Ballots: `G.awards.leagues[lg].votes[award]` = top-6 rows
+  (`awardRec` snapshot + `pts/first/second/third`); because `G.awards` is the same object as
+  `G.awardHistory[0]`, past ballots persist too. Per player: `p.av` = `[season, award, place, pts, league]`
+  for the top five (shown as "Award voting" on the player page). UI: "How the voting went" card on the
+  Awards tab. `migrate` calls `backfillVotes` (own try/catch): only for the CURRENT season's awards while
+  stats are still live, with the announced winner forced on top — no trophy moves, idempotent via the
+  `votes` key. Easy to break: `ballot` draws from `_rng` (fine — awards run outside league gen); the
+  other awards (Reliever, Comeback, Gold Glove, Silver Slugger, All-Stars, All-MLB) are NOT voted.
+- **Compare on the player page (`CompareCard`, `CompareBar`, `awardChips`):** a "Compare" block in
+  `PlayerModal` above Year by Year (the Players-tab tick-box compare is unchanged). Type a name or take a
+  suggestion (4 closest at his position/level) → header, overlay radar + mirrored rating bars (hitters
+  CON/POW/EYE/SPD/DEF, pitchers STU/CTL/STM), career boxes per level (MLB/AAA/College; history rows **plus
+  the live season** at his current level), top-five major awards. No saved state. Hidden when the subject
+  isn't scouted (`scoutConf<0.85`); a fogged second player shows `~` OVR/POT and NO ratings; a hitter vs a
+  pitcher shows careers only. It needs `G`, so it only renders where `PlayerModal` is given one.
+- **Season card (`seasonCardData`, `drawSeasonCard`, `SeasonCardBtn`, `SeasonBySeason`, `playoffRunOf`):**
+  a 1080×1350 canvas poster (club colours from `crestColors`), "Save or share the image" = `toBlob` →
+  Web Share with files → `<a download>` fallback. Nothing is stored. Buttons: the offseason **Season
+  Recap** card header, and every row of the new **Season by season** card at the top of the Hall of Fame
+  tab. `seasonCardData(G, tid, season)` uses the team history row, or the live table/stats for the season
+  in flight; team leaders (HR/AVG/W/ERA/WAR) and honors come from each player's MLB history row whose
+  `teams[]` holds the club abbr (plus HoF/ballot snapshots, since **retired players are deleted from
+  `G.players`** — very old cards can miss non-Hall retirees). For the season in flight (no history
+  row yet) membership is decided the way `recordSeasonHistory` will: the club's `teamLabel` in
+  `p._yrTeams` (no `teamId` fallback — the history row wouldn't have one either), and a free agent's
+  un-banked stint is read as MLB like `flushLevel` files it. So deadline-traded, optioned and released
+  players keep their leader spots/honours and the live card matches the post-rollover one. Don't go back to `p.teamId===tid` there. `startNewSeason` now stamps
+  `place / rs / ra / post` on the history row (`post` from `playoffRunOf`, which must run BEFORE
+  `G.playoffs=null`); rows from older saves lack them and the card just shows less. The modal is
+  portalled to `<body>` at z-index 90. The title star is drawn as a path, not an emoji.
+- **What-if replay (`whatIfSetup`, `whatIfReplay`, `WhatIfPanel`):** "🔁 What if?" in the `BoxScore`
+  header on the user's own games (regular season, playoffs, cup — anything with `box.h/a === userTeamId`).
+  Change ONE thing — starting pitcher, lineup order, closer, or the starter's leash — and it re-rolls the
+  game `WHATIF_N` (1000) times as played and 1000 times with the change, showing both win splits beside
+  the real score, with a noise margin. It is **a re-roll, not a seeded rewind**: `simGame` mixes `_rng`
+  with raw `Math.random` and the clubs' state that day is gone, so reproducing the real score is not
+  possible (the UI says so). **`simGame` writes onto the player objects it is given**, so the replay
+  rebuilds both clubs from slim COPIES (`whatIfClone`: box-score players + today's bullpen, injuries/
+  fatigue cleared, stats reset before every replay) and shallow team copies with their own
+  `rotation:[starter]` / `lineup` / `bullpen`; no bench hitters are copied, so `platoonLineup` can't swap
+  anyone. **One player, one side:** `whatIfBoxIds(box, "h"|"a")` gives each club's box-score ids;
+  `whatIfSetup` never offers the other club's box players (e.g. their starter that day, since traded
+  to you), and `whatIfSides` builds home blocked by the away box, then away blocked by whatever the
+  home copy took — the shared `players` dict holds one clone per id, so an overlap would make one
+  arm pitch for both clubs. `{_sides:true}` in the change returns the two copies (harness only). If you make `simGame` write a new field onto a player or team, reset/copy it here — the harness
+  asserts the save is byte-identical after a replay. Today's ratings, not that day's.
+- **Harness:** `voting`, `seasonCard`, `whatIf` checks in `tools/simtest.js`.
+
+## Gold Plan draft order + headless offseason (Nov 2026)
+- **`goldPlan` rule** (structural, default off; Rules → Season, its own row under "Draft order",
+  which it overrides). Once a club is mathematically out of the playoffs, every win from then on goes
+  into a side table and the non-playoff clubs pick in order of it, ahead of every playoff club.
+  `goldEliminated(G)` asks `playoffSeeds` itself on a best-case table (the club wins out, every
+  league rival loses out), so it can never disagree with the bracket. Games left come from the
+  REAL calendar (`countScheduledGames`, cached per schedule in the `GOLD_GAMES` WeakMap), not
+  `rules().seasonLen`. A save can be mid-way through a season built under a different length, and
+  reading the rule flagged playoff clubs as eliminated. `trackGold` (end of `simDay`, from day 20,
+  rule live only) stamps `t.gold = {season, day, w, l}` the first night a club is out; `goldTable`
+  orders most post-elimination wins, then eliminated earlier, then worse record. `buildDraft` uses
+  it and keeps `G.goldResult` for the Draft tab's Gold Plan card.
+  **`goldFrom`** (structural, `"elim"` | `"deadline"`; the row shows only while the Gold Plan is on).
+  With `"deadline"`, `trackGold` stamps every club once when `G.day` reaches `G.tradeDeadline`, and
+  the table is wins since the deadline. It exists because the lab found the elimination version gets
+  gamed: tank until you're out, then win.
+- **`processOffseason(G)`** is the old `OffseasonHub` `doProgression` body, lifted to top level
+  unchanged (the button now calls it and then commits). **`assignDraftee`** is the draft's `assign`,
+  and **`autoDraftAll(G)`** runs every remaining pick off the AI board, the user's included. Together
+  they let a harness play whole careers without rendering (`tools/simtest.js` `goldPlan`, `../lab/`).
+- Headless all-AI trick (used by `../lab/sim.js`): put a phantom club at `G.teams[-1]` and set
+  `G.userTeamId = -1`. Index lookups find it, but no loop over the league ever visits it, so all
+  thirty real clubs run themselves. Without it the user club lets its players walk every winter and
+  sinks to last.
+
+## League rule votes (2026-11, all four games)
+
+Once per offseason the league puts one to three proposed rule changes to a vote of the clubs
+(Kyle remembered this from FIFA 13/14 mobile's manager mode). Same names, wording and placement in
+all four games.
+
+- **Engine** (`openRuleVote`, `castRuleVote`, `resolveRuleVote`, `ballotCandidates`, `voteCtx`,
+  `RULE_BALLOT`, `VOTE_PASS` = 2/3). `startOffseason` opens the ballot; the top of `startNewSeason` resolves it if the user
+  never voted (user = abstain). Each `RULE_BALLOT` item is a REAL rule the engine honours, with
+  `propose(from, G)` → `{to, title, blurb}` and `lean(club, to, from)`. `voteCtx` gives each club
+  `str` (last season's record, 0–1 percentile), `rich` (money percentile) and `trad` (a fixed
+  per-club traditionalist streak); a club votes yes when `lean + mood + noise - 0.08 > 0`, `mood`
+  being one league-wide swing per item. Two-thirds of ALL voting clubs passes.
+- **A pass is staged, never live**: `voteStage` writes `G.pendingRules`, and the game's own
+  `applyPendingRules` promotes it when the next season starts — for every rule, structural or not.
+- An item isn't proposed if it was on last offseason's ballot or the commissioner already staged it.
+- Votes use their own hash-seeded stream (`voteRand(voteHash(G.voteSalt, season, n))`), never the
+  main RNG.
+- **State**: `G.ruleVote` (open ballot), `G.voteHistory` (every result; club-by-club `votes` kept for
+  the newest `VOTE_KEEP_DETAIL` = 12 seasons), `G.ruleVotes` (true = on; null = an old save that
+  never chose = off, and the offseason card offers "Turn on / No thanks"). `newGame` defaults it OFF
+  so harness/lab callers keep their baselines; the new-career screen passes `ruleVotes: true`.
+- **UI**: `RuleVoteCard` at the top of the offseason screen (ballot with Yes/No/Abstain → "Cast your
+  ballot", then results with a two-thirds tally bar and "How the clubs voted" roll call, plus "Past
+  votes"); the on/off switch and past votes sit at the top of 📋 Rules → Season.
+- **Ballot here**: the 30 MLB clubs vote on `capMode` (luxury tax / hard cap; small budgets for), `floorAmount` ($90M floor; rich for), `draftLottery` (worst clubs against, middle for; skipped while Gold Plan is on), `goldPlan` (bad clubs against, mid-table for), `playoffTeams` (one size up/down), `dh`, `extras`, `mercy`, `tradeDeadlineOn`. Note: `applyPendingRules` runs after the AI FA waves in `startNewSeason`, so a passed cap change bites from the season's first day, not that winter's FA.
+- Harness: `ruleVote` check.
+
+### Lobbying, campaigns and the League office (Nov 2026)
+
+- **Influence** (`G.voteInf`, start 3, max 10): +2 every offseason, +1 more after a strong season
+  (`voteGainInfluence`, inside `openRuleVote`). **Money** is the second currency; each game says what a
+  push costs through `voteCashPrice` / `voteCashHave` / `voteCashPay` / `voteCashText` ($3M of payroll room a push).
+- **Lobby** an open ballot item (`lobbyBallot(G, j, dir, how)`): each push moves every AI club's lean by
+  `VOTE_PUSH` = 0.10 toward yes (dir 1) or no (dir -1), up to `VOTE_PUSH_MAX` = 4 pushes, one direction per
+  item. Stored in `item.lobby`; `voteLobbyBias(it)` is added in `resolveRuleVote`. UI: `LobbyRow` inside
+  `RuleVoteCard`.
+- **Campaign** (`startCampaign(G, k, how)`, costs `VOTE_CAMPAIGN_COST` = 2 pushes): the rule goes FIRST on the
+  next offseason's ballot (`G.voteCampaign`, taken by `voteTakeCampaign` in `openRuleVote`) with the user's yes
+  pre-cast. If it can't be proposed by then (already staged, or it was on the previous ballot) the cost is
+  refunded. `withdrawCampaign` refunds too. One campaign at a time.
+- **League office** (📋 Rules → League office tab): every ballot rule with what it changes, how many other clubs lean yes today
+  (`voteOfficeRows`, no noise), a "Would pass / Close / Uphill / Long shot" verdict, the push buttons, and past votes.
+- None of this touches the main RNG or exists unless the user uses it.
+- **New ballot items this round**: `seasonLen` (162↔108), `lenWC`, `lenDS`, `taxRate` (only with a luxury tax), `capAmount` (only with a cap/tax), `reseed`, `goldFrom` (only with the Gold Plan), `rosterCap` (32↔26), and `revShare` (new rule: `applyRevShare` at the top of `startNewSeason` moves every club's budget a share of the way to the league average).
+- **Expansion** (a ballot item) is in hockey (`leagueSize`), pro football (`proTeams`) and baseball (`leagueSize`,
+  30 → 32 with a realignment into 8 divisions of 4; needed the team-id layout 2 migration). Soccer has none: its
+  pyramids are fixed real-league sizes.
+- **Not done**: hockey 3-points-for-a-regulation-win, playoff-field-size votes in hockey/pro
+  football, baseball shift/pitch-clock rules, soccer squad-cap/homegrown quotas (nothing in the engine reads them),
+  vote memory in trade talks.
+
+## Real teams (Nov 2026)
+- `TEAM_DEFS` are the real 30 MLB clubs in their real leagues and divisions (an optional 6th field is a
+  full name, unused — screens read city + nickname, so the A's are "Sacramento Athletics"). The league keys are **"American" / "National"** — they are
+  also the keys of standings, playoffs (`G.playoffs.American`), awards (`G.awards.leagues.National`)
+  and all-star data, so "{lg} League" reads "American League". `BALLPARK_NAMES` are the real parks,
+  index-matched (Coors Field sits in the most hitter-friendly slot); `AAA_DEFS` the real Triple-A
+  affiliates (AAA name = affiliate, abbr = parent's); `COLLEGE_DEFS` 24 real programs, 12 ACC + 12 SEC
+  (keys "ACC" / "SEC"). Players stay fictional.
+- Old saves: `realTeams` (start of `migrate`, guarded by `G.teamsV` = `TEAMS_V`) gives each slot the real
+  club of the same league/division, renames AAA/college/ballparks, renames the old keys Empire →
+  American, Pioneer → National, Coastal → ACC, Heartland → SEC (object keys, values and text, not
+  "Pioneer Park"), and rewrites old names kept as text. Harness: `realTeams` check.
+
+### Team-id layout 2 and expansion (`leagueSize`, Nov 2026)
+**The id bands moved.** MLB 0..39, AAA 40..79 (`40 + parentId`), college 80+ (`AAA_OFFSET` 40, `COLLEGE_OFFSET` 80).
+Older saves used 0..29 / 30..59 / 60..83. `remapIdLayout(G)` runs once at the top of `migrate` (guarded by
+`G.idLayout`, BEFORE `realTeams` and before anything that builds teams) and shifts every stored AAA/college id:
+`p.teamId`, `aaaTeams[].id`, `collegeTeams[].id`, the AAA/college schedules, `aaaPlayoffs`/`collegePlayoffs`
+(keys hi/lo/winner/winnerId/champion/box h/a + `seeded`), `baCup` matches, the three champions lists,
+`_springReport` team fields and `news[].teamId`. The field list came from scanning a played save for every stored team
+id. **Any new stored field holding an AAA/college id must be added there.** `newGame` stamps `idLayout: 2`.
+Verified on a real old-layout save in the browser (farm rosters intact, plays on).
+
+**Expansion**: a ballot item, 30 → 32 only (`EXPANSION_MAX`). `expandLeague(G)` runs in `startNewSeason` after
+`applyRevShare`, before the calendar is built. One club per league from `EXPANSION_DEFS` (Nashville Stars, Portland
+Pioneers, …; picked to avoid real MLB/AAA nicknames), ids 30/31, AAA 70/71 (`makeAAATeam` + `buildAAARoster`). Both
+leagues then **realign into four divisions of four** (`realignToFour`): each existing division gives its
+highest-numbered club to a new North division. League/division names are read from the save (`leaguesOf`), never
+hard-coded.
+- Schedule: `gamesForLength(len, divSize)`: four-club divisions play interleague 3 a pair, so every length stays exact
+  (162 = 3×18 + 12×8 + 4×3). `divSizeOf(G)`. Standings order comes from `divOrderOf(teams)` (was a hard-coded six-name
+  list in the MLB and AAA standings, which hid the North division). The wild-card count is
+  `playoffTeams − division winners` (was a fixed 2).
+- Expansion draft: each club protects its best `EXP_PROTECT` (15) MLB+AAA players by `playerValue`; 21-and-under and
+  injured exempt; at most one lost per club. A base roster a few points below the league plus the draftees,
+  `aiAlignOrg` sorts MLB/AAA. Rivalries are re-paired (`assignRivals`). Every old club gets `EXPANSION_FEE` ($5M).
+- Harness: `expansion` check (old-save migration round-trip and only-once, 4×4 shape, ≤1 lost per club, rosters,
+  54-game MLB and AAA calendars, a 32-club season and rollover, save round-trip, no expansion past 32). Browser: a vote
+  passed 25–5 on an old save and the 2028 standings show both North divisions.

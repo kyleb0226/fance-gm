@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
 const EXPORTS = [
+  "realTeams", "TEAM_DEFS", "AAA_DEFS", "COLLEGE_DEFS", "TEAMS_V",
   "newGame", "migrate", "simDay", "isMlbId",
   "rules", "setRule", "ruleValue", "applyPendingRules",
   "RULES_DEFAULT", "SEASON_LENGTHS", "SEASON_PRESETS", "countScheduledGames",
@@ -29,6 +30,12 @@ const EXPORTS = [
   "payroll", "capSpaceFor", "ROSTER_CAP", "rosterOf",
   "startFantasyDraft", "fantasyOnClock", "fantasyAIPick", "fantasyPick", "DIFFICULTIES",
   "personalityOf", "answerPresser", "pickPresser", "PERSONALITIES",
+  "ballot", "voteAward", "backfillVotes", "AWARD_VOTERS", "VOTED_AWARDS",
+  "seasonCardData", "drawSeasonCard", "playoffRunOf", "recordSeasonHistory", "startNewSeason",
+  "whatIfSetup", "whatIfReplay", "whatIfBoxIds", "flushLevel", "movePlayerToFA",
+  "goldTable", "goldEliminated", "processOffseason", "autoDraftAll", "playoffSeeds",
+  "openRuleVote", "resolveRuleVote", "castRuleVote", "RULE_BALLOT",
+  "levelOf", "countScheduledGames", "expandLeague", "lobbyBallot", "applyRevShare", "startCampaign", "withdrawCampaign", "voteInfluence", "voteOfficeRows", "voteCashPrice", "voteCanPay",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -110,6 +117,35 @@ const teamGames = t => t.w + t.l;
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Real MLB clubs (Nov 2026), and an old invented-club save converting to them.
+  realTeams(A) {
+    section("Real MLB clubs, affiliates, colleges and ballparks");
+    const G = A.newGame(0, { seed: 5 });
+    const nm = id => G.teams[id].name;
+    ok(G.teams.length === 30 && nm(0) === "New York Yankees" && nm(14) === "Sacramento Athletics" && nm(29) === "Colorado Rockies", `30 real clubs (${nm(0)}, ${nm(14)}, ${nm(29)})`);
+    ok(G.teams.filter(t => t.league === "American").length === 15 && G.teams.filter(t => t.league === "National" && t.division === "West").length === 5, "American and National Leagues, five clubs to a division");
+    ok(G.teams[29].ballpark.name === "Coors Field" && G.teams[29].ballpark.pf >= 1.05 && G.teams[1].ballpark.name === "Fenway Park", "real ballparks, Coors Field the most hitter-friendly");
+    ok(G.aaaTeams[4].name === "Durham Bulls" && G.aaaTeams[4].parent === 4, `real Triple-A affiliates (${G.aaaTeams[0].name}, ${G.aaaTeams[4].name})`);
+    ok(G.collegeTeams.length === 24 && G.collegeTeams.some(c => c.name === "LSU Tigers" && c.league === "SEC"), "24 real college programs (ACC and SEC)");
+    ok(new Set(G.teams.map(t => t.abbr)).size === 30 && G.teamsV === A.TEAMS_V, "unique abbreviations; a new career is stamped");
+    // dress it up as an old save
+    const O = JSON.parse(JSON.stringify(A.newGame(3, { seed: 6 })));
+    delete O.teamsV;
+    O.teams.forEach((t, i) => { t.name = "Old Town " + i; t.abbr = "O" + i; t.league = t.league === "American" ? "Empire" : "Pioneer"; });
+    O.aaaTeams.forEach(at => { at.name = O.teams[at.parent].name + " (AAA)"; at.league = O.teams[at.parent].league; });
+    O.collegeTeams.forEach(c => { c.league = c.league === "ACC" ? "Coastal" : "Heartland"; });
+    O.awards = { leagues: { Empire: { mvp: null }, Pioneer: { mvp: null } } };
+    O.news = [{ season: 2026, msg: "🏅 Somebody won the Empire League MVP for Old Town 3", teamId: 3 }];
+    O.champions = [{ season: 2025, id: 7, abbr: "O7", name: "Old Town 7" }];
+    A.migrate(O);
+    ok(O.teamsV === A.TEAMS_V && O.teams[3].name === A.TEAM_DEFS[3][0] + " " + A.TEAM_DEFS[3][1] && O.teams.every(t => t.league === "American" || t.league === "National"), `clubs take the real identity of their slot (${O.teams[3].name})`);
+    ok(O.aaaTeams[3].name === "Norfolk Tides" && O.collegeTeams.every(c => c.league === "ACC" || c.league === "SEC"), "affiliates and colleges follow");
+    ok(O.awards.leagues.American && O.awards.leagues.National && !O.awards.leagues.Empire, "league keys renamed in the save");
+    ok(O.news.some(n => n.msg === "🏅 Somebody won the American League MVP for Baltimore Orioles"), `text follows (${O.news.find(n => /MVP/.test(n.msg)).msg})`);
+    ok(O.champions[0].name === "Kansas City Royals" && O.champions[0].abbr === "KC", "history entries take the new name and abbreviation");
+    const snap = JSON.stringify(O.teams.map(t => t.name)); A.migrate(O);
+    ok(JSON.stringify(O.teams.map(t => t.name)) === snap, "migrating again changes nothing");
+  },
   // Every season-length preset must produce EXACTLY the advertised game count.
   seasonLength(A) {
     section("Season-length rule");
@@ -248,6 +284,48 @@ const CHECKS = {
     });
   },
 
+  // Gold Plan: clubs stamped as eliminated bank post-elimination wins, and the non-playoff clubs
+  // draft in order of those wins, ahead of every playoff club.
+  goldPlan(A) {
+    section("Gold Plan draft order");
+    const G = A.newGame(0, { seed: 21, rules: { seasonLen: 108, goldPlan: true } });
+    simRegularSeason(A, G);
+    const out = G.teams.filter(t => t.gold && t.gold.season === G.season);
+    const field = A.rules(G).playoffTeams;
+    const inField = new Set([...A.playoffSeeds(G.teams, "American", field), ...A.playoffSeeds(G.teams, "National", field)].map(t => t.id));
+    ok(out.length >= 6 && out.length <= 30 - inField.size, `clubs were stamped as eliminated (${out.length})`);
+    ok(out.every(t => !inField.has(t.id)), "nobody stamped as eliminated made the playoffs");
+    let guard = 0;
+    while (G.phase === "playoffs" && guard++ < 200) {
+      const active = A.activeSeriesList(G.playoffs); if (!active.length) break;
+      const bestOf = A.seriesLenFor(G, G.playoffs.round);
+      active.forEach(s => { if (!s.done) A.playoffSeriesGame(G, s, bestOf); });
+      if (active.every(s => s.done)) A.buildNextRound(G);
+    }
+    A.processOffseason(G);
+    const tbl = A.goldTable(G);
+    const r1 = G.draftPicks.filter(p => p.round === 1).map(p => p.orig);
+    ok(tbl.length === 30 - inField.size, `the side table holds every non-playoff club (${tbl.length})`);
+    ok(r1.slice(0, tbl.length).join() === tbl.map(r => r.id).join(), "round one opens with the side table, in order");
+    ok(r1.slice(tbl.length).every(id => inField.has(id)), "playoff clubs pick after every non-playoff club");
+    ok(tbl.every((r, i) => i === 0 || tbl[i - 1].gold >= r.gold), "most post-elimination wins picks first");
+    ok(G.goldResult && G.goldResult.season === G.season, "the result is kept for the draft screen");
+    A.autoDraftAll(G);
+    ok(G.draftPick === G.draftPicks.length, `the draft runs headlessly to the last pick (${G.draftPick})`);
+    A.startNewSeason(G);
+    ok(G.phase === "regular" && G.teams.every(t => t.w === 0), "the season rolls over");
+
+    // the deadline variant: every club stamped once, on deadline day
+    const D = A.newGame(0, { seed: 22, rules: { seasonLen: 108, goldPlan: true, goldFrom: "deadline" } });
+    simRegularSeason(A, D);
+    const days = new Set(D.teams.map(t => t.gold && t.gold.day));
+    ok(D.teams.every(t => t.gold && t.gold.season === D.season) && days.size === 1 && [...days][0] === D.tradeDeadline,
+      `deadline variant: every club is stamped once, on deadline day (${[...days].join()})`);
+    const dt = A.goldTable(D);
+    ok(dt.every((r, i) => i === 0 || dt[i - 1].gold >= r.gold) && dt.every(r => r.gold === D.teams[r.id].w - D.teams[r.id].gold.w),
+      "and the side table is wins since the deadline, most first");
+  },
+
   // A fantasy draft must leave every club with a playable roster and lose nobody.
   fantasy(A) {
     section("Fantasy draft");
@@ -345,6 +423,378 @@ const CHECKS = {
     const G2 = A.newGame(0, { seed: 21 });
     A.setRule(G2, "mercy", 10);
     ok(A.rules(G2).mercy === 10, "non-structural rule applies immediately");
+  },
+
+  // Award voting: the vote leader IS the winner, ballots add up, and an old save
+  // (awards handed out before voting existed) gets ballots back without any trophy moving.
+  voting(A) {
+    section("Award voting");
+    const G = A.newGame(0, { seed: 31, rules: { seasonLen: 54 } });
+    simRegularSeason(A, G);
+    A.enterPlayoffs(G);
+    const KEY = { "MVP": "mvp", "Cy Young": "cy", "Rookie of the Year": "roy" };
+    ["American", "National"].forEach(lg => {
+      const L = G.awards.leagues[lg];
+      ok(L.votes && L.votes["MVP"] && L.votes["Cy Young"], `${lg}: MVP and Cy Young carry ballots`);
+      Object.keys(L.votes || {}).forEach(name => {
+        const rows = L.votes[name], win = L[KEY[name]];
+        ok(win && rows[0].id === win.id, `${lg} ${name}: top vote-getter is the listed winner (${rows[0].name}, ${rows[0].pts} pts)`);
+        const sorted = rows.every((r, i) => i === 0 || rows[i - 1].pts >= r.pts);
+        const sane = rows.length <= 6 && rows.every(r => r.pts === r.first * 5 + r.second * 3 + r.third && r.first + r.second + r.third <= A.AWARD_VOTERS);
+        const firsts = rows.reduce((s, r) => s + r.first, 0);
+        ok(sorted && sane && firsts <= A.AWARD_VOTERS, `  ballot adds up (${rows.length} rows, ${firsts} first-place votes of ${A.AWARD_VOTERS})`);
+        const p = G.players[win.id];
+        ok(p.av && p.av.some(v => v[0] === G.season && v[1] === name && v[2] === 1), `  winner's page records the vote (p.av)`);
+      });
+    });
+    // old save: no ballots, and (to prove the winner is forced, not re-decided) hand the
+    // American League MVP to the man who finished third
+    const E = G.awards.leagues.American;
+    const third = E.votes["MVP"][2] || E.votes["MVP"][1];
+    const before = {};
+    ["American", "National"].forEach(lg => { const L = G.awards.leagues[lg]; delete L.votes; before[lg] = [L.mvp && L.mvp.id, L.cy && L.cy.id, L.roy && L.roy.id]; });
+    if (third) { E.mvp = Object.assign({}, third); before.American[0] = third.id; }
+    A.migrate(G);
+    ["American", "National"].forEach(lg => {
+      const L = G.awards.leagues[lg];
+      ok(L.votes && L.votes["MVP"] && L.votes["MVP"].length > 0, `${lg}: migrate rebuilt the ballots`);
+      const same = (L.mvp && L.mvp.id) === before[lg][0] && (L.cy && L.cy.id) === before[lg][1] && (L.roy && L.roy.id) === before[lg][2];
+      ok(same, `${lg}: no award changed hands in the backfill`);
+      ok(L.votes["MVP"][0].id === before[lg][0] && L.votes["Cy Young"][0].id === before[lg][1], `${lg}: the announced winners top the rebuilt ballots`);
+    });
+    const again = JSON.stringify(G.awards);
+    A.migrate(G);
+    ok(JSON.stringify(G.awards) === again, "backfill is idempotent");
+    // edge cases
+    ok(A.ballot(G, [], 30).length === 0, "empty pool → no ballot");
+    const one = Object.values(G.players)[0];
+    ok(A.ballot(G, [[one, 5], [null, 9], [Object.values(G.players)[1], -3]], 30).length === 1, "one real candidate → one row, no crash");
+    ok(JSON.stringify(G).length > 0, "save still serializes with ballots");
+  },
+
+  // Season card: built purely from the save, for the live season and for past ones.
+  seasonCard(A) {
+    section("Season card");
+    const G = A.newGame(0, { seed: 13, rules: { seasonLen: 54 } });
+    simRegularSeason(A, G);
+    A.enterPlayoffs(G);
+    const snap = JSON.stringify(G);
+    const d = A.seasonCardData(G, G.userTeamId, G.season);
+    ok(d && d.w + d.l === 54, `live card has the club's record (${d && d.w}-${d && d.l})`);
+    ok(d && d.leaders.map(l => l.label).join(",") === "HR,AVG,W,ERA,WAR", `team leaders: ${d && d.leaders.map(l => `${l.label} ${l.val}`).join(" · ")}`);
+    ok(d && d.place >= 1 && d.extras.length > 0 && typeof d.finish === "string" && d.finish.length > 0, `finish: "${d && d.finish}" / ${d && d.extras.join(", ")}`);
+    ok(JSON.stringify(G) === snap, "building a card changes nothing in the save");
+    // live season: a player traded away / optioned / released after playing for the club
+    // still counts for it (membership = the club label in _yrTeams, as recordSeasonHistory decides)
+    {
+      const Gt = JSON.parse(snap), uid = Gt.userTeamId, other = (uid + 1) % 30;
+      const byName = n => Object.values(Gt.players).find(p => p.name === n);
+      const hrMan = byName(d.leaders.find(l => l.label === "HR").name), wMan = byName(d.leaders.find(l => l.label === "W").name);
+      // dealt at the deadline / optioned to AAA — the real moves bank the stint first (flushLevel)
+      A.flushLevel(hrMan); hrMan.teamId = other; A.flushLevel(wMan); wMan.teamId = uid + 30;
+      const avgMan = byName(d.leaders.find(l => l.label === "AVG").name);
+      if (avgMan !== hrMan) A.movePlayerToFA(Gt, avgMan);      // released (no flush on that path)
+      const dt = A.seasonCardData(Gt, uid, Gt.season);
+      ok(dt.leaders.find(l => l.label === "HR").name === hrMan.name && dt.leaders.find(l => l.label === "W").name === wMan.name
+        && dt.leaders.find(l => l.label === "AVG").name === avgMan.name,
+        "traded, demoted and released players keep their team-leader spots on the live card");
+      const sameAsHistory = (() => { const Gh = JSON.parse(JSON.stringify(Gt)); Object.values(Gh.players).forEach(p => A.recordSeasonHistory(p, Gh.season));
+        // WAR is stamped onto history rows later (doProgression), so compare the counting/rate leaders
+        const key = c => c.leaders.filter(l => l.label !== "WAR").map(l => l.label + l.name + l.val).join("|");
+        const dh = A.seasonCardData(Gh, uid, Gh.season); if (dh && key(dh) !== key(dt)) console.log("    live:", key(dt), "\n    hist:", key(dh)); return dh && key(dh) === key(dt); })();
+      ok(sameAsHistory, "live card's HR/AVG/W/ERA leaders match the card rebuilt from this season's history rows");
+    }
+    // draw it on a stand-in canvas: must not throw, must put the record on the card
+    const texts = [];
+    const ctx = new Proxy({ measureText: s => ({ width: String(s).length * 20 }), fillText: s => texts.push(String(s)),
+      createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true });
+    let err = null;
+    try { A.drawSeasonCard({ getContext: () => ctx }, d); } catch (e) { err = e.message; }
+    ok(!err && texts.includes(`${d.w}–${d.l}`) && texts.includes("POCKET GM BASEBALL"), "card draws without error", err);
+    // play the postseason out
+    let guard = 0;
+    while (G.phase === "playoffs" && guard++ < 200) {
+      const active = A.activeSeriesList(G.playoffs);
+      if (!active.length) break;
+      const bestOf = A.seriesLenFor(G, G.playoffs.round);
+      active.forEach(s => { if (!s.done) A.playoffSeriesGame(G, s, bestOf); });
+      if (active.every(s => s.done)) A.buildNextRound(G);
+    }
+    const champ = G.champion.id;
+    const dc = A.seasonCardData(G, champ, G.season);
+    ok(dc.champ && dc.finish === "World Series Champions", "champion's card says World Series Champions");
+    ok(/^Won the World Series/.test(A.playoffRunOf(G, champ)), `playoff run: "${A.playoffRunOf(G, champ)}"`);
+    const out = G.teams.find(t => A.playoffRunOf(G, t.id) == null);
+    ok(A.seasonCardData(G, out.id, G.season).finish === "Missed the playoffs", "a club outside the bracket missed the playoffs");
+    const loser = G.teams.find(t => /^Lost/.test(A.playoffRunOf(G, t.id) || ""));
+    ok(!!loser, `an eliminated club reads "${loser && A.playoffRunOf(G, loser.id)}"`);
+    // roll the year over: the card must still come out of the history rows
+    const yr = G.season;
+    Object.values(G.players).forEach(p => A.recordSeasonHistory(p, yr));
+    A.startNewSeason(G);
+    const row = G.teams[champ].history.find(h => h.season === yr);
+    ok(row && row.place >= 1 && /^Won the World Series/.test(row.post || ""), "rollover stamps place + playoff run on the history row");
+    const past = A.seasonCardData(G, champ, yr);
+    ok(past && past.champ && past.w === dc.w && past.leaders.length >= 4, `past-season card survives the rollover (${past && past.leaders.length} leaders)`);
+    // a save from before this feature: bare history row, nobody's stats on file
+    const bare = G.teams[out.id]; const br = bare.history.find(h => h.season === yr);
+    delete br.place; delete br.rs; delete br.ra; delete br.post;
+    const old = A.seasonCardData(G, out.id, yr);
+    err = null; try { A.drawSeasonCard({ getContext: () => ctx }, Object.assign({}, old, { leaders: [], honors: [] })); } catch (e) { err = e.message; }
+    ok(old && old.finish === "Missed the playoffs" && old.rs == null && !err, "old-style history row still makes a card");
+    ok(A.seasonCardData(G, champ, yr - 5) == null, "no history row → no card");
+  },
+
+  // What-if replay: a re-roll on copies. The save must be byte-identical afterwards.
+  whatIf(A) {
+    section("What-if replay");
+    const G = A.newGame(0, { seed: 17, rules: { seasonLen: 54 } });
+    simRegularSeason(A, G);
+    const uid = G.userTeamId;
+    const boxes = [];
+    G.schedule.forEach(day => (day || []).forEach(g => { if (g && g.box && (g.box.h === uid || g.box.a === uid)) boxes.push(g.box); }));
+    ok(boxes.length === 54, `every one of the user's games kept a box score (${boxes.length})`);
+    const other = G.schedule.flat().find(g => g && g.box && g.box.h !== uid && g.box.a !== uid);
+    ok(A.whatIfSetup(G, other.box) == null && A.whatIfReplay(G, other.box, {}, 5) == null, "someone else's game can't be replayed");
+    const box = boxes[boxes.length - 1];
+    const su = A.whatIfSetup(G, box);
+    ok(su && su.lineup.length === 9 && su.starter != null && su.pen.length > 0, `setup rebuilt from the box (9 bats, starter, ${su && su.pen.length} relievers)`);
+    const snap = JSON.stringify(G);
+    const r0 = A.whatIfReplay(G, box, {}, 80);
+    ok(r0 && r0.base.w + r0.base.l === 80 && r0.alt.w + r0.alt.l === 80, `80 re-rolls each way (${r0 && r0.base.w}-${r0 && r0.base.l} as played)`);
+    ok(r0.real.us === (su.home ? box.hs : box.as) && r0.real.them === (su.home ? box.as : box.hs), "the real score rides along untouched");
+    const rl = A.whatIfReplay(G, box, { lineup: su.lineup.slice().reverse() }, 40);
+    const rc = A.whatIfReplay(G, box, { closer: su.pen[su.pen.length - 1] }, 40);
+    const rh = A.whatIfReplay(G, box, { hook: "quick" }, 40);
+    ok(rl && rc && rh, "lineup, closer and leash changes all replay");
+    // the change must actually reach the engine. Real arms are too close together for a
+    // stable assertion, so on a throwaway COPY of the save make one arm hopeless, then
+    // unhittable, and start him both ways.
+    const t0 = Date.now();
+    A.whatIfReplay(G, box, { starter: su.starters[0] }, 500);
+    const ms = Date.now() - t0;
+    ok(ms < 4000, `a 500-replay what-if (1,000 games) takes ${ms} ms`);
+    const G2 = JSON.parse(snap), arm = G2.players[su.starters[0]];
+    Object.assign(arm, { stu: 20, ctl: 20, stm: 99 });
+    const rw = A.whatIfReplay(G2, box, { starter: arm.id }, 300);
+    Object.assign(arm, { stu: 99, ctl: 99, stm: 99 });
+    const rb = A.whatIfReplay(G2, box, { starter: arm.id }, 300);
+    ok(rw.alt.pa > rb.alt.pa + 1 && rw.alt.p < rb.alt.p, `the chosen starter really pitches: a hopeless arm allows ${rw.alt.pa.toFixed(2)} (wins ${Math.round(rw.alt.p * 100)}%), an unhittable one ${rb.alt.pa.toFixed(2)} (wins ${Math.round(rb.alt.p * 100)}%)`);
+    ok(JSON.stringify(G) === snap, "save is byte-identical after every replay (stats, fatigue, standings, injuries)");
+    // players who changed clubs since the game: each stays on the side he played for, and
+    // nobody is cloned onto both copies (a shared `players` dict keeps only one clone)
+    const G3 = JSON.parse(snap), oppSide = su.home ? "a" : "h";
+    const oppStarter = (oppSide === "h" ? box.hp : box.ap)[0][0];
+    const ourRelief = (su.home ? box.hp : box.ap).slice(1).map(l => l[0]).find(id => G3.players[id]);
+    const ourBat = su.lineup[0];
+    G3.players[oppStarter].teamId = uid;                       // their starter, since traded to us
+    if (ourRelief != null) G3.players[ourRelief].teamId = su.opp;   // our reliever, since traded to them
+    G3.players[ourBat].teamId = su.opp;                        // our leadoff man, likewise
+    const su3 = A.whatIfSetup(G3, box);
+    ok(su3 && su3.starters.indexOf(oppStarter) < 0 && su3.pen.indexOf(oppStarter) < 0, "the opponent's starter in that game isn't offered to the user (since traded over)");
+    const pk = A.whatIfReplay(G3, box, { starter: oppStarter, _sides: true });
+    const disjoint = s => { const h = new Set(s.hs.players.map(p => p.id)); return s.as.players.every(p => !h.has(p.id)); };
+    const usS = s => (su.home ? s.hs : s.as), themS = s => (su.home ? s.as : s.hs);
+    ok(disjoint(pk.base) && disjoint(pk.alt), "no player sits on both clubs' copies");
+    ok(themS(pk.alt).team.rotation[0] === oppStarter && usS(pk.alt).team.rotation[0] !== oppStarter, "forcing their starter onto our side is refused — he starts only for them");
+    ok(usS(pk.base).team.lineup.indexOf(ourBat) >= 0 && themS(pk.base).team.lineup.indexOf(ourBat) < 0, "our box hitter, since traded away, still bats for us");
+    const r3 = A.whatIfReplay(G3, box, { starter: su3.starters[0] }, 20);
+    ok(r3 && r3.base.w + r3.base.l === 20, "replay still runs after the cross-club moves");
+    // a player from the box who has since left the save must not break it
+    const gone = su.lineup[3]; const keep = G.players[gone]; delete G.players[gone];
+    let err = null, rg = null;
+    try { rg = A.whatIfReplay(G, box, {}, 10); } catch (e) { err = e.message; }
+    G.players[gone] = keep;
+    ok(!err && rg && rg.base.w + rg.base.l === 10, "a departed player is backfilled, not a crash", err);
+  },
+
+  // League rule vote: an offseason ballot opens, AI clubs vote their interest, a pass is
+  // staged into pendingRules and goes live only when the next season starts.
+  ruleVote(A) {
+    section("League rule vote");
+    const playOut = G => { simRegularSeason(A, G); A.enterPlayoffs(G); let guard = 0;
+      while (G.phase === "playoffs" && guard++ < 200) { const act = A.activeSeriesList(G.playoffs); if (!act.length) break;
+        const bo = A.seriesLenFor(G, G.playoffs.round); act.forEach(s => { if (!s.done) A.playoffSeriesGame(G, s, bo); });
+        if (act.every(s => s.done)) A.buildNextRound(G); } return G; };
+    const G = A.newGame(0, { seed: 41, rules: { seasonLen: 54 }, ruleVotes: true });
+    ok(G.ruleVotes === true && Array.isArray(G.voteHistory), "a new career (UI passes ruleVotes) has votes on");
+    ok(!A.newGame(0, { seed: 41, rules: { seasonLen: 54 } }).ruleVotes, "engine default for other callers stays off");
+    ok(!G.ruleVote, "no ballot during the season");
+    playOut(G);
+    const V = G.ruleVote;
+    ok(G.phase === "offseason" && V && V.items.length >= 1, `the offseason opens a ballot: ${V ? V.items.map(i => i.k + " " + i.from + "→" + i.to).join(", ") : "none"}`);
+    ok(V.items.every(it => it.from === A.ruleValue(G, it.k) && it.to !== it.from && Object.prototype.hasOwnProperty.call(A.RULES_DEFAULT, it.k)), "every proposal changes a real rule");
+    // force item 0 to pass (and item 1, if any, to fail) through the ballot's own lean
+    const d0 = A.RULE_BALLOT.find(b => b.k === V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
+    const d1 = V.items[1] && A.RULE_BALLOT.find(b => b.k === V.items[1].k), l1 = d1 && d1.lean; if (d1) d1.lean = () => -5;
+    A.castRuleVote(G, 0, true);
+    const k0 = V.items[0].k, before = A.rules(G)[k0];
+    const r = A.resolveRuleVote(G);
+    d0.lean = l0; if (d1) d1.lean = l1;
+    const it0 = r.items[0];
+    ok(it0.yes + it0.no + it0.abst === 30 && it0.need === 20 && Object.keys(it0.votes).length === 30, `30 clubs vote, 20 needed (${it0.yes}–${it0.no})`);
+    ok(it0.votes[G.userTeamId] === 1, "the user's yes is in the roll call");
+    ok(it0.passed && G.pendingRules && G.pendingRules[k0] === it0.to, `a passed rule is staged (${k0} → ${it0.to})`);
+    ok(A.rules(G)[k0] === before, "…but not live yet");
+    if (d1) ok(!r.items[1].passed && !(G.pendingRules && r.items[1].k in G.pendingRules), "a failed proposal stages nothing");
+    ok(G.news.some(n => /Rule vote/.test(n.msg)), "the result hits the news");
+    ok(!G.ruleVote && G.voteHistory.length === 1, "the ballot closes into the history");
+    ok(A.openRuleVote(G) == null, "only one ballot per offseason");
+    A.startNewSeason(G);
+    ok(A.rules(G)[k0] === it0.to, `the passed rule is live next season (${k0} = ${A.rules(G)[k0]})`);
+    ok(JSON.stringify(G).length > 0, "save serializes with a vote history");
+
+    // AI clubs vote their own interest: a luxury tax is backed by the small budgets
+    const G2 = playOut(A.newGame(3, { seed: 43, rules: { seasonLen: 54 }, ruleVotes: true }));
+    G2.ruleVote = { season: G2.season, items: [{ k: "capMode", from: "none", to: "soft", title: "Luxury tax", user: null }] };
+    const r2 = A.resolveRuleVote(G2).items[0];
+    const avg = v => { const ids = Object.keys(r2.votes).filter(id => r2.votes[id] === v); return ids.reduce((s, id) => s + G2.teams[id].budget, 0) / Math.max(1, ids.length); };
+    ok(r2.yes > 0 && r2.no > 0, `the clubs split on a luxury tax (${r2.yes}–${r2.no})`);
+    ok(avg(1) < avg(0), `yes votes come from smaller budgets ($${avg(1).toFixed(0)}M vs $${avg(0).toFixed(0)}M)`);
+    // an old save that predates votes: off (null) until the user chooses
+    const old = JSON.parse(JSON.stringify(A.newGame(0, { seed: 45, rules: { seasonLen: 54 } })));
+    ["ruleVotes", "ruleVote", "voteHistory"].forEach(k => Reflect.deleteProperty(old, k));
+    A.migrate(old);
+    ok(old.ruleVotes === null && Array.isArray(old.voteHistory), "an existing save migrates with votes off (null = never chosen)");
+    playOut(old);
+    ok(old.phase === "offseason" && !old.ruleVote, "…and gets no ballot");
+  },
+
+  // Lobbying: pushes sway the clubs, a campaign puts your rule on the next ballot, both cost.
+  ruleLobby(A) {
+    section("Rule lobbying & campaigns");
+    const playOut = G => { simRegularSeason(A, G); A.enterPlayoffs(G); let guard = 0;
+      while (G.phase === "playoffs" && guard++ < 200) { const act = A.activeSeriesList(G.playoffs); if (!act.length) break;
+        const bo = A.seriesLenFor(G, G.playoffs.round); act.forEach(s => { if (!s.done) A.playoffSeriesGame(G, s, bo); });
+        if (act.every(s => s.done)) A.buildNextRound(G); } return G; };
+    const G = A.newGame(0, { seed: 51, rules: { seasonLen: 54 }, ruleVotes: true });
+    ok(A.voteInfluence(G) === 3, "a new career starts with 3 influence");
+    const rows = A.voteOfficeRows(G);
+    ok(rows.length >= 8 && rows.every(r => r.status === "ok" && r.n === 29 && r.need === 20), `the League office lists ${rows.length} rules, each with a forecast`);
+    ok(rows.every(r => r.lean >= 0 && r.lean <= r.n), "support forecasts are club counts");
+    const k = rows[0].k, k2 = rows[1].k;
+    ok(A.startCampaign(G, k, "inf") === null && A.voteInfluence(G) === 1, "pushing a rule costs 2 influence");
+    ok(A.startCampaign(G, k2, "inf") !== null, "only one campaign at a time");
+    A.withdrawCampaign(G);
+    ok(!G.voteCampaign && A.voteInfluence(G) === 3, "withdrawing refunds it");
+    ok(A.startCampaign(G, "nope", "inf") !== null, "an unknown rule is refused");
+    A.startCampaign(G, k, "inf");
+    playOut(G);
+    const V = G.ruleVote;
+    ok(V && V.items[0].k === k && V.items[0].mine === true && V.items[0].user === true, `the pushed rule (${k}) goes first on the ballot, with your yes`);
+    ok(!G.voteCampaign, "the campaign is spent once the ballot opens");
+    ok(A.voteInfluence(G) >= 3, `influence is topped up for the offseason (${A.voteInfluence(G)})`);
+    ok(A.voteOfficeRows(G).find(r => r.k === k).status === "recent" || A.voteOfficeRows(G).find(r => r.k === k).status === "ok", "the office still lists it");
+    // lobbying: four pushes toward yes beat the same ballot with none
+    const tally = (g, j) => A.resolveRuleVote(g).items[j];
+    const base = tally(JSON.parse(JSON.stringify(G)), 1 < V.items.length ? 1 : 0);
+    const j = 1 < V.items.length ? 1 : 0;
+    G.voteInf = 10;
+    let e = null; for (let i = 0; i < 4; i++) e = e || A.lobbyBallot(G, j, 1, "inf");
+    ok(!e && G.ruleVote.items[j].lobby.n === 4 && A.voteInfluence(G) === 6, "four pushes cost four influence");
+    ok(A.lobbyBallot(G, j, 1, "inf") !== null, "no more than four pushes per item");
+    ok(A.lobbyBallot(G, j, -1, "inf") !== null, "can't lobby both ways");
+    const pushed = tally(JSON.parse(JSON.stringify(G)), j);
+    ok(pushed.yes > base.yes, `lobbying moves votes (${base.yes} → ${pushed.yes} yes)`);
+    ok(pushed.lobby && pushed.lobby.n === 4 && pushed.lobby.dir === 1, "the result remembers the lobbying");
+    // against
+    const G2 = playOut(A.newGame(2, { seed: 52, rules: { seasonLen: 54 }, ruleVotes: true }));
+    const base2 = tally(JSON.parse(JSON.stringify(G2)), 0);
+    G2.voteInf = 10; for (let i = 0; i < 4; i++) A.lobbyBallot(G2, 0, -1, "inf");
+    ok(tally(G2, 0).yes < base2.yes || base2.yes === 0, `lobbying against moves votes the other way (${base2.yes} → ${G2.voteHistory[G2.voteHistory.length - 1].items[0].yes})`);
+    // money: costs budget, refused without room
+    const G3 = playOut(A.newGame(1, { seed: 53, rules: { seasonLen: 54 }, ruleVotes: true }));
+    const t = G3.teams[G3.userTeamId]; t.budget += 100;
+    const b0 = t.budget; ok(A.lobbyBallot(G3, 0, 1, "cash") === null && Math.abs(b0 - t.budget - A.voteCashPrice(G3)) < 1e-6, `a push can be bought with money (${A.voteCashPrice(G3)}M off the budget)`);
+    t.budget = 0; ok(A.lobbyBallot(G3, 0, 1, "cash") !== null, "no money, no push");
+    // a campaign refunds when the rule can't go on that ballot
+    const G4 = A.newGame(0, { seed: 54, rules: { seasonLen: 54 }, ruleVotes: true });
+    A.startCampaign(G4, k, "inf"); G4.pendingRules = { [k]: "x" };
+    playOut(G4);
+    ok(!G4.voteCampaign && A.voteInfluence(G4) >= 3 && !(G4.ruleVote && G4.ruleVote.items.some(i => i.mine)), "a pushed rule that can't be proposed is refunded");
+    // revenue sharing: budgets move toward the average, the pool is conserved
+    const RS = A.newGame(0, { seed: 55, rules: { seasonLen: 54 } }), bs = g => (g => g.teams.filter(t => t.budget != null))(g).map(t => t.budget), mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+    const sdv = a => { const m = mean(a); return Math.sqrt(mean(a.map(x => (x - m) * (x - m)))); };
+    const rb0 = bs(RS), rsd0 = sdv(rb0), rm0 = mean(rb0);
+    RS.rules.revShare = 0.2; A.applyRevShare(RS);
+    const rb1 = bs(RS);
+    ok(sdv(rb1) < rsd0 * 0.9 && Math.abs(mean(rb1) - rm0) < 0.5, `revenue sharing narrows the budget gap and keeps the pool (spread ${rsd0.toFixed(1)} → ${sdv(rb1).toFixed(1)})`);
+    RS.rules.revShare = 0; const rb2 = bs(RS); A.applyRevShare(RS); ok(JSON.stringify(bs(RS)) === JSON.stringify(rb2), "…and does nothing when it's off");
+    ok(JSON.stringify(G).length > 0, "save serializes with lobbying state");
+  },
+
+  // Expansion (30 → 32, realigned into four divisions of four) and the id-layout move it needed.
+  expansion(A) {
+    section("League expansion & the id layout");
+    const playOut = G => { simRegularSeason(A, G); if (G.phase === "regular") A.enterPlayoffs(G); let guard = 0;
+      while (G.phase === "playoffs" && guard++ < 200) { const act = A.activeSeriesList(G.playoffs); if (!act.length) break;
+        const bo = A.seriesLenFor(G, G.playoffs.round); act.forEach(s => { if (!s.done) A.playoffSeriesGame(G, s, bo); });
+        if (act.every(s => s.done)) A.buildNextRound(G); } return G; };
+    // 1) an old save (MLB 0..29 / AAA 30..59 / college 60..83) moves into the new bands once
+    const O = playOut(A.newGame(2, { seed: 81, rules: { seasonLen: 54 } }));
+    ok(O.idLayout === 2 && O.aaaTeams.every(t => t.id === 40 + t.parent) && O.collegeTeams.every((t, i) => t.id === 80 + i), "a new league uses layout 2 (AAA 40+, college 80+)");
+    const ids0 = Object.values(O.players).map(p => p.id);
+    const orgOf = t => t == null ? null : t >= 80 ? "C" + t : t >= 40 ? t - 40 : t;   // migrate may re-sort a club between its MLB and AAA rosters
+    const view = g => JSON.stringify({ p: ids0.map(id => g.players[id] ? orgOf(g.players[id].teamId) : "gone"), s: g.aaaSchedule.flat().map(x => [x.home, x.away]).slice(0, 50), c: g.aaaPlayoffs && g.aaaPlayoffs.champion, cc: g.collegeChampions, ac: g.aaaChampions });
+    const before = view(O);
+    const old = JSON.parse(JSON.stringify(O));
+    const D = id => (typeof id !== "number" || id < 40) ? id : id >= 80 ? id - 20 : id - 10;
+    Object.values(old.players).forEach(p => { if (p.teamId != null) p.teamId = D(p.teamId); });
+    old.aaaTeams.forEach(t => { t.id = D(t.id); }); old.collegeTeams.forEach(t => { t.id = D(t.id); });
+    [old.aaaSchedule, old.collegeSchedule].forEach(s => (s || []).forEach(d => d.forEach(g => { g.home = D(g.home); g.away = D(g.away); })));
+    ["aaaChampions", "collegeChampions", "baCupChampions"].forEach(k => (old[k] || []).forEach(c => { c.id = D(c.id); }));
+    if (old.aaaPlayoffs) { old.aaaPlayoffs.champion = D(old.aaaPlayoffs.champion); Object.keys(old.aaaPlayoffs.seeded || {}).forEach(l => { old.aaaPlayoffs.seeded[l] = old.aaaPlayoffs.seeded[l].map(D); }); }
+    Reflect.deleteProperty(old, "idLayout");
+    ok(Object.values(old.players).some(p => p.teamId >= 30 && p.teamId < 60), "the test save really is in the old layout");
+    A.migrate(old);
+    const after = view(old);
+    { const B = JSON.parse(before), Af = JSON.parse(after), diffs = [];
+      B.p.forEach((v, i) => { if (v !== Af.p[i]) diffs.push(ids0[i] + ":" + v + "→" + Af.p[i]); });
+      ok(old.idLayout === 2 && after === before, "migrate moves every AAA/college id into the new bands: every player stays in his organisation", `players ${diffs.length} ${diffs.slice(0, 6).join(" ")} · sched ${JSON.stringify(B.s) === JSON.stringify(Af.s)} · champ ${B.c}/${Af.c} · cc ${JSON.stringify(B.cc) === JSON.stringify(Af.cc)} · ac ${JSON.stringify(B.ac) === JSON.stringify(Af.ac)}`); }
+    const lvl = Object.values(old.players).filter(p => p.teamId != null).map(p => A.levelOf(p.teamId));
+    ok(lvl.filter(l => l === "AAA").length > 300 && lvl.filter(l => l === "COL").length > 300, `players land at the right level (${lvl.filter(l => l === "MLB").length} MLB, ${lvl.filter(l => l === "AAA").length} AAA, ${lvl.filter(l => l === "COL").length} college)`);
+    const snap = g => JSON.stringify(ids0.map(id => g.players[id] ? g.players[id].teamId : "gone").concat(g.aaaTeams.map(t => t.id), g.collegeTeams.map(t => t.id)));
+    const once = snap(old); A.migrate(old); ok(snap(old) === once, "…and only once (a second migrate moves nothing)");
+    let merr = null; try { A.processOffseason(old); A.autoDraftAll(old); A.startNewSeason(old); simRegularSeason(A, old); } catch (e) { merr = e; }
+    ok(!merr, "a migrated save plays an offseason and a full season", merr && merr.stack);
+
+    // 2) the expansion itself
+    const G = A.newGame(4, { seed: 82, rules: { seasonLen: 54 }, ruleVotes: true });
+    const row = A.voteOfficeRows(G).find(r => r.k === "leagueSize");
+    ok(row && row.from === 30 && row.to === 32, `the League office offers expansion (${row ? row.title : "missing"})`);
+    playOut(G);
+    G.ruleVote = { season: G.season, items: [{ k: "leagueSize", from: 30, to: 32, title: "Expand", user: true }] };
+    const d = A.RULE_BALLOT.find(b => b.k === "leagueSize"), l = d.lean; d.lean = () => 5; A.resolveRuleVote(G); d.lean = l;
+    ok(G.pendingRules && G.pendingRules.leagueSize === 32 && G.teams.length === 30, "a passed vote is staged; still 30 clubs");
+    A.processOffseason(G); A.autoDraftAll(G);
+    const orgBefore = {}; G.teams.forEach(t => { orgBefore[t.id] = Object.values(G.players).filter(p => p.teamId === t.id || p.teamId === 40 + t.id).map(p => p.id); });
+    let err = null; try { A.startNewSeason(G); } catch (e) { err = e; }
+    ok(!err && G.teams.length === 32 && G.aaaTeams.length === 32, `32 clubs and 32 AAA affiliates (${G.teams.slice(30).map(t => t.name + " / " + t.league + " " + t.division).join(", ")})`, err && err.stack);
+    const nw = G.teams.slice(30);
+    ok(nw[0].league !== nw[1].league && G.aaaTeams[30].id === 70 && G.aaaTeams[31].id === 71, "one new club per league, AAA ids 70 and 71");
+    const lgs = [...new Set(G.teams.map(t => t.league))];
+    const shape = lgs.map(lg => { const ds = {}; G.teams.filter(t => t.league === lg).forEach(t => { ds[t.division] = (ds[t.division] || 0) + 1; }); return Object.values(ds); });
+    ok(shape.every(s => s.length === 4 && s.every(n => n === 4)), `both leagues realigned into four divisions of four (${shape.map(s => s.join("/")).join(" · ")})`);
+    ok(G.aaaTeams.every(a => a.division === G.teams[a.parent].division), "AAA affiliates follow their parents into the new divisions");
+    const lost = G.teams.slice(0, 30).map(t => orgBefore[t.id].filter(pid => G.players[pid] && (G.players[pid].teamId === 30 || G.players[pid].teamId === 31 || G.players[pid].teamId === 70 || G.players[pid].teamId === 71)).length);
+    ok(lost.every(n => n <= 1) && lost.reduce((s, n) => s + n, 0) >= 24, `the expansion draft took ${lost.reduce((s, n) => s + n, 0)} players, never two from one club`);
+    nw.forEach(t => { const mlb = Object.values(G.players).filter(p => p.teamId === t.id), aaa = Object.values(G.players).filter(p => p.teamId === 40 + t.id);
+      ok(mlb.length >= 25 && mlb.filter(p => p.isP).length >= 11 && aaa.length >= 20, `${t.abbr}: a full MLB roster (${mlb.length}) and AAA roster (${aaa.length})`);
+      ok((t.lineup || []).length === 9 && (t.rotation || []).length >= 4, `${t.abbr}: a lineup and a rotation`); });
+    const core = id => { const ps = Object.values(G.players).filter(p => p.teamId === id); const h = ps.filter(p => !p.isP).map(p => p.ovr).sort((a, b) => b - a).slice(0, 9), sp = ps.filter(p => p.isP).map(p => p.ovr).sort((a, b) => b - a).slice(0, 8); const m = a => a.reduce((s, x) => s + x, 0) / a.length; return [m(h), m(sp)]; };
+    const lgc = G.teams.slice(0, 30).map(t => core(t.id)), med = i => lgc.map(x => x[i]).sort((a, b) => a - b)[15];
+    const mn = i => Math.min(...lgc.map(x => x[i]));
+    ok(nw.every(t => { const c = core(t.id); return c[0] + c[1] < med(0) + med(1) && c[0] > mn(0) - 3 && c[1] > mn(1) - 3; }), `the new clubs start below the league's median (hitting + pitching) but not off the bottom (core ${nw.map(t => core(t.id).map(x => x.toFixed(1)).join("/")).join(", ")}; median ${med(0).toFixed(1)}/${med(1).toFixed(1)}, floor ${mn(0).toFixed(1)}/${mn(1).toFixed(1)})`);
+    const gp = G.teams.map(t => A.countScheduledGames(G.schedule, t.id)), agp = G.aaaTeams.map(t => A.countScheduledGames(G.aaaSchedule, t.id));
+    ok(gp.every(n => n === 54) && agp.every(n => n === 54), `every MLB and AAA club has 54 games (${Math.min(...gp)}–${Math.max(...gp)}, AAA ${Math.min(...agp)}–${Math.max(...agp)})`);
+    ok(G.teams.every(t => t.rivalId != null && G.teams[t.rivalId] && G.teams[t.rivalId].division === t.division), "rivalries re-paired inside the new divisions");
+    let err2 = null; try { playOut(G); } catch (e) { err2 = e; }
+    ok(!err2 && G.phase === "offseason" && nw.every(t => t.w + t.l === 54), `a 32-club season plays through (${nw.map(t => t.abbr + " " + t.w + "-" + t.l).join(", ")})`, err2 && err2.stack);
+    let err3 = null; try { A.processOffseason(G); A.autoDraftAll(G); A.startNewSeason(G); } catch (e) { err3 = e; }
+    ok(!err3 && G.teams.length === 32 && G.phase === "regular", "the next rollover keeps 32 clubs", err3 && err3.stack);
+    const back = JSON.parse(JSON.stringify(G)); A.migrate(back);
+    ok(back.teams.length === 32 && back.aaaTeams.length === 32 && back.idLayout === 2, "a 32-club save round-trips");
+    ok(!A.voteOfficeRows(G).some(r => r.k === "leagueSize"), "no expansion past 32 clubs");
   },
 };
 
