@@ -1,64 +1,59 @@
-# Football — handoff (Nov 16 2026)
+# Football — handoff (Nov 27 2026)
 
-Everything up to commit `425cd29` on `main` is pushed and live at localhost:8150/football/
-(`node build.js` from the repo root, then restart launch config `pocket-gm-hub`; Kyle plays his
-real save in Safari on that port, so batch rebuilds). `node football/tools/simtest.js` = 112 checks,
-all passing. Read `football/CLAUDE.md` first for the file map and the easy-to-break list.
+Read `football/CLAUDE.md` first for the file map and the easy-to-break list. Kyle plays a real save
+on the local hub port, so batch rebuilds and never touch saves.
 
-## Done Nov 16 (second session) — NOT committed yet
+## Where things stand
 
-1. **Rookie contracts** — world gen gives drafted players still on their first team the rest of a
-   4-year deal (`buildProRoster`); undrafted rookies who fill a roster sign for 3 years
-   (`fillProRosters`); `fixRookieDeals` in `migrate` repairs old saves once (`G.rcFix`).
-   In-game draft picks were already on 4 years — the 1-year deals all came from world gen.
-2. **Sacramento State in the playoff** — the cause was prestige drift, not the poll: prestige
-   had no anchor and "expected wins" ignored the schedule, so over 20–25 years small-conference
-   schools reached the 80s–90s (SAC 54→86, TOL 62→95) and mid-table SEC/B1G schools fell to the
-   40s. Now `finishCollegeSeason` judges a record against the prestige of the teams played and
-   pulls each program toward its historical level `t.pr0` (`basePrestige`; 10%/yr of the gap,
-   3% for the user's team). `fixPrestige` in `migrate` pulls every non-user program halfway back
-   once (`G.prFix`). `audit.js` prints prestige drift; 25 years now leaves 1 program ≥12 off.
-   The poll formula (`rankCollege`) and the auto-bid rule were left alone.
-3. **Championship rings** — `ringsOf(G, p)` (04-awards.js) derives them from `G.hist` × `p.hist`;
-   pros who never played that year get `p.rg`. `ChampRing` draws them in the `PlayerPage` header.
-   Soccer got the same idea as winner's medals (`playerHonours`); baseball and hockey already
-   showed rings.
-4. **Career page on the hub menu** — `site/career.js` (`PGMCareer`) + "Your career" panel in
-   `site/index.html`. Reads saves one at a time on a button press and caches the result in
-   localStorage `pgmhub_career` (keyed by each save's last-saved time).
+Everything is committed on `main`. The Nov 17–23 work and the Nov 27 fixes were committed locally
+and **wait for Kyle's OK before the first push** (a push publishes the public GitHub Pages site; the
+repo is public too). Check `git log origin/main..HEAD` — if it is empty, they have been pushed.
 
-5. **Too many good pro QBs** (Kyle, Nov 17) — every position inflated, QBs most visibly: by year 8,
-   30 of 32 starting QBs were 85+ with ~60 backups at 80+. Cause: `toProScale` turned a college 92
-   into an 84 rookie and gave nearly every draft pick a 91 ceiling. New conversion (`PRO_SCALE`),
-   age 26–27 growth, wider world-gen QB starters, and a one-time `rerateProLeague` for old saves.
-   20-year sims (3 seeds): 5–16 starting QBs at 85+, 6–17 below 80, starters 82–85 throughout.
+- The earlier "Done Nov 16, not committed" list was stale: its items 1, 2, 5 and football's half of
+  3 went out in `a4a3216` (Nov 18). Items 4, 6 and soccer's half of 3 were committed Nov 27.
+- Also committed Nov 27, built Nov 17–23 and never listed here: league rule votes with lobbying and
+  the League office (all four games), real clubs and league names (all four), real soccer league
+  formats, expansion (baseball, hockey, pro football), the Gold Plan draft (hockey, baseball) and
+  `lab/`. The games were built together in one file each, so there is one commit per game.
 
-6. **Idea 38 — football's features carried to the other games** (Nov 17). Soccer: award voting
-   (ballots now decide Player of the Season / Young Player / Ballon d'Or), compare two players,
-   season card, what-if. Baseball: voting, compare from the player modal, season card, what-if.
-   Hockey (already had voting + compare): career totals in compare, season card, what-if. Each
-   game's CLAUDE.md describes its version. Soccer and baseball what-if are labelled re-rolls (their
-   sims can't rewind); hockey replays the exact night for games played since the page loaded.
-   Browser-checked in a build: every new panel renders, what-if leaves standings untouched.
-   Also fixed in `theme/pgm-theme.css`: hockey's `<body>` carries `bg-[#0b1220]`, so the panel
-   blur rule landed on body and every fixed modal was laid out against the whole page (content
-   off-screen on long pages). The rule now skips `body`.
+Checks on Nov 27: football 184/184, soccer 235/235, baseball 201/201, hockey 1771/1771,
+`node build.js` clean. **Soccer's harness takes about 24 minutes**; run it in the background.
+Hockey takes about 9, baseball 2–3, football under 1.
+
+## Fixed Nov 27
+
+- AI pro rosters could reach 61–62 (the position trim allows up to 66 in total). `trimToLimit`
+  holds them to `PRO_ROSTER_MAX` = 60. 20-year audits flagged it in 6 of 8 runs before, 0 of 8 after.
+  Harness: `rosterLimit`.
+- Contract talks closed itself on a signing. The window now lives in `App` (`ui.openTalks`).
+- Selection night told every pro playoff team it had a week off; only the top seed does.
+- After accepting a new conference the header showed last season's record under the new name.
+- Dark club colours barely tinted the other three games' headers (`theme/pgm-theme.js` lifts them).
+- Two flaky baseball expansion checks (test thresholds and counting, not the engine).
+
+## Clicked through in a browser (Nov 27)
+
+Accepting a deadline offer, hiring a coordinator, order reveal, contract talks (re-sign and free
+agent), franchise tag, trade-down on the clock, being fired (then taking a college job), realignment
+invitation, selection show (Selection Sunday and pro selection night). Chance events (firing,
+invitation) were set up with engine calls on a throwaway save, then played through the real buttons.
 
 ## Still open
 
-Nothing from Kyle's list. Ideas: the football-only extras that weren't ported (Heisman-style
-ceremony, weekly award race, season-wide luck Monte Carlo) could follow.
-
-## Known loose ends
-
-- `audit.js` sometimes flags one "oversized roster" pro team (>60) and 1–2 genuine A→B→A returns.
-- In the contract-talks modal, a successful signing closes the modal (the row unmounts) so only
-  the toast confirms it.
-- Dark club colours give only a faint tint in the other three games' themed header
-  (`theme/pgm-theme.js` could lighten them).
-- Not clicked through in a browser (headless only): accepting a deadline offer, being fired,
-  realignment invitation, hiring a coordinator, trade-down on the clock, selection show, order
-  reveal, franchise tag.
+- The position trim in `fillProRosters` adds its +6 "rookie" bonus to `draft.y === G.year`, but it
+  runs before `G.year++`, so it protects second-year players; this offseason's picks carry
+  `G.year + 1`. In one test offseason 17 of 224 new picks were cut. Changing it moves balance: run
+  `audit.js` before and after.
+- `audit.js` still flags one-year A→B→A hops (4–13 pro per 20 years, sometimes 1 college). Earlier
+  notes read these as genuine returns; the count is higher than the 1–2 noted then and has not been
+  traced.
+- A player page shows an expiring contract as "× 0 yr".
 - iOS app not rebuilt since football was added (`node build.js --ios`, then the Xcode build in the
   hub CLAUDE.md).
-- Other three games got the look only (`theme/`), no new features.
+- Remote branch `claude/game-content-review-lt2s7e` is 2 ahead, 318 behind. Its "Data & storage"
+  menu panel is **not** on `main`. Ask Kyle before deleting it.
+
+## Ideas, not built
+
+The football-only extras that weren't carried to the other games: a Heisman-style award ceremony, a
+weekly award race, and a season-wide luck Monte Carlo.

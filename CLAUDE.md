@@ -19,16 +19,21 @@ touching that game.
 
 ## Update the games together
 
-Kyle's rule (Oct 2026): **when a feature, fix or idea lands in one game, carry it to the other
-two wherever it translates.** The three games share a skeleton — single-file React, `G` state,
-save slots, a season loop, draft/FA/trades, awards, history — so most systems have an analogue:
+Kyle's rule (Oct 2026): **a feature change goes to every game that has that feature, in the same
+change**, and a new idea is carried to the other games wherever it translates. The games share a
+skeleton — single-file React, `G` state, save slots, a season loop, draft/FA/trades, awards,
+history — so most systems have an analogue:
 
-- Do it in all three in the same piece of work, adapted to each sport (a soccer transfer window
+- Do it in every one in the same piece of work, adapted to each sport (a soccer transfer window
   is a hockey trade deadline; a baseball rotation is a hockey goalie tandem).
 - If it genuinely doesn't fit a game, say so in the commit message rather than skipping silently.
 - Prefer the same names, UI placement and wording across games, so they feel like one app.
+- Football-only screens (contract talks, selection show, realignment) have no twin; a fix there stays there.
 - Run every game's harness before committing: `node soccer/tools/simtest.js`,
   `node baseball/tools/simtest.js`, `node hockey/tools/simtest.js`, `node football/tools/simtest.js`.
+  Soccer takes about 24 minutes and hockey about 9, longer than a foreground command allows: run them
+  in the background (all four can run at once). Seasons use unseeded randomness in places, so before
+  trusting a lone failure, rerun that one check (`node <game>/tools/simtest.js <check>`) several times.
 
 ## Build
 
@@ -52,7 +57,8 @@ Football's look is the house style. Soccer, baseball and hockey get it from `the
 + `theme/pgm-theme.js`, which `build.js` inlines into their `index.html` at build time (football
 already has it natively). The games' sources are untouched: the stylesheet restyles their existing
 Tailwind classes (`[class~="bg-[#101a30]"]` etc.), and the script sets `data-game` and lifts the
-club colour out of each game's header into `--team`. If a game changes its header/nav markup or
+club colour out of each game's header into `--team` (dark colours are brightened to a floor so the tint
+shows; black ones keep the accent). If a game changes its header/nav markup or
 its hex colours, update the selectors there. It only shows in a build (`dist/`), not when a game's
 `index.html` is opened on its own.
 Never let a theme rule put `filter`/`backdrop-filter`/`transform` on `body` (hockey's body has
@@ -75,7 +81,7 @@ own). Swipe-back is on, so an edge swipe returns to the menu.
 
 ## Saves: one origin, keys must not collide
 
-All three games share localStorage and IndexedDB (one domain on the web, one file:// origin in the
+All four games share localStorage and IndexedDB (one domain on the web, one file:// origin in the
 app). Their keys don't collide:
 
 | Game | localStorage | IndexedDB (store `saves`) |
@@ -108,6 +114,10 @@ de-duplicated by its `at` timestamp).
   a hockey career and a baseball franchise both came across and loaded.
 
 Web saves on the Vercel domain need nothing — the URL and keys didn't change.
+
+**Testing in a browser:** use `http://127.0.0.1:8150/`, not `localhost`. It is a separate origin with
+its own storage, so test careers can't touch real saves. Loading an old save runs one-way `migrate`
+repairs (real club names, baseball's team-id layout), so back saves up before a release that adds one.
 
 ## Service workers
 

@@ -29,7 +29,7 @@ filename order (the game still ships as one file like the other Pocket GM games)
 ## Test
 
 ```bash
-node tools/simtest.js        # 112 engine checks (assembles first)
+node tools/simtest.js        # 184 engine checks (assembles first)
 node tools/audit.js 10       # long sim; prints per-year numbers + FLAGS to eyeball
 ```
 
@@ -38,6 +38,10 @@ pro rosters shrinking, prestige pinning at 99, RB-only Heismans.
 
 ## Things that are easy to break
 
+- A window opened from a table row must not be owned by the row: signing, tagging or releasing removes the row. Contract talks are held by `App` (`ui.openTalks`), rendered before the page stack so a player page opens on top.
+- AI pro clubs are held to `PRO_ROSTER_MAX` (60) by `trimToLimit` after the per-position trim; anything new that adds AI players after `fillProRosters` must respect it. The user's roster is never trimmed.
+- `moveConf` changes `t.conf` at once, but the move starts next season: during the offseason, last season's record belongs to `G.realign`'s `from` (see `recConf` in `App`).
+- In the pro playoffs only the top seed has a bye; first-round games are `G.pp.rounds[0]`.
 - College ratings are on a college scale. `toProScale` re-rates a player the day he turns pro
   (draft or undrafted FA). Show `proProj(ovr)` wherever a prospect is compared with pros.
 - Back-filled history (`buildProRoster`, `newGame`) must give starter stat lines only to players
