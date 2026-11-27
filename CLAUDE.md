@@ -55,6 +55,8 @@ Tailwind classes (`[class~="bg-[#101a30]"]` etc.), and the script sets `data-gam
 club colour out of each game's header into `--team`. If a game changes its header/nav markup or
 its hex colours, update the selectors there. It only shows in a build (`dist/`), not when a game's
 `index.html` is opened on its own.
+Never let a theme rule put `filter`/`backdrop-filter`/`transform` on `body` (hockey's body has
+`bg-[#0b1220]`): it turns every `position: fixed` modal into page-relative.
 
 ## iOS app
 
