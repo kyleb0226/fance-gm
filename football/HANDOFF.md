@@ -51,8 +51,12 @@ invitation) were set up with engine calls on a throwaway save, then played throu
 - A player page shows an expiring contract as "× 0 yr".
 - iOS app not rebuilt since football was added (`node build.js --ios`, then the Xcode build in the
   hub CLAUDE.md).
-- Remote branch `claude/game-content-review-lt2s7e` is 2 ahead, 318 behind. Its "Data & storage"
-  menu panel is **not** on `main`. Ask Kyle before deleting it.
+
+## Decided
+
+- Keep the remote branch `claude/game-content-review-lt2s7e` (Kyle, Nov 27 2026). It has 2 commits
+  that `main` doesn't, including a "Data & storage" menu panel that is **not** on `main`. It is far
+  behind `main`.
 
 ## Ideas, not built
 
