@@ -44,59 +44,62 @@
 /* --------------------------------- world ---------------------------------- */
 
 const TEAMS = [
+  // The real 32 NHL clubs (2026–27), in their real divisions. `name` is the nickname. `mkt`
+  // keeps the old invented league's spread (one 5, two 4s, four 3s, eighteen 2s, seven 1s — the
+  // economy is tuned to it), handed out by real market size.
   // East / Atlantic
-  { city:"Hartford",    name:"Colonials",   abbr:"HFD", conf:0, div:0, mkt:3 },
-  { city:"Providence",  name:"Anchors",     abbr:"PRO", conf:0, div:0, mkt:2 },
-  { city:"Portland",    name:"Lumberjacks", abbr:"POR", conf:0, div:0, mkt:2 },
-  { city:"Quebec",      name:"Voyageurs",   abbr:"QUE", conf:0, div:0, mkt:4 },
-  { city:"Halifax",     name:"Harbour",     abbr:"HAL", conf:0, div:0, mkt:2 },
-  { city:"Rochester",   name:"Rapids",      abbr:"ROC", conf:0, div:0, mkt:2 },
-  { city:"Springfield", name:"Sentinels",   abbr:"SPR", conf:0, div:0, mkt:1 },
-  { city:"Worcester",   name:"Wolves",      abbr:"WOR", conf:0, div:0, mkt:2 },
-  // East / Metro
-  { city:"Newark",      name:"Ironmen",     abbr:"NWK", conf:0, div:1, mkt:5 },
-  { city:"Baltimore",   name:"Blaze",       abbr:"BAL", conf:0, div:1, mkt:4 },
-  { city:"Richmond",    name:"Foundry",     abbr:"RIC", conf:0, div:1, mkt:2 },
-  { city:"Charlotte",   name:"Chargers",    abbr:"CLT", conf:0, div:1, mkt:3 },
-  { city:"Scranton",    name:"Miners",      abbr:"SCR", conf:0, div:1, mkt:1 },
-  { city:"Albany",      name:"Admirals",    abbr:"ALB", conf:0, div:1, mkt:2 },
-  { city:"Trenton",     name:"Titans",      abbr:"TRE", conf:0, div:1, mkt:2 },
-  { city:"Norfolk",     name:"Nor'easters", abbr:"NOR", conf:0, div:1, mkt:2 },
+  { city:"Boston", name:"Bruins", abbr:"BOS", conf:0, div:0, mkt:3 },
+  { city:"Buffalo", name:"Sabres", abbr:"BUF", conf:0, div:0, mkt:1 },
+  { city:"Detroit", name:"Red Wings", abbr:"DET", conf:0, div:0, mkt:2 },
+  { city:"Florida", name:"Panthers", abbr:"FLA", conf:0, div:0, mkt:2 },
+  { city:"Montreal", name:"Canadiens", abbr:"MTL", conf:0, div:0, mkt:3 },
+  { city:"Ottawa", name:"Senators", abbr:"OTT", conf:0, div:0, mkt:1 },
+  { city:"Tampa Bay", name:"Lightning", abbr:"TBL", conf:0, div:0, mkt:2 },
+  { city:"Toronto", name:"Maple Leafs", abbr:"TOR", conf:0, div:0, mkt:4 },
+  // East / Metropolitan
+  { city:"Carolina", name:"Hurricanes", abbr:"CAR", conf:0, div:1, mkt:2 },
+  { city:"Columbus", name:"Blue Jackets", abbr:"CBJ", conf:0, div:1, mkt:1 },
+  { city:"New Jersey", name:"Devils", abbr:"NJD", conf:0, div:1, mkt:2 },
+  { city:"New York", name:"Islanders", abbr:"NYI", conf:0, div:1, mkt:2 },
+  { city:"New York", name:"Rangers", abbr:"NYR", conf:0, div:1, mkt:5 },
+  { city:"Philadelphia", name:"Flyers", abbr:"PHI", conf:0, div:1, mkt:3 },
+  { city:"Pittsburgh", name:"Penguins", abbr:"PIT", conf:0, div:1, mkt:2 },
+  { city:"Washington", name:"Capitals", abbr:"WSH", conf:0, div:1, mkt:2 },
   // West / Central
-  { city:"Omaha",       name:"Outlaws",     abbr:"OMA", conf:1, div:2, mkt:2 },
-  { city:"Wichita",     name:"Wranglers",   abbr:"WIC", conf:1, div:2, mkt:2 },
-  { city:"Des Moines",  name:"Drifters",    abbr:"DSM", conf:1, div:2, mkt:1 },
-  { city:"Madison",     name:"Mallards",    abbr:"MAD", conf:1, div:2, mkt:2 },
-  { city:"Duluth",      name:"Ironbacks",   abbr:"DUL", conf:1, div:2, mkt:1 },
-  { city:"Fargo",       name:"Frost",       abbr:"FAR", conf:1, div:2, mkt:1 },
-  { city:"Tulsa",       name:"Twisters",    abbr:"TUL", conf:1, div:2, mkt:2 },
-  { city:"Kansas City", name:"Monarchs",    abbr:"KC",  conf:1, div:2, mkt:3 },
+  { city:"Chicago", name:"Blackhawks", abbr:"CHI", conf:1, div:2, mkt:3 },
+  { city:"Colorado", name:"Avalanche", abbr:"COL", conf:1, div:2, mkt:2 },
+  { city:"Dallas", name:"Stars", abbr:"DAL", conf:1, div:2, mkt:2 },
+  { city:"Minnesota", name:"Wild", abbr:"MIN", conf:1, div:2, mkt:2 },
+  { city:"Nashville", name:"Predators", abbr:"NSH", conf:1, div:2, mkt:1 },
+  { city:"St. Louis", name:"Blues", abbr:"STL", conf:1, div:2, mkt:2 },
+  { city:"Utah", name:"Mammoth", abbr:"UTA", conf:1, div:2, mkt:1 },
+  { city:"Winnipeg", name:"Jets", abbr:"WPG", conf:1, div:2, mkt:1 },
   // West / Pacific
-  { city:"Boise",       name:"Bighorns",    abbr:"BOI", conf:1, div:3, mkt:2 },
-  { city:"Spokane",     name:"Summit",      abbr:"SPO", conf:1, div:3, mkt:2 },
-  { city:"Reno",        name:"Silver",      abbr:"RNO", conf:1, div:3, mkt:2 },
-  { city:"Fresno",      name:"Falcons",     abbr:"FRE", conf:1, div:3, mkt:2 },
-  { city:"Bakersfield", name:"Bandits",     abbr:"BAK", conf:1, div:3, mkt:1 },
-  { city:"Victoria",    name:"Vipers",      abbr:"VIC", conf:1, div:3, mkt:3 },
-  { city:"Anchorage",   name:"Aurora",      abbr:"ANC", conf:1, div:3, mkt:1 },
-  { city:"Eugene",      name:"Emeralds",    abbr:"EUG", conf:1, div:3, mkt:2 },
+  { city:"Anaheim", name:"Ducks", abbr:"ANA", conf:1, div:3, mkt:2 },
+  { city:"Calgary", name:"Flames", abbr:"CGY", conf:1, div:3, mkt:1 },
+  { city:"Edmonton", name:"Oilers", abbr:"EDM", conf:1, div:3, mkt:2 },
+  { city:"Los Angeles", name:"Kings", abbr:"LAK", conf:1, div:3, mkt:4 },
+  { city:"San Jose", name:"Sharks", abbr:"SJS", conf:1, div:3, mkt:2 },
+  { city:"Seattle", name:"Kraken", abbr:"SEA", conf:1, div:3, mkt:2 },
+  { city:"Vancouver", name:"Canucks", abbr:"VAN", conf:1, div:3, mkt:2 },
+  { city:"Vegas", name:"Golden Knights", abbr:"VGK", conf:1, div:3, mkt:2 },
 ];
 /* Two colours a club, so the standings, bracket, box score and shot maps all
    stop being uniformly blue. Index-matched to TEAMS. */
-const COLOURS = [
-  ["#1e3a8a", "#f8fafc"], ["#7f1d1d", "#fbbf24"], ["#064e3b", "#a7f3d0"], ["#312e81", "#c7d2fe"],
-  ["#0c4a6e", "#7dd3fc"], ["#7c2d12", "#fed7aa"], ["#4c1d95", "#ddd6fe"], ["#134e4a", "#5eead4"],
-  ["#111827", "#ef4444"], ["#7e22ce", "#f5d0fe"], ["#831843", "#fbcfe8"], ["#1e40af", "#93c5fd"],
-  ["#365314", "#bef264"], ["#0f172a", "#38bdf8"], ["#78350f", "#fcd34d"], ["#0e7490", "#a5f3fc"],
-  ["#9a3412", "#fdba74"], ["#166534", "#86efac"], ["#1e1b4b", "#a5b4fc"], ["#701a75", "#f0abfc"],
-  ["#14532d", "#4ade80"], ["#0369a1", "#bae6fd"], ["#b91c1c", "#fecaca"], ["#3730a3", "#c7d2fe"],
-  ["#155e75", "#67e8f9"], ["#1f2937", "#9ca3af"], ["#57534e", "#e7e5e4"], ["#166534", "#bbf7d0"],
-  ["#92400e", "#fde68a"], ["#5b21b6", "#ddd6fe"], ["#0b3b5c", "#7dd3fc"], ["#14532d", "#d9f99d"],
+const COLOURS = [   // each club's real colours (dark base, light accent), index-matched to TEAMS
+  ["#111111", "#FFB81C"], ["#003087", "#FFB81C"], ["#CE1126", "#ffffff"], ["#041E42", "#C8102E"],
+  ["#AF1E2D", "#ffffff"], ["#C52032", "#C2912C"], ["#002868", "#ffffff"], ["#00205B", "#ffffff"],
+  ["#CC0000", "#A2AAAD"], ["#002654", "#CE1126"], ["#CE1126", "#ffffff"], ["#00539B", "#F47D30"],
+  ["#0038A8", "#CE1126"], ["#111111", "#F74902"], ["#000000", "#FCB514"], ["#041E42", "#C8102E"],
+  ["#CF0A2C", "#ffffff"], ["#6F263D", "#236192"], ["#006847", "#8F8F8C"], ["#154734", "#DDCBA4"],
+  ["#041E42", "#FFB81C"], ["#002F87", "#FCB514"], ["#090909", "#6CACE4"], ["#041E42", "#AC162C"],
+  ["#111111", "#F47A38"], ["#C8102E", "#F1BE48"], ["#041E42", "#FF4C00"], ["#111111", "#A2AAAD"],
+  ["#006D75", "#EA7200"], ["#001628", "#99D9D9"], ["#00205B", "#00843D"], ["#333F42", "#B4975A"],
 ];
 const clubColour = (t) => COLOURS[(t && t.id != null ? t.id : 0) % COLOURS.length];
 
 const CONFS = ["East", "West"];
-const DIVS  = ["Atlantic", "Metro", "Central", "Pacific"];
+const DIVS  = ["Atlantic", "Metropolitan", "Central", "Pacific"];
 const DIV_CONF = [0, 0, 1, 1];
 
 /* ---------------------------------- names ----------------------------------
@@ -225,6 +228,9 @@ const RULES_DEFAULT = {
   retainedSalary: true,
   injuries: "normal",   // low | normal | high
   fighting: true,
+  floorPct: 0.76,       // the payroll floor, as a share of the cap
+  leagueSize: 32,       // clubs in the league; a vote can expand it two at a time (expandLeague)
+  revShare: 0,          // 0 = off; else the share of each club's gap to the league-average budget pooled at each rollover
   /* Let the club run itself. Every piece of AI management already exists and
      deliberately skips YOUR team — which is right when you're playing and
      catastrophic when you're simming. A decade of "sim season" without it ends
@@ -261,6 +267,17 @@ const RULES_DEFAULT = {
   pressers: false,         // the media ask, and what you say costs you something
   pickProtection: false,   // traded picks can carry protections
   ownership: false,        // you are paid, and you can buy in
+  /* GOLD PLAN draft order (the PWHL's system). Off = the lottery below, as it
+     has always been. On = once a club is mathematically out of the playoffs,
+     every standings point it earns from then on goes into a side table, and
+     the non-playoff clubs pick in order of that table — most points first. A
+     club that keeps winning after it's out is rewarded; one that tanks isn't. */
+  goldPlan: false,
+  /* Where the Gold Plan starts counting. "elim" = from the night each club is
+     mathematically out (the PWHL rule). "deadline" = every club's points from
+     the trade deadline on, so there's nothing to gain by getting eliminated
+     early — which the draft lab found is how the "elim" version gets gamed. */
+  goldFrom: "elim",
 };
 
 /* The depth toggles, described once. `group` buckets them on the settings
@@ -348,7 +365,7 @@ function depthPreset(G) {
 const depthOn = (G, k) => !!ruleValue(G, k);
 
 // Knobs that change the shape of a season must wait for the rollover.
-const STRUCTURAL_RULES = ["seasonLen", "playoffFormat", "seriesLen"];
+const STRUCTURAL_RULES = ["seasonLen", "playoffFormat", "seriesLen", "goldPlan", "goldFrom"];
 
 const DIFFICULTIES = {
   casual:    { label:"Casual",    budget:1.15, askPrice:0.9,  injury:0.75, patience:2.0 },
@@ -835,17 +852,17 @@ function investInClub(G, teamId, k) {
  * Needs a controlling interest. A minority holder does not get to move a club
  * out of its city, and neither does a manager.
  * ------------------------------------------------------------------------- */
-const MARKETS = [
-  { city: "Las Vegas",    name: "Aces",       mkt: 5 },
-  { city: "Houston",      name: "Outlaws",    mkt: 5 },
-  { city: "Atlanta",      name: "Firebirds",  mkt: 5 },
-  { city: "Seattle",      name: "Kraken",     mkt: 4 },
-  { city: "Salt Lake",    name: "Yeti",       mkt: 4 },
-  { city: "Kansas City",  name: "Scouts",     mkt: 3 },
-  { city: "Hamilton",     name: "Steelers",   mkt: 4 },
+const MARKETS = [   // real cities with no NHL club (Nov 2026); historic or local names where one exists
+  { city: "Houston",      name: "Aeros",      mkt: 5 },
+  { city: "Atlanta",      name: "Thrashers",  mkt: 5 },
+  { city: "Hamilton",     name: "Tigers",     mkt: 4 },
   { city: "Quebec City",  name: "Nordiques",  mkt: 3 },
+  { city: "Kansas City",  name: "Scouts",     mkt: 3 },
+  { city: "Hartford",     name: "Whalers",    mkt: 3 },
+  { city: "Milwaukee",    name: "Admirals",   mkt: 3 },
+  { city: "Portland",     name: "Winterhawks",mkt: 3 },
+  { city: "Cleveland",    name: "Barons",     mkt: 3 },
   { city: "Saskatoon",    name: "Blades",     mkt: 2 },
-  { city: "Hershey",      name: "Bears",      mkt: 2 },
 ];
 const RELOCATE_BASE = 40;        // $M before the market premium
 const RELOCATE_PER_MKT = 14;     // and what each step up costs on top
@@ -1824,7 +1841,8 @@ const MAX_SALARY_PCT = 0.20;
 
 function rules(G) { return Object.assign({}, RULES_DEFAULT, (G && G.rules) || {}); }
 function ruleValue(G, k) {
-  if (G && G.pendingRules && k in G.pendingRules) return G.pendingRules[k];
+  // Only the structural rules wait for the rollover here; a rule staged by a league vote is read live until then.
+  if (G && G.pendingRules && k in G.pendingRules && STRUCTURAL_RULES.includes(k)) return G.pendingRules[k];
   return rules(G)[k];
 }
 function setRule(G, k, v) {
@@ -1838,6 +1856,331 @@ function applyPendingRules(G) {
   G.pendingRules = null;
 }
 function diff(G) { return DIFFICULTIES[(G && G.difficulty) || "normal"]; }
+
+/* --------------------------- league rule votes --------------------------- */
+// Once per offseason the league puts one to three proposed rule changes to a vote
+// of the clubs (the rule-change ballot from the old FIFA mobile manager mode).
+// Every proposal is a REAL rule the engine already honours (RULE_BALLOT below).
+// AI clubs vote their own interest: `voteCtx` sizes each club up — `str` = last
+// season's record as a 0–1 percentile (1 = best), `rich` = money percentile,
+// `trad` = a fixed per-club traditionalist streak (-1..1) — and each item's `lean`
+// turns that into a yes or a no, with a league-wide "mood" per item so an idea's
+// time can come. Two-thirds of ALL voting clubs passes; the user not voting counts
+// as not-yes. A passed change goes into G.pendingRules, so applyPendingRules
+// brings it in at the rollover — nothing ever changes mid-season.
+//   G.ruleVote    the open ballot {season, items:[{k,from,to,title,blurb,why,user}]}
+//   G.voteHistory every result {season, items:[{k,from,to,title,yes,no,abst,need,passed,user,votes}]}
+//   G.ruleVotes   on/off — true for new careers; null = an old save that never chose (off)
+// The votes use their own hash-seeded stream (`voteRand`), so a ballot never
+// shifts the main RNG and the same career always gets the same ballot.
+const VOTE_PASS = 2/3;
+const VOTE_KEEP_DETAIL = 12;   // seasons that keep the club-by-club roll call
+function voteRand(seed){
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function voteHash(){
+  let h = 2166136261;
+  for(let i=0;i<arguments.length;i++){ h ^= (arguments[i] | 0); h = Math.imul(h, 16777619); h ^= h >>> 13; }
+  return h >>> 0;
+}
+// Each club's interests, ranked against the other voters.
+function voteCtx(G){
+  const clubs = voteClubs(G), n = clubs.length;
+  const pct = key => { const out = {}; clubs.slice().sort((a,b)=>a[key]-b[key]).forEach((c,i)=>{ out[c.id] = n>1 ? i/(n-1) : 0.5; }); return out; };
+  const sr = pct("win"), rr = pct("money"), salt = voteSaltOf(G);
+  return clubs.map(c => Object.assign({}, c, { str: sr[c.id], rich: rr[c.id], trad: (voteHash(salt, c.id, 77) % 2001)/1000 - 1 }));
+}
+// A proposal is only on the table if it would change something, wasn't voted on
+// last offseason, and isn't already staged by the commissioner.
+function ballotCandidates(G, season){
+  const recent = new Set();
+  (G.voteHistory||[]).forEach(h => { if(h.season >= season-1) h.items.forEach(i => recent.add(i.k)); });
+  const staged = G.pendingRules || {};
+  return RULE_BALLOT.map(b => {
+    if(recent.has(b.k) || staged[b.k]!=null || (b.ok && !b.ok(G))) return null;
+    const from = ruleValue(G, b.k), p = b.propose(from, G);
+    return p && p.to!==from ? Object.assign({ k:b.k, from, w:b.w||1, why:b.why }, p) : null;
+  }).filter(Boolean);
+}
+function openRuleVote(G){
+  if(!G || !G.ruleVotes || G.ruleVote) return null;
+  const season = voteSeason(G);
+  if((G.voteHistory||[]).some(h => h.season===season)) return null;
+  const rng = voteRand(voteHash(voteSaltOf(G), season, 1));
+  const cands = ballotCandidates(G, season), items = [];
+  voteTakeCampaign(G, cands, items); voteGainInfluence(G);   // a rule you pushed goes on first
+  const n = Math.min(cands.length + items.length, rng() < 0.35 ? 3 : 2);
+  while(items.length < n){
+    const tot = cands.reduce((s,c)=>s+c.w, 0); let r = rng()*tot, i = 0;
+    for(; i<cands.length-1; i++){ r -= cands[i].w; if(r <= 0) break; }
+    items.push(cands.splice(i,1)[0]);
+  }
+  if(!items.length) return null;
+  G.ruleVote = { season, items: items.map(it => ({ k:it.k, from:it.from, to:it.to, title:it.title, blurb:it.blurb, why:it.why, mine:!!it.mine, user:it.mine ? true : null, lobby:null })) };
+  voteNews(G, `🗳️ The clubs will vote on ${items.length} rule change${items.length>1?"s":""} this offseason: ${items.map(i=>i.title).join("; ")}.`);
+  return G.ruleVote;
+}
+// The user's ballot: true = yes, false = no, null = abstain.
+function castRuleVote(G, j, v){ if(G.ruleVote && G.ruleVote.items[j]) G.ruleVote.items[j].user = v; }
+function resolveRuleVote(G){
+  const V = G && G.ruleVote; if(!V) return null;
+  const ctx = voteCtx(G), N = ctx.length, need = Math.ceil(N*VOTE_PASS - 1e-9), me = voteUserId(G);
+  const rng = voteRand(voteHash(voteSaltOf(G), V.season, 2));
+  const out = { season: V.season, n: N, items: [] };
+  V.items.forEach(it => {
+    const def = RULE_BALLOT.find(b => b.k===it.k);
+    const mood = (rng()-0.5)*0.7;
+    const votes = {}; let yes = 0, no = 0, abst = 0;
+    ctx.forEach(c => {
+      let v;
+      if(c.id===me) v = it.user===true ? 1 : it.user===false ? 0 : null;
+      else v = ((def ? def.lean(c, it.to, it.from) : 0) + mood + (rng()-0.5)*0.7 - 0.08 + voteLobbyBias(it)) > 0 ? 1 : 0;
+      if(v===1) yes++; else if(v===0) no++; else abst++;
+      votes[c.id] = v;
+    });
+    const passed = yes >= need;
+    if(passed) voteStage(G, it.k, it.to);
+    out.items.push({ k:it.k, from:it.from, to:it.to, title:it.title, blurb:it.blurb, yes, no, abst, need, passed, user:it.user, mine:!!it.mine, lobby:it.lobby||null, votes });
+    voteNews(G, `🗳️ Rule vote: "${it.title}" ${passed ? "PASSED" : "was voted down"}, ${yes}–${no}${passed ? ` — it takes effect in ${voteNextLabel(G)}` : ` (${need} needed)`}.`);
+  });
+  (G.voteHistory = G.voteHistory || []).push(out);
+  G.voteHistory.forEach((h,i) => { if(i < G.voteHistory.length - VOTE_KEEP_DETAIL) h.items.forEach(x => { delete x.votes; }); });
+  G.ruleVote = null;
+  return out;
+}
+// What the UI says about a rule value ("Soft cap", "6 teams", "On").
+function voteValText(k, v){
+  const b = RULE_BALLOT.find(x => x.k===k);
+  if(b && b.label) return b.label(v);
+  return v===true ? "On" : v===false ? "Off" : String(v);
+}
+
+// ---- hockey's side of the rule vote: who votes, and what can be proposed ----
+function voteClubs(G) {
+  return G.teams.map((t) => ({ id: t.id, abbr: t.abbr, name: t.name,
+    win: t.gp ? t.pts / (2 * t.gp) : 0.5, money: (t.mkt || 3) + (t.budget || 0) / 1000 }));
+}
+function voteAbbr(G, id) { const t = G.teams[id]; return t ? t.abbr : "?"; }
+function voteUserId(G) { return G.userTeam; }
+function voteSeason(G) { return G.year; }
+function voteNextLabel(G) { return `the ${G.year + 1} season`; }
+function voteStage(G, k, v) { G.pendingRules = Object.assign({}, G.pendingRules || {}); G.pendingRules[k] = v; }
+function voteNews(G, msg) { news(G, msg, "league"); }
+// Read from the seed, never advanced: the vote must not shift the seeded season.
+function voteSaltOf(G) { if (G.voteSalt == null) G.voteSalt = (G.seed ^ 0x5bd1e995) >>> 0; return G.voteSalt; }
+function voteBody(G) { return `the ${G.teams.length} clubs`; }
+const GOLD_LEAN = (c) => (c.str < 0.35 ? -1 + c.str * 1.5 : c.str <= 0.75 ? 0.45 : 0.1);
+// ---- lobbying, campaigns and the League office (same in all four games) ----
+// Two currencies. INFLUENCE: +2 every offseason (+1 more after a good season), banked up to
+// VOTE_INF_MAX. MONEY: each game says what a push costs (voteCashPrice / voteCashHave / voteCashPay;
+// null = that game has no spare money to spend). Two things you can do with them:
+//   LOBBY     on an open ballot item — each push nudges every AI club's `lean` toward yes (or no)
+//             by VOTE_PUSH, up to VOTE_PUSH_MAX pushes, one direction per item.
+//   CAMPAIGN  pick any rule from the League office; it goes on the next offseason's ballot (first).
+// Neither touches the main RNG, and neither exists unless the user uses it, so a career that never
+// lobbies votes exactly as before.
+const VOTE_INF_MAX = 10, VOTE_PUSH = 0.10, VOTE_PUSH_MAX = 4, VOTE_CAMPAIGN_COST = 2;
+function voteInfluence(G){ return G.voteInf==null ? 3 : G.voteInf; }
+function voteGainInfluence(G){
+  const me = voteCtx(G).find(c => c.id===voteUserId(G));
+  G.voteInf = Math.min(VOTE_INF_MAX, voteInfluence(G) + 2 + (me && me.str > 0.7 ? 1 : 0));
+}
+function voteCanPay(G, how, n){
+  if(how==="inf") return voteInfluence(G) >= n;
+  const p = voteCashPrice(G); return p!=null && voteCashHave(G) >= p*n - 1e-9;
+}
+// Returns the amount of money actually taken (0 for influence), or -1 if it can't be paid.
+function votePay(G, how, n){
+  if(!voteCanPay(G, how, n)) return -1;
+  if(how==="inf"){ G.voteInf = voteInfluence(G) - n; return 0; }
+  const amt = voteCashPrice(G)*n; voteCashPay(G, amt); return amt;
+}
+function voteRefund(G, spec){
+  if(!spec) return;
+  if(spec.inf) G.voteInf = Math.min(VOTE_INF_MAX, voteInfluence(G) + spec.inf);
+  if(spec.cash) voteCashPay(G, -spec.cash);
+}
+// Push the clubs toward yes (dir 1) or no (dir -1) on one open ballot item. Returns an error string or null.
+function lobbyBallot(G, j, dir, how){
+  const it = G.ruleVote && G.ruleVote.items[j]; if(!it) return "There is no open ballot.";
+  const L = it.lobby || { dir, n:0, inf:0, cash:0 };
+  if(L.n && L.dir!==dir) return "You're already lobbying the other way on this one.";
+  if(L.n >= VOTE_PUSH_MAX) return "The clubs have heard all they're going to.";
+  const paid = votePay(G, how, 1);
+  if(paid < 0) return how==="inf" ? "Not enough influence." : "Not enough money.";
+  L.dir = dir; L.n++; if(how==="inf") L.inf++; else L.cash += paid;
+  it.lobby = L; return null;
+}
+function voteLobbyBias(it){ return it.lobby ? it.lobby.dir*VOTE_PUSH*it.lobby.n : 0; }
+// Which ballot the next campaign would land on, and whether this rule is allowed on it.
+function voteNextBallotSeason(G){
+  const season = voteSeason(G);
+  return (G.ruleVote || (G.voteHistory||[]).some(h => h.season===season)) ? season+1 : season;
+}
+// Each rule in the book with where it stands: ok | recent (voted on last offseason) | staged | na.
+function voteOfficeRows(G){
+  const next = voteNextBallotSeason(G), recent = new Set(), staged = G.pendingRules || {};
+  (G.voteHistory||[]).forEach(h => { if(h.season >= next-1) h.items.forEach(i => recent.add(i.k)); });
+  const ctx = voteCtx(G), N = ctx.length, need = Math.ceil(N*VOTE_PASS - 1e-9);
+  return RULE_BALLOT.map(b => {
+    if(b.ok && !b.ok(G)) return null;
+    const from = ruleValue(G, b.k), p = b.propose(from, G);
+    if(!p || p.to===from) return null;
+    const status = staged[b.k]!=null ? "staged" : recent.has(b.k) ? "recent" : "ok";
+    const lean = ctx.filter(c => c.id!==voteUserId(G) && (b.lean(c, p.to, from) - 0.08) > 0).length;
+    return { k:b.k, from, to:p.to, title:p.title, blurb:p.blurb, why:b.why, status, lean, n:N-1, need };
+  }).filter(Boolean);
+}
+function startCampaign(G, k, how){
+  if(G.voteCampaign) return "You're already pushing a rule — withdraw it first.";
+  const row = voteOfficeRows(G).find(r => r.k===k);
+  if(!row) return "That rule isn't available right now.";
+  if(row.status!=="ok") return row.status==="staged" ? "A rule change for that is already staged." : "That was on the ballot last offseason — give the clubs a year.";
+  const paid = votePay(G, how, VOTE_CAMPAIGN_COST);
+  if(paid < 0) return how==="inf" ? "Not enough influence." : "Not enough money.";
+  G.voteCampaign = { k, season: voteSeason(G), inf: how==="inf" ? VOTE_CAMPAIGN_COST : 0, cash: paid };
+  return null;
+}
+function withdrawCampaign(G){ if(G.voteCampaign){ voteRefund(G, G.voteCampaign); G.voteCampaign = null; } }
+// At the top of openRuleVote: a rule the user pushed goes on the ballot first.
+function voteTakeCampaign(G, cands, items){
+  const c = G.voteCampaign; if(!c) return;
+  G.voteCampaign = null;
+  const i = cands.findIndex(x => x.k===c.k);
+  if(i < 0){ voteRefund(G, c); return; }                 // can't go on this ballot — you get it back
+  const it = cands.splice(i, 1)[0]; it.mine = true; items.push(it);
+}
+function voteCashPrice(G) { return 2; }   // $M a push
+function voteCashHave(G) { return budgetLeft(G, G.userTeam); }
+function voteCashPay(G, amt) { const t = G.teams[G.userTeam]; if (t) t.budget = round1((t.budget || 0) - amt); }
+function voteCashText(a) { return `$${a}M`; }
+// Revenue sharing: every club's budget moves `revShare` of the way toward its group's average,
+// so the pool is conserved — the rich pay in, the poor draw out. Applied once at each rollover.
+function applyRevShare(G){
+  const r = rules(G).revShare; if(!r) return;
+  const groups = {};
+  G.teams.forEach(t => { if(t.budget!=null) (groups[0] = groups[0] || []).push(t); });
+  Object.keys(groups).forEach(g => { const ts = groups[g], mean = ts.reduce((s,t)=>s+t.budget,0)/ts.length;
+    ts.forEach(t => { t.budget = Math.round((t.budget + (mean - t.budget)*r)*10)/10; }); });
+}
+const RULE_BALLOT = [
+  { k: "capAmount", w: 1, why: "Big markets want room to spend; small markets want the ceiling low enough to keep up.",
+    label: (v) => `$${v}M`,
+    propose: (from, G) => {
+      const up = from <= 75 || (from < 105 && G.year % 2 === 0), to = up ? (from <= 75 ? 88 : 105) : (from >= 105 ? 88 : 75);
+      return { to, title: up ? `Raise the salary cap to $${to}M` : `Cut the salary cap to $${to}M`,
+        blurb: up ? "Every club gets more room under the cap — and the stars' asking prices rise with it." : "Less room for everyone; the clubs at the ceiling will have to shed money." };
+    },
+    lean: (c, to, from) => { const s = (c.rich - 0.5) * 1.5 + (c.str - 0.5) * 0.3; return to > from ? s : -s; } },
+  { k: "hardCap", w: 0.6, why: "The big markets would spend past an advisory cap; the small ones would be left behind.",
+    label: (v) => (v ? "Hard cap" : "Advisory"),
+    propose: (from) => (from ? { to: false, title: "Make the salary cap advisory", blurb: "Clubs could go over the cap; it stops blocking signings and trades." }
+                             : { to: true, title: "Bring back a hard salary cap", blurb: "No signing or trade may take a club over the cap." }),
+    lean: (c, to) => { const s = (0.5 - c.rich) * 1.6 + 0.1; return to ? s : -s; } },
+  { k: "otLoserPoint", w: 0.9, why: "The top clubs say a loss is a loss; the bubble clubs live on those points.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "Scrap the loser point", blurb: "Losing in overtime or a shootout earns nothing — a win is two points, everything else zero." }
+                             : { to: true, title: "Bring back the loser point", blurb: "A point for losing past regulation." }),
+    lean: (c, to) => { const s = (c.str - 0.55) * 1.2 - c.trad * 0.2; return to ? -s : s; } },
+  { k: "otFormat", w: 0.8, why: "Traditionalists want full-strength hockey; the modernisers like the chaos of 3-on-3.",
+    label: (v) => ({ "3on3": "3-on-3", "5on5": "5-on-5", none: "Ties" })[v] || v,
+    propose: (from) => (from === "3on3" ? { to: "5on5", title: "Overtime back to 5-on-5", blurb: "Full-strength overtime: fewer goals, more shootouts." }
+                                        : { to: "3on3", title: "3-on-3 overtime", blurb: "Open ice settles most games before a shootout." }),
+    lean: (c, to) => (to === "5on5" ? c.trad * 0.8 - 0.15 : -c.trad * 0.8 + 0.2) },
+  { k: "fighting", w: 0.8, why: "The old guard says it polices the game; the rest want it gone.",
+    label: (v) => (v ? "Allowed" : "Banned"),
+    propose: (from) => (from ? { to: false, title: "Ban fighting", blurb: "No more fights — no five-minute majors, no momentum swings." }
+                             : { to: true, title: "Allow fighting again", blurb: "Five each, and a swing in momentum." }),
+    lean: (c, to) => { const s = -c.trad * 0.9 - 0.05; return to ? -s : s; } },
+  { k: "playoffFormat", w: 0.7, why: "Strong clubs in strong divisions want a straight 1–8; the divisions want their berths.",
+    label: (v) => (v === "seeded" ? "Seeded 1–8" : "Divisional"),
+    propose: (from) => (from === "divisional" ? { to: "seeded", title: "Seed the playoffs 1–8 by conference", blurb: "The top eight in each conference make it, whatever their division." }
+                                              : { to: "divisional", title: "Back to divisional playoffs", blurb: "Top three in each division plus two wildcards." }),
+    lean: (c, to) => { const s = (c.str - 0.5) * 0.5 - c.trad * 0.5; return to === "seeded" ? s : -s; } },
+  { k: "seriesLen", w: 0.7, why: "Every home date is gate money, and the purists love a seven-game series.",
+    label: (v) => `Best of ${v}`,
+    propose: (from) => (from === 7 ? { to: 5, title: "Shorten every playoff series to best-of-five", blurb: "A quicker spring, and more upsets." }
+                                   : { to: 7, title: "Back to best-of-seven series", blurb: "The better team usually wins a seven-game series." }),
+    lean: (c, to) => { const s = -c.trad * 0.5 - (c.rich - 0.5) * 0.6 - 0.15 + (0.5 - c.str) * 0.3; return to === 5 ? s : -s; } },
+  { k: "goldPlan", w: 1.2, why: "Rebuilding clubs lose their best lottery odds; mid-table clubs like being paid for winning late.",
+    ok: () => "goldPlan" in RULES_DEFAULT,
+    label: (v) => (v ? "Gold Plan" : "Lottery"),
+    propose: (from) => (from ? { to: false, title: "Scrap the Gold Plan, back to the draft lottery", blurb: "The non-playoff clubs go back to a lottery weighted to the worst records." }
+                             : { to: true, title: "Gold Plan draft: after a club is eliminated, its wins earn points toward the #1 pick", blurb: "Non-playoff clubs pick in order of the points they collect once they're mathematically out. Tanking stops paying." }),
+    lean: (c, to) => (to ? GOLD_LEAN(c) : -GOLD_LEAN(c)) },
+  { k: "seasonLen", w: 0.9, why: "Small markets and sore bodies want fewer games; the big gates and the purists want all 82.",
+    label: (v) => `${v} games`,
+    propose: (from) => (from === 82 ? { to: 56, title: "Shorten the regular season to 56 games", blurb: "A tighter race and fewer back-to-backs — and fewer home dates." }
+                                    : { to: 82, title: "Restore the full 82-game season", blurb: "The classic schedule." }),
+    lean: (c, to, from) => { const s = (0.45 - c.rich) * 0.9 + (0.45 - c.str) * 0.3 - c.trad * 0.3; return to < from ? s : -s; } },
+  { k: "shootout", w: 0.7, why: "Purists would rather play on than skate a trick-shot contest; the box office likes the show.",
+    label: (v) => (v ? "Shootout" : "Ties stand"),
+    propose: (from) => (from ? { to: false, title: "Scrap the shootout", blurb: "A game still tied after overtime stays a tie — no skills contest." }
+                             : { to: true, title: "Bring back the shootout", blurb: "A tied game after overtime goes to a shootout." }),
+    lean: (c, to) => { const s = c.trad * 0.6 - (c.rich - 0.5) * 0.3 - 0.05; return to ? -s : s; } },
+  { k: "retainedSalary", w: 0.6, why: "Clubs up against the cap use it to move contracts; the rest say it lets the rich hide their mistakes.",
+    label: (v) => (v ? "Allowed" : "Banned"),
+    propose: (from) => (from ? { to: false, title: "Ban retained salary in trades", blurb: "A club moving a player has to move all of his contract." }
+                             : { to: true, title: "Allow retained salary in trades", blurb: "A club can keep part of a departing player's salary on its own cap." }),
+    lean: (c, to) => { const s = (c.rich - 0.5) * 0.9 + (c.str - 0.5) * 0.2; return to ? s : -s; } },
+  { k: "homeIce", w: 0.6, why: "Strong clubs want home ice to count for something; clubs that lose at home would rather it didn't.",
+    label: (v) => ({ classic: "Classic", realistic: "Realistic", none: "Neutral" })[v] || v,
+    propose: (from) => (from === "realistic" ? { to: "classic", title: "Back to the classic home-ice advantage", blurb: "A small, fixed home edge — the engine as it always was." }
+                                             : { to: "realistic", title: "Realistic home-ice advantage", blurb: "A bigger home edge, and a louder building when an owner has paid for one." }),
+    lean: (c, to) => { const s = (c.str - 0.5) * 0.8 - c.trad * 0.2; return to === "realistic" ? s : -s; } },
+  { k: "twoWayDeals", w: 0.6, why: "Clubs tight against the cap love a cheaper cap hit for players in the minors; the rest don't need it.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "Scrap two-way contracts", blurb: "Everyone counts full price against the cap, minors or not." }
+                             : { to: true, title: "Two-way contracts: a cheaper cap hit in the minors", blurb: "A player on a two-way deal costs less against the cap while he's in the minors." }),
+    lean: (c, to) => { const s = (c.str - 0.45) * 0.9 + (0.5 - c.rich) * 0.2; return to ? s : -s; } },
+  { k: "contractBonuses", w: 0.6, why: "Rich clubs can afford the front-loaded bonuses that let them outbid everyone.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "Ban signing and performance bonuses", blurb: "Deals are salary and nothing else." }
+                             : { to: true, title: "Signing and performance bonuses on contracts", blurb: "Deals can carry bonuses — flexibility for clubs, and a cap wrinkle." }),
+    lean: (c, to) => { const s = (c.rich - 0.5) * 1.1; return to ? s : -s; } },
+  { k: "pickProtection", w: 0.5, why: "Contenders want to protect the picks they trade away; the rebuilding clubs want what they're sold.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "Scrap protected picks", blurb: "A traded pick is a traded pick — no protections." }
+                             : { to: true, title: "Traded picks can carry protections", blurb: "A first-rounder can be protected: if it lands in the lottery, it becomes a later pick." }),
+    lean: (c, to) => { const s = (c.str - 0.5) * 0.9 - 0.05; return to ? s : -s; } },
+  { k: "undraftedFA", w: 0.5, why: "Everyone likes a deeper free-agent pool, but the clubs with prospects to protect aren't sure.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "Close the undrafted free-agent market", blurb: "Undrafted players stop reaching the market." }
+                             : { to: true, title: "Open an undrafted free-agent market", blurb: "The best of the undrafted reach free agency after the draft." }),
+    lean: (c, to) => { const s = (0.5 - c.str) * 0.6 + 0.15; return to ? s : -s; } },
+  { k: "worldCup", w: 0.5, why: "Clubs with nothing to lose like the spectacle; the contenders hate the risk to their stars.",
+    label: (v) => (v ? "On" : "Off"),
+    propose: (from) => (from ? { to: false, title: "End the World Cup break", blurb: "The league doesn't pause for the national teams." }
+                             : { to: true, title: "A World Cup break every fourth year", blurb: "The league breaks for the countries — and the medals follow the players home." }),
+    lean: (c, to) => { const s = (0.5 - c.str) * 0.8 + 0.1 + c.trad * 0.1; return to ? s : -s; } },
+  { k: "goldFrom", w: 0.6, why: "Early-eliminated clubs like counting from the night they're out; the rest want a fairer, later start.",
+    ok: (G) => !!rules(G).goldPlan,
+    label: (v) => (v === "deadline" ? "From the deadline" : "From elimination"),
+    propose: (from) => (from === "elim" ? { to: "deadline", title: "Gold Plan counts points from the trade deadline on", blurb: "Getting eliminated early buys nothing — every non-playoff club's points from the deadline count." }
+                                        : { to: "elim", title: "Gold Plan counts points from the night a club is eliminated", blurb: "The PWHL's original rule: the clock starts when you're mathematically out." }),
+    lean: (c, to) => { const s = (c.str - 0.45) * 0.9; return to === "deadline" ? s : -s; } },
+  { k:"revShare", w:0.9, why:"Small markets want the big gates shared out; the rich clubs would be the ones paying.",
+    label: v => v ? `Pool ${Math.round(v*100)}% of the gap` : "No sharing",
+    propose: (from, G) => from===0 ? { to:0.15, title:"Revenue sharing: every club's budget moves 15% of the way to the league average", blurb:"The richest clubs pay in and the poorest draw out, once a year at the rollover." }
+                         : (from < 0.3 && G.year%2===0) ? { to:0.3, title:"Double revenue sharing to 30%", blurb:"A bigger pool: budgets move 30% of the way to the league average." }
+                         : { to:0, title:"Scrap revenue sharing", blurb:"Clubs keep what they earn." },
+    lean: (c, to, from) => { const s = (0.55-c.rich)*1.6; return to>from ? s : -s; } },
+
+  { k: "floorPct", w: 0.6, why: "Rich clubs want everyone made to spend; the thrifty ones would be the ones forced to.",
+    label: (v) => `${Math.round(v * 100)}% of the cap`,
+    propose: (from) => (from < 0.8 ? { to: 0.9, title: "Raise the payroll floor to 90% of the cap", blurb: "Every club has to spend almost to the cap — a club under the floor pays the shortfall." }
+                                   : { to: 0.76, title: "Lower the payroll floor back to 76% of the cap", blurb: "Clubs may spend less before the shortfall rule bites." }),
+    lean: (c, to, from) => { const s = (c.rich - 0.5) * 1.3 + (c.str - 0.5) * 0.2; return to > from ? s : -s; } },
+  { k: "leagueSize", w: 0.7, why: "Struggling and smaller clubs want the expansion fees; contenders don't want to lose a player, or see the talent spread thinner.",
+    ok: (G) => G.teams.length === rules(G).leagueSize && G.teams.length < EXPANSION_MAX && expansionMarkets(G).length >= 2,
+    label: (v) => `${v} clubs`,
+    propose: (from, G) => { const m = expansionMarkets(G), e = m.find((x) => x.conf === 0), w = m.find((x) => x.conf === 1);
+      return { to: from + 2, title: `Expand the league to ${from + 2} clubs`,
+        blurb: `${e && w ? `${e.city} and ${w.city} get clubs` : "Two new clubs join"} next season, stocked by an expansion draft: every club protects 7 forwards, 3 defencemen and a goalie and can lose one other player. Each existing club gets a $${EXPANSION_FEE}M share of the fees.` }; },
+    lean: (c, to, from) => { const s = (0.5 - c.rich) * 0.5 + (0.5 - c.str) * 0.7 - c.trad * 0.25 + 0.05; return to > from ? s : -s; } },
+];
 
 /* --------------------------------- random --------------------------------- */
 // Seeded so the headless harness reproduces a season exactly.
@@ -2340,7 +2683,7 @@ const ppPct = (t) => (t && t.pp ? (t.ppg / t.pp) * 100 : 0);
 const pkPct = (t) => (t && t.pk ? (1 - t.pkga / t.pk) * 100 : 0);
 
 function capSpace(G, teamId) { return round1(rules(G).capAmount - capHit(G, teamId)); }
-function capFloor(G) { return round1(rules(G).capAmount * CAP_FLOOR_PCT); }
+function capFloor(G) { return round1(rules(G).capAmount * (rules(G).floorPct || CAP_FLOOR_PCT)); }
 
 /* --------------------------------- rosters -------------------------------- */
 
@@ -2631,9 +2974,9 @@ function strengthRank(G, teamId) {
 const CAL_DAYS_PER_ROUND = 2.15;   // an 82-game season runs ~176 calendar days
 
 function buildSchedule(G) {
-  const n = TEAMS.length;
+  const n = G.teams.length;   // 32, or more after an expansion (always even)
   const len = ruleValue(G, "seasonLen");
-  const arr = TEAMS.map((_, i) => i);
+  const arr = G.teams.map((_, i) => i);
   const half = n / 2;
   // The circle method decides WHO plays; a running home count decides WHERE, so
   // the split stays even however many times the cycle repeats.
@@ -2711,7 +3054,7 @@ function restFor(G, teamId) {
 function newGame(userTeam, opts) {
   opts = opts || {};
   const G = {
-    v: 1,
+    v: 1, teamsV: TEAMS_V,
     seed: (opts.seed != null ? opts.seed : Math.floor(Math.random() * 1e9)) | 0,
     nextPid: 1,
     year: opts.year || 2026,
@@ -2721,6 +3064,7 @@ function newGame(userTeam, opts) {
     fired: null,
     difficulty: opts.difficulty || "normal",
     rules: Object.assign({}, RULES_DEFAULT, opts.rules || {}),
+    ruleVotes: !!opts.ruleVotes, ruleVote: null, voteHistory: [],   // the new-career screen passes ruleVotes: true
     pendingRules: null,
     phase: "regular",
     day: 0,
@@ -2866,10 +3210,199 @@ function seedPicks(G, fromYear, years) {
   }
 }
 
+/* -------------------------------- expansion --------------------------------
+ * A league vote can grow the league two clubs at a time (`leagueSize`: 32 → 34
+ * → 36). The new clubs join at the rollover — one per conference, each in its
+ * conference's smaller division — in the biggest open markets on the MARKETS
+ * list (the same cities a relocating owner could move to).
+ *
+ * They are stocked the way the real thing is: an EXPANSION DRAFT. Every existing
+ * club protects seven forwards, three defencemen and a goalie (players 21 and
+ * under, and anyone with a no-trade clause, are exempt) and loses at most one of
+ * the rest. The new clubs alternate picks, each taking the best exposed player
+ * it still needs. Then each gets first call on the free-agent pool and fills
+ * the rest of its roster and its farm with players of its own. Every existing
+ * club is paid a share of the expansion fees.
+ *
+ * Your protected list is chosen for you (your best 7F/3D/1G); the news tells you
+ * who you lost.
+ * ------------------------------------------------------------------------- */
+const EXPANSION_MAX = 36;
+const EXPANSION_FEE = 2;           // $M to every existing club, through next year's budget
+const EXPANSION_PROTECT = { F: 7, D: 3, G: 1 };
+const EXPANSION_EAST = ["Atlanta", "Hamilton", "Quebec City", "Hershey"];
+const posGroup = (p) => (p.pos === "D" ? "D" : p.pos === "G" ? "G" : "F");
+const keepValue = (p) => p.ovr + Math.max(0, 25 - p.age) * 0.8;
+function expansionAbbr(G, city) {
+  const words = city.split(" ");
+  let a = (words.length > 1 ? words.map((w) => w[0]).join("") : city.slice(0, 3)).toUpperCase();
+  const used = new Set(G.teams.map((t) => t.abbr));
+  for (let k = 2; used.has(a); k++) a = a.slice(0, 2) + k;
+  return a;
+}
+// Every open market, biggest first, with the conference it would join.
+function expansionMarkets(G) {
+  const used = new Set();
+  G.teams.forEach((t) => { used.add(t.city); if (t.movedFrom) t.movedFrom.forEach((c) => used.add(c)); });
+  return MARKETS.filter((m) => !used.has(m.city))
+    .map((m) => ({ ...m, conf: EXPANSION_EAST.includes(m.city) ? 0 : 1 }))
+    .sort((a, b) => b.mkt - a.mkt);
+}
+function expansionProtected(G, teamId) {
+  const keep = new Set();
+  const org = rosterOf(G, teamId, true);
+  Object.entries(EXPANSION_PROTECT).forEach(([grp, n]) => {
+    org.filter((p) => posGroup(p) === grp).sort((a, b) => keepValue(b) - keepValue(a))
+      .slice(0, n).forEach((p) => keep.add(p.id));
+  });
+  return keep;
+}
+function exposedPlayers(G, teamId) {
+  const keep = expansionProtected(G, teamId);
+  return rosterOf(G, teamId, true).filter((p) => !keep.has(p.id) && p.age > 21 && !p.ntc && p.contract);
+}
+function addExpansionClub(G, m) {
+  const id = G.teams.length;
+  const divs = DIVS.map((_, d) => d).filter((d) => DIV_CONF[d] === m.conf);
+  const size = (d) => G.teams.filter((t) => t.div === d).length;
+  const div = divs.sort((a, b) => size(a) - size(b) || a - b)[0];
+  // Last year's gate becomes this year's budget at the rollover; a new club is
+  // given a market-sized one so it isn't born on the floor.
+  const gates = G.teams.map((t) => t.revenue || 0), avgGate = gates.reduce((s, x) => s + x, 0) / Math.max(1, gates.length);
+  const t = {
+    id, city: m.city, name: m.name, abbr: expansionAbbr(G, m.city), conf: m.conf, div, mkt: m.mkt,
+    w: 0, l: 0, otl: 0, pts: 0, gf: 0, ga: 0, gp: 0, streak: 0, l10: [],
+    lines: null, lineChem: [0, 0, 0, 0], lineSig: [null, null, null, null],
+    pairChem: [0, 0, 0], pairSig: [null, null, null],
+    cupWins: 0, playoffApps: 0,
+    revenue: round1(avgGate * (0.8 + m.mkt * 0.06)), budget: round1(20 + m.mkt * 6),
+    expansion: G.year,
+  };
+  t.coach = genCoach(G, 50 + t.mkt * 3);
+  t.farmRec = blankFarmRec();
+  G.teams.push(t);
+  if (G.lastPlayed) G.lastPlayed[id] = -9;
+  // Picks in every year the league already trades.
+  [...new Set(G.picks.map((pk) => pk.year))].filter((y) => y >= G.year).forEach((y) => {
+    for (let rd = 1; rd <= PICK_ROUNDS; rd++) G.picks.push({ year: y, round: rd, owner: id, orig: id });
+  });
+  return t;
+}
+function expandLeague(G) {
+  const target = Math.min(EXPANSION_MAX, rules(G).leagueSize || TEAMS.length);
+  if (G.teams.length >= target) return [];
+  const old = G.teams.map((t) => t.id), added = [];
+  while (G.teams.length < target) {
+    const conf = added.length % 2;   // East, then West
+    const open = expansionMarkets(G);
+    const m = open.find((x) => x.conf === conf) || open[0];
+    if (!m) break;
+    added.push(addExpansionClub(G, { ...m, conf }));
+  }
+  if (!added.length) return [];
+  // The expansion draft.
+  const pool = {};
+  old.forEach((id) => { pool[id] = exposedPlayers(G, id); });
+  const raided = new Set(), took = {};
+  for (let turn = 0, guard = 0; raided.size < old.length && guard < 500; turn++, guard++) {
+    const club = added[turn % added.length];
+    const have = rosterOf(G, club.id, true);
+    const need = (p) => (have.filter((q) => q.pos === p.pos).length < (ROSTER_SHAPE[p.pos] || 0) ? 6 : -6);
+    let best = null, bestS = -1e9;
+    old.forEach((oid) => {
+      if (raided.has(oid)) return;
+      pool[oid].forEach((p) => { const s = p.ovr + need(p) + Math.max(0, 27 - p.age) * 0.5; if (s > bestS) { bestS = s; best = p; } });
+    });
+    if (!best) break;
+    raided.add(best.teamId);
+    took[best.teamId] = best.id;
+    best.teamId = club.id;
+    best.farm = false;
+  }
+  const cap = rules(G).capAmount;
+  const pay = (p, k) => round1(clamp(marketValue(G, p) * k, MIN_SALARY, cap * MAX_SALARY_PCT));
+  added.forEach((t) => {
+    // First call on the open market.
+    G.freeAgents.map((id) => G.players[id]).filter(Boolean).sort((a, b) => b.ovr - a.ovr).slice(0, 3).forEach((p) => {
+      p.teamId = t.id; p.farm = false;
+      p.contract = { amt: pay(p, 1), yrs: ri(G, 1, 3) };
+      G.freeAgents = G.freeAgents.filter((x) => x !== p.id);
+    });
+    // The rest of the roster, then a farm.
+    Object.entries(ROSTER_SHAPE).forEach(([pos, count]) => {
+      for (let k = rosterOf(G, t.id).filter((p) => p.pos === pos).length; k < count; k++) {
+        const p = genPlayer(G, pos, 54 - k * 2, ri(G, 21, 30));
+        p.teamId = t.id;
+        p.contract = { amt: pay(p, 0.9), yrs: ri(G, 1, 3) };
+        G.players[p.id] = p;
+      }
+    });
+    for (let k = 0; k < 5; k++) {
+      const p = genPlayer(G, pick(G, ["C", "LW", "RW", "D", "G"]), 42, ri(G, 19, 24));
+      p.teamId = t.id; p.farm = true;
+      p.contract = { amt: MIN_SALARY, yrs: ri(G, 1, 3) };
+      G.players[p.id] = p;
+    }
+    t.lines = autoLines(G, t.id);
+  });
+  old.forEach((id) => {
+    const t = G.teams[id];
+    t.revenue = round1((t.revenue || 0) + EXPANSION_FEE / 0.42);   // lands as +$2M on this year's budget
+    t.lines = null;
+  });
+  const names = added.map((t) => `${t.city} ${t.name}`).join(" and ");
+  news(G, `Expansion: the ${names} join the league for ${G.year}. Every club gets a $${EXPANSION_FEE}M share of the fees.`, "info");
+  const lost = took[G.userTeam];
+  if (lost != null) {
+    const p = G.players[lost], to = G.teams[p.teamId];
+    news(G, `Expansion draft: the ${to.city} ${to.name} claimed ${fullName(p)} from your unprotected list.`, "bad");
+  }
+  G.expansions = (G.expansions || []).concat([{ year: G.year, clubs: added.map((t) => t.id), took }]);
+  return added;
+}
+
 /* --------------------------- migrating old saves --------------------------- */
+/* Real teams for old saves (Nov 2026). Saves made before this have invented clubs
+   (Hartford Colonials…) in the TEAMS slots; realTeams() gives each slot its real NHL club —
+   same conference and division, so standings and history still line up — and rewrites the
+   old names kept as text. Clubs added by expansion keep their names; a club that relocated
+   keeps its new city. Guarded by G.teamsV; newGame stamps it. */
+const TEAMS_V = 1;
+function realTeams(G) {
+  if (!G || !Array.isArray(G.teams) || G.teamsV === TEAMS_V) return;
+  const nameMap = {}, abbrMap = {};
+  G.teams.forEach((t, i) => {
+    const d = TEAMS[i]; if (!d || (t.movedFrom && t.movedFrom.length)) return;
+    const oldFull = `${t.city} ${t.name}`, newFull = `${d.city} ${d.name}`;
+    if (oldFull !== newFull) nameMap[oldFull] = newFull;
+    if (t.name !== d.name && t.name && t.name.length > 3) nameMap[t.name] = d.name;
+    if (t.abbr && t.abbr !== d.abbr) abbrMap[t.abbr] = d.abbr;
+    t.city = d.city; t.name = d.name; t.abbr = d.abbr; t.mkt = d.mkt; t.conf = d.conf; t.div = d.div;
+  });
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const keys = Object.keys(nameMap).sort((a, b) => b.length - a.length);
+  const re = keys.length ? new RegExp("(?<![\\w])(" + keys.map(esc).join("|") + ")(?![\\w])", "g") : null;
+  const ABBR_KEY = /abbr|team|club|opp|from|^to$|win|los|home|away|^h$|^a$/i;
+  const fix = (x, k) => nameMap[x] || (abbrMap[x] && ABBR_KEY.test(k) ? abbrMap[x] : (re && x.length > 4 ? x.replace(re, (m) => nameMap[m]) : x));
+  const seen = new Set();
+  const walk = (v) => {
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    for (const k of Object.keys(v)) { const x = v[k]; if (typeof x === "string") { const y = fix(x, k); if (y !== x) v[k] = y; } else if (x && typeof x === "object") walk(x); }
+  };
+  G.teams.forEach((t) => { seen.add(t); for (const k of Object.keys(t)) { if (k === "city" || k === "name" || k === "abbr") continue; const x = t[k];
+    if (typeof x === "string") { const y = fix(x, k); if (y !== x) t[k] = y; } else if (x && typeof x === "object") walk(x); } });
+  for (const k of Object.keys(G)) { if (k !== "teams") { const x = G[k]; if (x && typeof x === "object") walk(x); } }
+  G.teamsV = TEAMS_V;
+}
 function migrate(G) {
   if (!G) return G;
   G.rules = Object.assign({}, RULES_DEFAULT, G.rules || {});
+  try { realTeams(G); } catch (e) { console.error("[pocketgm] real-teams rename failed", e); }   // invented clubs → the real NHL clubs
+  // League rule votes: an old save never chose, so they stay off (null) until the offseason card asks.
+  if (G.ruleVotes === undefined) G.ruleVotes = null;
+  if (G.ruleVote === undefined) G.ruleVote = null;
+  if (!G.voteHistory) G.voteHistory = [];
   if (!G.picks) G.picks = [];
   if (!G.news) G.news = [];
   if (!G.history) G.history = [];
@@ -3328,7 +3861,12 @@ function simGame(G, homeId, awayId, opts) {
   const R = rules(G);
   const hl = ensureLines(G, homeId), al = ensureLines(G, awayId);
   const home = emptyBox(G, homeId), away = emptyBox(G, awayId);
-  const hG = pickStarter(G, hl, opts.homeRest), aG = pickStarter(G, al, opts.awayRest);
+  // `homeGoalie`/`awayGoalie` name the man in the net outright. Only the what-if
+  // replay passes them, and only on its copy; no draw is made either way, so a
+  // game without them is the game it always was.
+  const forced = (id, box) => (id != null && box.players[id] ? id : null);
+  const hG = forced(opts.homeGoalie, home) != null ? opts.homeGoalie : pickStarter(G, hl, opts.homeRest);
+  const aG = forced(opts.awayGoalie, away) != null ? opts.awayGoalie : pickStarter(G, al, opts.awayRest);
   home.goalie = hG; away.goalie = aG;
   // Events are only recorded when somebody is going to watch. The engine works
   // in aggregate per matchup, so each event gets a clock time and the whole log
@@ -3898,9 +4436,10 @@ function simDay(G) {
   day.forEach((fx) => {
     if (fx.played) return;
     const mine = fx.home === G.userTeam || fx.away === G.userTeam;
-    const res = simGame(G, fx.home, fx.away, {
-      homeRest: restFor(G, fx.home), awayRest: restFor(G, fx.away), events: mine, log: mine,
-    });
+    const gameOpts = { homeRest: restFor(G, fx.home), awayRest: restFor(G, fx.away), events: mine, log: mine };
+    // The what-if replay needs the night as it stood BEFORE the puck dropped.
+    if (mine) keepPregame(G, fx.home, fx.away, gameOpts);
+    const res = simGame(G, fx.home, fx.away, gameOpts);
     applyGame(G, res);
     fx.played = true; fx.hg = res.hg; fx.ag = res.ag; fx.ot = res.ot; fx.so = res.so;
     playedToday.add(fx.home); playedToday.add(fx.away);
@@ -3924,6 +4463,7 @@ function simDay(G) {
     checkPromises(G); demandOffers(G); rollHoldouts(G); aiAnswerDemands(G);
   }
   checkMilestones(G);
+  trackGold(G);
   // The media, if there's anything worth asking. Reads state; draws nothing.
   if (!G.presser) { const q = pickPresser(G); if (q) G.presser = q; }
   // Clubs ring about listed players every few days rather than instantly.
@@ -3962,6 +4502,202 @@ function simDay(G) {
   return G;
 }
 function simDays(G, n) { for (let i = 0; i < n && G.phase === "regular"; i++) simDay(G); return G; }
+
+/* ================================= WHAT IF? ================================
+ * Replay one finished game of your own club with ONE decision changed, and put
+ * the alternative beside what really happened.
+ *
+ * `simGame` is not a pure function here: it draws from the save's own seeded
+ * stream (`G.seed`), and it writes — `ensureLines` rebuilds `t.lines`, and
+ * `lineChemistry`/`pairChemistry` advance every streak. So a replay NEVER
+ * touches the save. It runs in a small copied world holding just the two clubs
+ * and their players, with its own seed, and nothing is ever applied.
+ *
+ * Two modes, and the result says which it was (`exact`):
+ *  - `keepPregame` photographs the two clubs the instant before your game is
+ *    played. From that, an UNCHANGED replay reproduces the real score to the
+ *    goal — `whatIfBase` proves it every time before claiming it — so the
+ *    changed replay is the same night with the same bounces and one thing
+ *    different. The photograph lives in memory only (`PREGAME`): two rosters
+ *    are ~80 KB and the save is already near the storage ceiling.
+ *  - After a reload there is no photograph, and the night can't be rebuilt:
+ *    fatigue, injuries, rust and chemistry have all moved on. Then it is "a
+ *    re-roll with your change" on today's roster, and only the split over
+ *    `WHATIF_N` replays is shown, for the original setup and the changed one.
+ * Both modes run the split, on the SAME seeds for both setups, so the
+ * difference between the two columns is the decision and not the dice.
+ * ------------------------------------------------------------------------- */
+const WHATIF_N = 150;
+// The big containers no game reads. Everything else at the top of `G` is small
+// and travels with the photograph — a new field is copied unless listed here.
+const PREGAME_SKIP = ["players", "teams", "shotLog", "gameLog", "results", "schedule", "lastGame",
+  "history", "news", "log", "picks", "draftClass", "draftLog", "draftHistory", "draftOrder", "hall",
+  "records", "careerRecords", "freeAgents", "waivers", "worldCups", "worldCup", "gmSeasons",
+  "playoffs", "allStar", "awards", "offers"];
+const WHATIF_ICE = {
+  standard: { label: "Standard minutes", v: null },
+  top: { label: "Ride the top line", v: [0.40, 0.30, 0.20, 0.10] },
+  roll: { label: "Roll four lines", v: [0.28, 0.26, 0.24, 0.22] },
+};
+let PREGAME = null;
+
+function pregamePack(G, home, away) {
+  const top = {};
+  Object.keys(G).forEach((k) => { if (!PREGAME_SKIP.includes(k)) top[k] = G[k]; });
+  return JSON.stringify({
+    top, n: G.teams.length,
+    teams: [G.teams[home], G.teams[away]],
+    players: playersOf(G).filter((p) => p.teamId === home || p.teamId === away),
+  });
+}
+/* Called from `simDay`/`simSeriesGame` just before the user's game. Reads the
+   save, draws nothing, writes nothing to it. */
+function keepPregame(G, home, away, opts) {
+  PREGAME = {
+    year: G.year, day: G.day, home, away, playoff: !!opts.playoff,
+    opts: { homeRest: opts.homeRest, awayRest: opts.awayRest, playoff: !!opts.playoff,
+      events: !!opts.events, log: !!opts.log },
+    json: pregamePack(G, home, away),
+  };
+}
+// A fresh world every time: one replay's line shuffles must not reach the next.
+function whatIfWorld(json) {
+  const pk = JSON.parse(json);
+  const S = pk.top;
+  S.teams = new Array(pk.n);
+  pk.teams.forEach((t) => { S.teams[t.id] = t; });
+  S.players = {};
+  pk.players.forEach((p) => { S.players[p.id] = p; });
+  return S;
+}
+const whatIfSame = (r, game) => !!r && r.hg === game.hg && r.ag === game.ag
+  && !!r.ot === !!game.ot && !!r.so === !!game.so;
+
+/* Where a replay of this game starts from. `game` is a `G.lastGame`-shaped row
+   ({day, home, away, hg, ag, ot, so, playoff, boxes}). */
+function whatIfBase(G, game) {
+  if (!game || !G.teams[game.home] || !G.teams[game.away]) return null;
+  const me = game.home === G.userTeam ? game.home : game.away === G.userTeam ? game.away : null;
+  if (me == null) return null;
+  const isHome = me === game.home;
+  const P = PREGAME;
+  if (P && P.year === G.year && P.day === game.day && P.home === game.home && P.away === game.away
+    && P.playoff === !!game.playoff) {
+    // Proven, not assumed: the photograph only counts if it replays the night.
+    let r = null;
+    try { r = simGame(whatIfWorld(P.json), game.home, game.away, Object.assign({}, P.opts)); } catch (e) { r = null; }
+    if (whatIfSame(r, game)) {
+      return { exact: true, json: P.json, opts: Object.assign({}, P.opts), me, isHome,
+        started: r.boxes[me].goalie };
+    }
+  }
+  // No photograph: today's clubs, and the men who really started if they can go.
+  const json = pregamePack(G, game.home, game.away);
+  const opts = { playoff: !!game.playoff, events: false, log: false };
+  const canGo = (tid) => {
+    const id = game.boxes && game.boxes[tid] ? game.boxes[tid].goalie : null;
+    const p = id != null ? G.players[id] : null;
+    return p && p.teamId === tid && !p.farm && p.inj <= 0 && !p.holdout && !p.ltir ? p.id : null;
+  };
+  const hg = canGo(game.home), ag = canGo(game.away);
+  if (hg != null) opts.homeGoalie = hg;
+  if (ag != null) opts.awayGoalie = ag;
+  const S = whatIfWorld(json);
+  const mine = isHome ? hg : ag;
+  const started = mine != null ? mine : pickStarter(S, ensureLines(S, me), null);
+  // The man who really played is hurt, sent down or gone: the "what happened"
+  // odds are then run with today's starter, and the modal has to say so.
+  const realGoalie = game.boxes && game.boxes[me] ? game.boxes[me].goalie : null;
+  return { exact: false, json, opts, me, isHome, started,
+    goalieGone: realGoalie != null && mine == null && realGoalie !== started };
+}
+
+/* The decisions the engine genuinely models, minus whatever was already the
+   case that night: who starts in goal, which line checks, how the forward
+   minutes are split, and how early the goalie comes off. */
+function whatIfOptions(G, game, base0) {
+  const base = base0 || whatIfBase(G, game);
+  if (!base) return [];
+  const S = whatIfWorld(base.json);
+  const t = S.teams[base.me];
+  const out = [];
+  activeRoster(S, base.me).filter((p) => p.pos === "G" && p.id !== base.started)
+    .sort((a, b) => b.ovr - a.ovr)
+    .forEach((p) => out.push({ id: `goalie:${p.id}`, group: "Starting goalie",
+      label: `Start ${fullName(p)} in goal`, change: { k: "goalie", v: p.id } }));
+  const check = t.checkLine == null ? null : t.checkLine;
+  [null, 0, 1, 2, 3].filter((k) => k !== check).forEach((k) => out.push({
+    id: `check:${k}`, group: "Checking line",
+    label: k == null ? "Checking line: no matching" : `Checking line: Line ${k + 1}`,
+    change: { k: "check", v: k } }));
+  const ice = iceTimeF(t);
+  Object.entries(WHATIF_ICE).forEach(([k, d]) => {
+    const want = normalise(d.v, LINE_TOI);
+    if (want.every((v, i) => Math.abs(v - ice[i]) < 0.005)) return;
+    out.push({ id: `ice:${k}`, group: "Even-strength ice time", label: `Ice time: ${d.label}`,
+      change: { k: "ice", v: k } });
+  });
+  const pull = t.pull && PULL_TIMINGS[t.pull] ? t.pull : "normal";
+  Object.keys(PULL_TIMINGS).filter((k) => k !== pull).forEach((k) => out.push({
+    id: `pull:${k}`, group: "Pulling the goalie", label: `Pull the goalie: ${PULL_TIMINGS[k].label}`,
+    change: { k: "pull", v: k } }));
+  return out;
+}
+// Written onto the COPY, and only onto your own club.
+function applyWhatIf(S, base, change, opts) {
+  if (!change) return opts;
+  const t = S.teams[base.me];
+  if (change.k === "goalie") opts[base.isHome ? "homeGoalie" : "awayGoalie"] = change.v;
+  else if (change.k === "check") t.checkLine = change.v;
+  else if (change.k === "ice") t.iceF = WHATIF_ICE[change.v] ? WHATIF_ICE[change.v].v : null;
+  else if (change.k === "pull") t.pull = change.v;
+  return opts;
+}
+function whatIfLine(base, r) {
+  const us = base.isHome ? r.hg : r.ag, them = base.isHome ? r.ag : r.hg;
+  // An overtime or shootout loss is its own column in the regular season, as in
+  // the standings; in the playoffs a loss is a loss.
+  const res = us > them ? "W" : us === them ? "T" : (r.ot || r.so) && !r.playoffGame ? "OTL" : "L";
+  return { us, them, ot: !!r.ot, so: !!r.so, res };
+}
+function whatIfGame(G, game, change, n, salt) {
+  const base = whatIfBase(G, game);
+  if (!base) return null;
+  const N = n || WHATIF_N;
+  const play = (chg, seed, optsIn) => {
+    const S = whatIfWorld(base.json);
+    if (seed != null) S.seed = seed;
+    const opts = applyWhatIf(S, base, chg, Object.assign({}, optsIn));
+    const r = simGame(S, game.home, game.away, opts);
+    r.playoffGame = !!game.playoff;
+    return Object.assign(whatIfLine(base, r), { goalie: r.boxes[base.me].goalie });
+  };
+  const seed0 = JSON.parse(base.json).top.seed | 0;
+  const quiet = Object.assign({}, base.opts, { events: false, log: false });
+  const tally = (chg) => {
+    const out = { w: 0, l: 0, otl: 0, t: 0, gf: 0, ga: 0 };
+    for (let k = 0; k < N; k++) {
+      const x = play(chg, (seed0 + Math.imul(k + 1 + (salt || 0) * 7919, 0x9e3779b1)) | 0, quiet);
+      out[x.res === "W" ? "w" : x.res === "L" ? "l" : x.res === "OTL" ? "otl" : "t"]++;
+      out.gf += x.us; out.ga += x.them;
+    }
+    out.gf /= N; out.ga /= N;
+    return out;
+  };
+  const real = whatIfLine(base, { hg: game.hg, ag: game.ag, ot: game.ot, so: game.so, playoffGame: !!game.playoff });
+  // Who really played comes from the box score; `base.started` is who plays the
+  // replays, which after a reload can be today's starter instead.
+  real.goalie = game.boxes && game.boxes[base.me] && game.boxes[base.me].goalie != null
+    ? game.boxes[base.me].goalie : base.started;
+  return {
+    exact: base.exact, started: base.started, goalieGone: !!base.goalieGone, n: N, me: base.me, opp: base.isHome ? game.away : game.home, home: base.isHome,
+    playoff: !!game.playoff, change: change || null, real,
+    // The same night, the same bounces, one thing different. Only offered when
+    // the unchanged replay is known to reproduce the real score.
+    alt: base.exact && change ? play(change, null, base.opts) : null,
+    base: tally(null), chg: change ? tally(change) : null,
+  };
+}
 
 /* ------------------------------- standings -------------------------------- */
 
@@ -4095,6 +4831,41 @@ function clinchState(G) {
   });
   return out;
 }
+/* ---------------------------------------------------------------------------
+ * GOLD PLAN. The first night a club is mathematically eliminated, stamp what
+ * its record was (`t.gold`), so whatever it earns after that can be read off
+ * later as a difference — no per-game hook, and nothing to keep in sync. Reads
+ * the table only and draws no randomness, so a seeded season replays the same
+ * with the rule on or off. Only runs while the rule is live.
+ * ------------------------------------------------------------------------- */
+function trackGold(G) {
+  if (!rules(G).goldPlan || G.phase !== "regular") return;
+  if (rules(G).goldFrom === "deadline") {
+    // Everyone's line is stamped once, at the deadline; only non-playoff clubs are ranked later.
+    if (G.day < deadlineDay(G) || G.teams.some((t) => t.gold && t.gold.year === G.year)) return;
+    G.teams.forEach((t) => { t.gold = { year: G.year, day: G.day, pts: t.pts, w: t.w, gp: t.gp }; });
+    news(G, `The deadline has passed: from here, every point a non-playoff club earns counts toward the Gold Plan draft order.`, "info");
+    return;
+  }
+  const cs = clinchState(G);
+  G.teams.forEach((t) => {
+    if (t.gold && t.gold.year === G.year) return;
+    if (cs[t.id] && cs[t.id].eliminated) {
+      t.gold = { year: G.year, day: G.day, pts: t.pts, w: t.w, gp: t.gp };
+      if (t.id === G.userTeam) news(G, `You're out of the playoff race. Every point from here goes to the Gold Plan table — win, and you climb the draft.`, "info");
+    }
+  });
+}
+/* The side table: every non-playoff club, most post-elimination points first,
+   then the club eliminated EARLIER (it had less to play for), then the worse
+   record. A club still alive on the last night has zero and was never out. */
+function goldTable(G) {
+  return G.teams.filter((t) => !inPlayoffs(G, t.id)).map((t) => {
+    const g = t.gold && t.gold.year === G.year ? t.gold : null;
+    return { id: t.id, gold: g ? t.pts - g.pts : 0, wins: g ? t.w - g.w : 0, games: g ? t.gp - g.gp : 0,
+      day: g ? g.day : Infinity, pts: t.pts };
+  }).sort((a, b) => b.gold - a.gold || a.day - b.day || a.pts - b.pts);
+}
 const CLINCH_LABEL = {
   z: "has won the division",
   y: "has clinched a top-three place in the division",
@@ -4161,7 +4932,9 @@ function simSeriesGame(G, s) {
   // The user's playoff games get the same play-by-play and shot log his regular
   // season games get — a spring run is the part you most want to look back at.
   const mine = home === G.userTeam || away === G.userTeam;
-  const res = simGame(G, home, away, { playoff: true, events: mine, log: mine });
+  const gameOpts = { playoff: true, events: mine, log: mine };
+  if (mine) keepPregame(G, home, away, gameOpts);
+  const res = simGame(G, home, away, gameOpts);
   applyGame(G, res, { playoff: true });
   if (mine) {
     G.lastGame = { day: G.day, home, away, hg: res.hg, ag: res.ag,
@@ -4845,6 +5618,7 @@ function backfillAwards(G) {
 function finishSeason(G) {
   G.phase = "offseason";
   G.offseasonStep = "review";
+  openRuleVote(G);   // the clubs' rule-change ballot for this offseason (if votes are on)
   // Before `p.season` is blanked further down — that line IS the bonus test.
   settleBonuses(G);
   const champ = G.playoffs && G.playoffs.champion;
@@ -5478,7 +6252,15 @@ function buildDraftClass(G) {
      pick — happened invisibly. `G.lottery` records what the order would have
      been and what it became, which is all the reveal needs. */
   const preOrder = order.slice();
-  if (pool.length) {
+  if (rules(G).goldPlan && played) {
+    const tbl = goldTable(G);
+    order.length = 0; tbl.forEach((r) => order.push(r.id));
+    G.lottery = null;
+    G.goldResult = { year: G.year, table: tbl.map((r) => ({ ...r, day: r.day === Infinity ? null : r.day })), from: preOrder.indexOf(order[0]) + 1 };
+    const w = G.teams[order[0]], top = tbl[0];
+    if (order[0] === G.userTeam) news(G, `Gold Plan: your ${top.gold} points after elimination won the first overall pick.`, "good");
+    else if (w) news(G, `Gold Plan: ${w.city} ${w.name} won the first overall pick with ${top.gold} points after elimination.`, "info");
+  } else if (pool.length) {
     const wts = pool.map((_, i) => Math.pow(pool.length - i, 1.6));
     const tot = wts.reduce((a, b) => a + b, 0);
     let x = rnd(G) * tot, winner = pool[0];
@@ -7926,8 +8708,11 @@ function retirementChance(G, p) {
 }
 
 function startNextSeason(G) {
+  resolveRuleVote(G);   // an unanswered rule ballot is decided without you; passes stage into pendingRules
   applyPendingRules(G);
+  applyRevShare(G);   // a passed revenue-sharing vote pools budgets from this season on
   G.year++;
+  expandLeague(G);   // a passed expansion vote: new clubs and an expansion draft, before the market fills rosters
   // Ageing and contract expiry already happened at the end of the playoffs.
   // What's left is to fill out the league and rebuild the calendar.
   aiFreeAgency(G);
@@ -8783,6 +9568,34 @@ function GoalieWorkload({ log }) {
  * should read as "×3", not as three separate rows you have to count.
  * ------------------------------------------------------------------------- */
 
+/* Where he finished on the ballots, year by year. A counting title shows the
+   count; a voted trophy shows the share of the vote. Hidden for a man who was
+   never named, and for seasons from before ballots were kept. */
+function AwardVotingCard({ G, p }) {
+  const rows = awardVotingOf(G, p);
+  if (!rows.length) return null;
+  return (
+    <Section title="Award voting" className="p-3">
+      <div className="space-y-1 pt-1 max-h-56 overflow-y-auto">
+        {rows.map((r, i) => {
+          const counted = r.k === "scoring" || r.k === "goals";
+          return (
+            <div key={i} className="flex items-baseline gap-2 text-sm">
+              <span className="w-10 text-slate-500 tnum text-xs">{r.year}</span>
+              <span className={`w-8 tnum ${r.place === 1 ? "text-amber-300 font-semibold" : "text-slate-300"}`}>{ordinal(r.place)}</span>
+              <span className="flex-1 text-slate-200">{AWARD_LABEL[r.k] || r.k}</span>
+              <span className="text-xs text-slate-400 tnum">
+                {counted ? (r.val != null ? `${Math.round(r.val)} ${r.k === "scoring" ? "pts" : "g"}` : "—")
+                  : `${Math.round((r.share || 0) * 100)}% of the vote`}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
 function TrophyCase({ G, p }) {
   const rings = p.rings || [];
   const stars = p.allStars || [];
@@ -9127,6 +9940,27 @@ function RatingCompareBar({ label, a, b }) {
   );
 }
 
+/* One number each, mirrored around the label, with a bar split in proportion —
+   for counts (career totals), where the two values share a scale but have no
+   ceiling. Never divides by zero. */
+function CompareBar({ label, a, b }) {
+  const va = a || 0, vb = b || 0;
+  const tot = Math.max(1, va + vb);
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <div className="w-12 text-right tnum text-sky-300">{va.toLocaleString()}</div>
+      <div className="flex-1">
+        <div className="text-[11px] uppercase text-slate-400 text-center leading-tight">{label}</div>
+        <div className="h-1.5 bg-[#0d1728] rounded overflow-hidden border border-[#1e2b45] flex">
+          <div className="h-full bg-sky-500" style={{ width: `${(va / tot) * 100}%` }} />
+          <div className="h-full bg-emerald-500" style={{ width: `${(vb / tot) * 100}%` }} />
+        </div>
+      </div>
+      <div className="w-12 tnum text-emerald-300">{vb.toLocaleString()}</div>
+    </div>
+  );
+}
+
 /* A search box that resolves to one player. Mirrors CommandPalette's player
    search rather than a giant <select> — the league runs well past a thousand
    names. */
@@ -9260,6 +10094,34 @@ function CompareModal({ G, initial, onClose }) {
           </Section>
           <Section title="This season" className="p-3">
             <CompareSeasonLine G={G} a={pa} b={pb} />
+          </Section>
+          <Section title="Career totals" className="p-3 space-y-1.5">
+            {(() => {
+              // `careerTotals` already adds the live season to the archive, so a
+              // comparison in February isn't a year short.
+              const ta = careerTotals(pa), tb = careerTotals(pb);
+              const rows = pa.pos === "G"
+                ? [["Games", "gp"], ["Wins", "w"], ["Shutouts", "so"]]
+                : [["Games", "gp"], ["Goals", "g"], ["Assists", "a"], ["Points", null], ["Penalty min", "pim"]];
+              return rows.map(([label, k]) => (
+                <CompareBar key={label} label={label}
+                  a={k ? ta[k] : ta.g + ta.a} b={k ? tb[k] : tb.g + tb.a} />
+              ));
+            })()}
+          </Section>
+          <Section title="Awards" className="p-3">
+            <div className="grid grid-cols-2 gap-3 pt-1 text-sm">
+              {[pa, pb].map((p, i) => {
+                const chips = awardChips(G, p).slice(0, 5);
+                return (
+                  <div key={p.id} className="space-y-0.5">
+                    {chips.length ? chips.map((c) => (
+                      <div key={c.a}><span className={i === 0 ? "text-sky-300" : "text-emerald-300"}>{c.n}×</span> {c.a}</div>
+                    )) : <div className="text-slate-500">No major awards</div>}
+                  </div>
+                );
+              })}
+            </div>
           </Section>
           <div className="grid sm:grid-cols-2 gap-3">
             {[pa, pb].map((p) => (
@@ -9449,6 +10311,7 @@ function PlayerModal({ G, setG, pid, onClose, onGo, onCompare }) {
             </Section>
           ) : null}
           <TrophyCase G={G} p={p} />
+          <AwardVotingCard G={G} p={p} />
         </div>
 
         <div className="space-y-3">
@@ -11477,7 +12340,9 @@ function GameTab({ G, openPlayer }) {
   const lg = G.lastGame;
   const [upTo, setUpTo] = useState(1e9);
   const [tab, setTab] = useState("play");
+  const [whatIf, setWhatIf] = useState(false);
   if (!lg) return <div className="text-slate-400 text-sm">No game to watch yet — play a day first.</div>;
+  const mineGame = lg.home === G.userTeam || lg.away === G.userTeam;
   const H = G.teams[lg.home], A = G.teams[lg.away];
   const events = (lg.events || []).filter((e) => e.t <= upTo);
   const running = events.reduce((acc, e) => {
@@ -11537,6 +12402,11 @@ function GameTab({ G, openPlayer }) {
       <div className="flex gap-2 flex-wrap">
         <button className={tab === "play" ? btnPri : btnGhost} onClick={() => setTab("play")}>Play-by-play</button>
         <button className={tab === "box" ? btnPri : btnGhost} onClick={() => setTab("box")}>Box score</button>
+        {mineGame ? (
+          <button className={btnGhost} title="Replay this game with one decision changed"
+            onClick={() => setWhatIf(true)}>What if?</button>
+        ) : null}
+        {whatIf ? <WhatIfModal G={G} game={lg} onClose={() => setWhatIf(false)} /> : null}
         {tab === "play" ? (
           <>
             <div className="flex-1" />
@@ -13381,6 +14251,8 @@ function ManagerCareer({ G, openTeam }) {
           { key: "man", label: "The board asked", get: (r) => (r.mandate || ""), cls: "text-xs text-slate-400" },
           { key: "met", label: "", get: (r) => (r.met ? 1 : 0),
             cell: (r) => <span className={r.met ? "text-emerald-400" : "text-rose-400"}>{r.met ? "met" : "missed"}</span> },
+          { key: "card", label: "", get: () => 0,
+            cell: (r) => <SeasonCardBtn G={G} year={r.year} label="📸" cls="text-sm px-1 hover:opacity-80" /> },
         ]} />
     </Section>
   );
@@ -13475,6 +14347,268 @@ function seasonSummaryData(G, h) {
   return { year: h.year, champ, table, leaders, awards,
     userRecord: h.userRecord, rounds: h.rounds != null ? h.rounds : null };
 }
+/* ------------------------------- season card ------------------------------
+ * One finished season of one club as a poster you can save or send: 1080×1350,
+ * drawn on a canvas in the club's own colours from data the save already has.
+ * NOTHING is stored — `seasonCardData` reads `G.gmSeasons` (the manager's row,
+ * stamped with the club, so a season at a previous job still draws that club),
+ * the club's `t.seasons` row, `G.history` and the players' career rows.
+ *
+ * Team leaders come from CAREER rows, not `p.season`: by the time the card can
+ * be asked for, the rollover has blanked the live line. A traded man has one
+ * row per club, so only what he did HERE counts.
+ * ------------------------------------------------------------------------- */
+const CARD_FINISH = ["Lost in the first round", "Lost in the second round",
+  "Lost in the Conference Final", "Lost in the Cup Final"];
+const CARD_AWARD = { mvp: "Most Valuable Player", scoring: "Scoring title", goals: "Goal-scoring title",
+  defence: "Best defenceman", goalie: "Best goaltender", rookie: "Rookie of the year" };
+/* The row a card is drawn from. Saves from before `gmSeasons` have none, so a
+   manager who has only ever had this one job gets it rebuilt from the league
+   history; one who has moved gets nothing rather than the wrong club. */
+function seasonCardRow(G, year) {
+  const own = (G.gmSeasons || []).find((r) => r.year === year);
+  if (own) return own;
+  const h = (G.history || []).find((x) => x.year === year);
+  const t = G.teams[G.userTeam];
+  if (!h || !h.userRecord || !t || (G.tenure || []).length) return null;
+  if (G.hiredYear != null && G.hiredYear > year) return null;
+  /* The club's own season row is exact. `h.rounds` is the mandate scale, which
+     caps at 3 and so can't tell a Conference Final loss from a Cup Final loss —
+     it is only the fallback for a save without the club row. */
+  const ts = (t.seasons || []).find((x) => x.year === year);
+  if (ts) {
+    return {
+      year, teamId: G.userTeam, abbr: t.abbr,
+      w: h.userRecord.w, l: h.userRecord.l, otl: h.userRecord.otl, pts: h.userRecord.pts,
+      playoffs: !!ts.playoffs || !!ts.cup, rounds: ts.cup ? 4 : ts.rounds || 0,
+      cup: !!ts.cup, mandate: null, met: null,
+    };
+  }
+  const got = h.rounds;
+  return {
+    year, teamId: G.userTeam, abbr: t.abbr,
+    w: h.userRecord.w, l: h.userRecord.l, otl: h.userRecord.otl, pts: h.userRecord.pts,
+    playoffs: got != null ? got > 0 : (h.champion === G.userTeam ? true : null),
+    rounds: h.champion === G.userTeam ? 4 : got != null ? Math.max(0, got - 1) : 0,
+    cup: h.champion === G.userTeam, mandate: null, met: null,
+  };
+}
+function seasonCardData(G, row) {
+  const t = row ? G.teams[row.teamId] : null;
+  if (!t) return null;
+  const ts = (t.seasons || []).find((x) => x.year === row.year) || null;
+  const h = (G.history || []).find((x) => x.year === row.year) || null;
+  let rank = null, of = null;
+  if (h && h.standings) {
+    const tb = h.standings.slice().sort((a, b) => b.pts - a.pts || b.w - a.w);
+    const i = tb.findIndex((x) => x.id === row.teamId);
+    if (i >= 0) { rank = i + 1; of = tb.length; }
+  }
+  // Everybody who played for this club that year, and what he did while here.
+  const here = [];
+  playersOf(G).forEach((p) => {
+    const rows = (p.career || []).filter((c) => c.year === row.year && c.teamId === row.teamId);
+    if (!rows.length) return;
+    const line = {};
+    rows.forEach((c) => Object.keys(c).forEach((k) => {
+      if (typeof c[k] === "number" && k !== "year" && k !== "teamId") line[k] = (line[k] || 0) + c[k];
+    }));
+    if (line.gp) here.push({ p, s: line });
+  });
+  const sk = here.filter((x) => x.p.pos !== "G"), gs = here.filter((x) => x.p.pos === "G");
+  const top = (list, get) => list.slice().sort((a, b) => get(b.s) - get(a.s) || a.p.id - b.p.id)[0];
+  const leaders = [];
+  [["goals", (x) => x.g || 0], ["assists", (x) => x.a || 0], ["points", (x) => pts(x)]].forEach(([label, get]) => {
+    const x = top(sk, get);
+    if (x && get(x.s) > 0) leaders.push({ k: label, name: shortName(x.p), v: get(x.s), text: `${get(x.s)} ${label}` });
+  });
+  const g = top(gs, (x) => (x.w || 0) * 1000 + (x.gp || 0));
+  if (g) {
+    leaders.push({ k: "goalie", name: shortName(g.p), v: g.s.w || 0,
+      text: `${g.s.w || 0} wins · ${svPct(g.s).toFixed(3).replace(/^0/, "")} SV%` });
+  }
+  // What the room won. A trophy counts if the man played here that year.
+  const mine = new Set(here.map((x) => x.p.id));
+  const honours = [];
+  Object.keys(CARD_AWARD).forEach((k) => {
+    const id = h && h.awards ? h.awards[k] : null;
+    if (id != null && mine.has(id) && G.players[id]) {
+      honours.push({ k, w: k === "mvp" ? 2 : 1, name: shortName(G.players[id]), award: CARD_AWARD[k] });
+    }
+  });
+  here.forEach((x) => {
+    if ((x.p.allStars || []).includes(row.year)) honours.push({ k: "allstar", w: 0, name: shortName(x.p), award: "All-Star" });
+  });
+  honours.sort((a, b) => b.w - a.w);
+  const rounds = row.rounds || 0;
+  const finish = row.cup ? "Won the Cup"
+    : row.playoffs ? CARD_FINISH[clamp(rounds, 0, 3)]
+    : row.playoffs === false ? "Missed the playoffs" : null;
+  const colour = clubColour(t);
+  return {
+    year: row.year, teamId: row.teamId, city: t.city, name: t.name, abbr: t.abbr,
+    c1: colour[0], c2: colour[1],
+    division: `${CONFS[t.conf] || ""} · ${DIVS[t.div] || ""}`,
+    w: row.w, l: row.l, otl: row.otl, pts: row.pts,
+    gf: ts ? ts.gf : null, ga: ts ? ts.ga : null, rank, of,
+    cup: !!row.cup, playoffs: row.playoffs, rounds, finish,
+    leaders, honours,
+    mandate: row.mandate || null, met: row.mandate ? !!row.met : null,
+    career: gmCareer(G),
+    file: `${String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "season"}-${row.year}.png`,
+  };
+}
+const CARD_FONT = "'Avenir Next Condensed','Barlow Condensed','Arial Narrow','Helvetica Neue',sans-serif";
+/* Pure drawing: sets the canvas size itself and reads only `d`. System fonts
+   and the save's own colours, so the canvas is never tainted and `toBlob`
+   works offline. No emoji is drawn — a trophy glyph depends on the platform's
+   emoji font, so the Cup is said in gold lettering instead. */
+function drawSeasonCard(cv, d) {
+  const W = 1080, H = 1350, X = 70;
+  cv.width = W; cv.height = H;
+  const c = cv.getContext("2d");
+  const font = (px, weight, italic) => { c.font = `${italic ? "italic " : ""}${weight || 700} ${px}px ${CARD_FONT}`; };
+  // Shrink to fit, then cut: a long name gets smaller before it gets shorter.
+  const fit = (text, px, floor, max, weight, italic) => {
+    let size = px;
+    font(size, weight, italic);
+    while (size > floor && c.measureText(text).width > max) { size -= 2; font(size, weight, italic); }
+    let out = text;
+    while (out.length > 1 && c.measureText(out).width > max) out = out.slice(0, -2).trimEnd() + "…";
+    return { text: out, size };
+  };
+  const bg = c.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, d.c1); bg.addColorStop(0.55, "#0b111e"); bg.addColorStop(1, "#05080f");
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  // The year as a watermark.
+  c.save();
+  c.globalAlpha = 0.08; c.fillStyle = d.c2; c.textAlign = "right";
+  font(620, 900, true); c.fillText(String(d.year).slice(-2), W - 20, 640);
+  c.restore();
+  c.save();
+  c.globalAlpha = 0.06; c.fillStyle = "#ffffff";
+  for (let i = 0; i < 9; i++) c.fillRect(0, 780 + i * 64, W, 2);
+  c.restore();
+  c.textAlign = "left";
+
+  c.fillStyle = "rgba(255,255,255,0.75)";
+  let f = fit(`${d.year} SEASON  ·  ${d.division}`.toUpperCase(), 34, 22, W - 140, 600);
+  c.fillText(f.text, X, 112);
+  c.fillStyle = "#ffffff";
+  f = fit(String(d.city).toUpperCase(), 124, 60, W - 140, 900, true);
+  c.fillText(f.text, X, 236);
+  c.fillStyle = d.c2;
+  f = fit(String(d.name).toUpperCase(), 84, 44, W - 140, 800, true);
+  c.fillText(f.text, X, 322);
+
+  // The record is the middle of the card.
+  c.fillStyle = "#ffffff";
+  f = fit(`${d.w}–${d.l}–${d.otl}`, 290, 150, W - 140, 900);
+  let y = 352 + Math.round(f.size * 0.8);
+  c.fillText(f.text, X, y);
+  y += 78;
+  c.fillStyle = d.c2;
+  f = fit([`${d.pts} POINTS`, d.rank ? `${ordinal(d.rank)} OF ${d.of}`.toUpperCase() : null].filter(Boolean).join("  ·  "),
+    54, 34, W - 140, 800);
+  c.fillText(f.text, X, y);
+  if (d.finish) {
+    y += 68;
+    c.fillStyle = d.cup ? "#facc15" : "#ffffff";
+    f = fit(d.finish.toUpperCase(), 54, 34, W - 140, 900);
+    c.fillText(f.text, X, y);
+  }
+  const bits = [];
+  if (d.gf != null) bits.push(`${d.gf} goals for`, `${d.ga} against`);
+  if (d.playoffs && !d.cup && d.rounds > 0) bits.push(`${d.rounds} playoff round${d.rounds === 1 ? "" : "s"} won`);
+  if (bits.length) {
+    y += 54;
+    c.fillStyle = "rgba(255,255,255,0.75)";
+    f = fit(bits.join("  ·  "), 36, 24, W - 140, 500);
+    c.fillText(f.text, X, y);
+  }
+  y += 40;
+  c.fillStyle = d.c2; c.fillRect(X, y, 120, 8);
+
+  // Two columns: who carried it, and what the room won.
+  const colW = 450, X2 = 560;
+  y += 62;
+  c.fillStyle = "rgba(255,255,255,0.55)";
+  font(28, 700); c.fillText("TEAM LEADERS", X, y); c.fillText("HONORS", X2, y);
+  const y0 = y + 50;
+  c.fillStyle = "#ffffff";
+  d.leaders.slice(0, 4).forEach((l, i) => {
+    f = fit(`${l.text} — ${l.name}`, 34, 24, colW, 600);
+    c.fillText(f.text, X, y0 + i * 50);
+  });
+  if (!d.leaders.length) { font(34, 500); c.fillText("No leaders on record.", X, y0); }
+  if (d.honours.length) {
+    d.honours.slice(0, 5).forEach((a, i) => {
+      c.fillStyle = a.w ? "#facc15" : "#ffffff";
+      f = fit(`${a.name} — ${a.award}`, 34, 24, colW, 600);
+      c.fillText(f.text, X2, y0 + i * 50);
+    });
+  } else {
+    c.fillStyle = "rgba(255,255,255,0.75)";
+    font(34, 500); c.fillText("A season in the books.", X2, y0);
+  }
+
+  if (d.mandate) {
+    c.fillStyle = "rgba(255,255,255,0.75)";
+    f = fit(`The board asked: ${d.mandate}`, 32, 22, W - 140 - 170, 500);
+    c.fillText(f.text, X, 1218);
+    const w = c.measureText(f.text).width;
+    c.fillStyle = d.met ? "#34d399" : "#fb7185";
+    font(32, 800); c.fillText(d.met ? "MET" : "MISSED", X + w + 22, 1218);
+  }
+  c.fillStyle = "rgba(255,255,255,0.6)";
+  const cr = d.career;
+  f = fit(`GM  ·  career ${cr.w}–${cr.l}–${cr.otl}${cr.cups ? `  ·  ${cr.cups} Cup${cr.cups === 1 ? "" : "s"}` : ""}`,
+    28, 20, 600, 600);
+  c.fillText(f.text, X, 1290);
+  c.textAlign = "right";
+  font(28, 800); c.fillText("POCKET GM HOCKEY", W - X, 1290);
+  c.textAlign = "left";
+  return cv;
+}
+
+/* Where one man has finished on every ballot he has been named on — the trophy
+   case only says what he WON. Read straight off the stored ballots, newest
+   first; a year voted before ballots were kept simply has no rows. */
+function awardVotingOf(G, p) {
+  const out = [];
+  const seen = new Set();
+  const read = (A, year) => {
+    if (!A || !A.votes || year == null || seen.has(year)) return;
+    seen.add(year);
+    Object.keys(AWARD_LABEL).forEach((k) => {
+      let b = A.votes[k] || [];
+      /* The scoring titles are decided on a tie-break (goals) the ballot's sort
+         doesn't see, so the man who holds the trophy is put first and the rest
+         keep their ballot order behind him. */
+      const w = A[k];
+      if (w != null && b.length && b[0].id !== w && b.some((v) => v.id === w)) {
+        b = [b.find((v) => v.id === w)].concat(b.filter((v) => v.id !== w));
+      }
+      const i = b.findIndex((v) => v.id === p.id);
+      if (i >= 0) out.push({ year, k, place: i + 1, share: b[i].share, val: b[i].val });
+    });
+  };
+  (G.history || []).forEach((h) => read(h.awards, h.year));
+  read(G.awards, G.awards && G.awards.year != null ? G.awards.year : G.year);
+  return out.sort((a, b) => b.year - a.year || a.place - b.place);
+}
+/* A career in a few chips, for the compare view: Cups, then trophies by how
+   often, then All-Star nods. */
+function awardChips(G, p) {
+  const out = [];
+  if ((p.rings || []).length) out.push({ a: "Cup", n: p.rings.length });
+  const by = {};
+  (p.trophies || []).forEach((t) => { by[t.award] = (by[t.award] || 0) + 1; });
+  Object.keys(by).sort((a, b) => by[b] - by[a] || (a === "mvp" ? -1 : b === "mvp" ? 1 : 0))
+    .forEach((k) => out.push({ a: AWARD_LABEL[k] || k, n: by[k] }));
+  if ((p.allStars || []).length) out.push({ a: "All-Star", n: p.allStars.length });
+  return out;
+}
 function seasonSummaryText(G, h) {
   const d = seasonSummaryData(G, h);
   const you = G.teams[G.userTeam];
@@ -13506,6 +14640,192 @@ function copyText(text, notify) {
   catch (e) { notify("Couldn't copy — select the text and copy it by hand."); }
   ta.remove();
 }
+/* The season card's button and its modal. The modal goes through a portal to
+   `document.body` and sits above every other layer (it can be opened from
+   inside the season summary modal, and from a table row that has its own
+   click), so clicks are stopped at its root — a React portal still bubbles to
+   its React parents, and without that a tap on the card would open the club
+   page behind it. */
+function SeasonCardModal({ G, row, onClose }) {
+  const ref = useRef(null);
+  const d = useMemo(() => seasonCardData(G, row), [row.year, row.teamId]);
+  useEffect(() => { if (ref.current && d) drawSeasonCard(ref.current, d); }, [d]);
+  useEffect(() => {
+    // Capture phase, so Escape closes the card and not the modal underneath it.
+    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    document.addEventListener("keydown", k, true);
+    return () => document.removeEventListener("keydown", k, true);
+  }, [onClose]);
+  if (!d) return null;
+  const save = () => {
+    const cv = ref.current;
+    if (!cv || !cv.toBlob) return;
+    cv.toBlob((blob) => {
+      if (!blob) return;
+      let f = null;
+      try { f = new File([blob], d.file, { type: "image/png" }); } catch (e) { f = null; }
+      if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
+        // Closing the share sheet is not an error.
+        navigator.share({ files: [f], title: `${d.year} ${d.city} ${d.name}` }).catch(() => {});
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = d.file;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }, "image/png");
+  };
+  const body = (
+    <div className="fixed inset-0 bg-black/80 flex items-start sm:items-center justify-center p-3 overflow-y-auto"
+      style={{ zIndex: 80 }} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <div className={`${card} p-3 my-4 w-full`} style={{ maxWidth: 452, borderTop: `3px solid ${d.c2}` }}
+        onClick={(e) => e.stopPropagation()}>
+        <canvas ref={ref} style={{ width: "100%", maxWidth: 420, height: "auto", borderRadius: 14, display: "block", margin: "0 auto" }} />
+        <div className="flex gap-2 justify-center mt-3">
+          <button className={btnPri} onClick={save}>Save or share the image</button>
+          <button className={btnGhost} onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+  return ReactDOM.createPortal ? ReactDOM.createPortal(body, document.body) : body;
+}
+function SeasonCardBtn({ G, year, label, cls }) {
+  const [open, setOpen] = useState(false);
+  const row = seasonCardRow(G, year);
+  if (!row || !G.teams[row.teamId]) return null;
+  return (
+    <>
+      <button className={cls || btnGhost} title="Season card"
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}>{label || "📸 Season card"}</button>
+      {open ? <SeasonCardModal G={G} row={row} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/* What if? — one finished game of your own, one decision changed. All of the
+   work is `whatIfGame`, which never touches the save; the result lives in this
+   component's state and is gone when the modal closes. */
+function WhatIfModal({ G, game, onClose }) {
+  const base = useMemo(() => whatIfBase(G, game), [game.day, game.home, game.away]);
+  const options = useMemo(() => (base ? whatIfOptions(G, game, base) : []), [base]);
+  const [pick, setPick] = useState(options.length ? options[0].id : "");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [runs, setRuns] = useState(0);
+  if (!base) {
+    return <Modal title="What if?" onClose={onClose}>
+      <div className="text-sm text-slate-400">Only your own club's games can be replayed.</div>
+    </Modal>;
+  }
+  const opp = G.teams[base.isHome ? game.away : game.home];
+  const opt = options.find((o) => o.id === pick) || null;
+  const groups = Array.from(new Set(options.map((o) => o.group)));
+  const nm = (id) => (id != null && G.players[id] ? shortName(G.players[id]) : "—");
+  const run = () => {
+    if (!opt || busy) return;
+    setBusy(true);
+    // Let the button repaint before the replays block the thread.
+    setTimeout(() => {
+      let r = null;
+      try { r = whatIfGame(G, game, opt.change, WHATIF_N, runs); } catch (e) { r = null; }
+      setRes(r ? { ...r, label: opt.label } : null);
+      setRuns(runs + 1);
+      setBusy(false);
+    }, 30);
+  };
+  const tone = (x) => (x === "W" ? "text-emerald-400" : x === "L" ? "text-rose-400" : "text-amber-300");
+  const scoreLine = (x) => (
+    <div className="text-2xl font-bold tnum">
+      <span className={tone(x.res)}>{x.res}</span> {x.us}–{x.them}
+      {x.so ? <span className="text-xs text-slate-500 font-normal"> SO</span>
+        : x.ot ? <span className="text-xs text-slate-500 font-normal"> OT</span> : null}
+    </div>
+  );
+  const split = (t, n) => {
+    const pct = Math.round((t.w / Math.max(1, n)) * 100);
+    return (
+      <div className="mt-2">
+        <div className="flex items-center gap-2">
+          <div className="flex-1 h-2 bg-[#0d1728] rounded overflow-hidden border border-[#1e2b45]">
+            <div className={`h-full ${pct >= 50 ? "bg-emerald-500" : "bg-rose-500"}`} style={{ width: `${pct}%` }} />
+          </div>
+          <span className="w-10 text-right tnum text-sm">{pct}%</span>
+        </div>
+        <div className="text-xs text-slate-400 tnum mt-1">
+          {t.w}-{t.l}{game.playoff ? "" : `-${t.otl}`}{t.t ? ` (${t.t} tied)` : ""} over {n} replays
+          {" "}· avg {t.gf.toFixed(1)}–{t.ga.toFixed(1)}
+        </div>
+      </div>
+    );
+  };
+  const swing = res && res.chg ? Math.round(((res.chg.w - res.base.w) / res.n) * 100) : 0;
+  return (
+    <Modal wide title={`What if? · ${base.isHome ? "vs" : "at"} ${opp.city} ${opp.name}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <div className="text-slate-300">
+          Replays this game with one decision changed. Nothing in your save changes.
+          <div className="text-xs text-slate-500 mt-1">
+            {base.exact
+              ? "Replayed from the night itself — the same rosters, the same legs and the same bounces — so an unchanged replay gives the real score."
+              : "The night itself is no longer on record (it was played before this session), so this is a re-roll with your change, on today's roster."}
+          </div>
+        </div>
+        {options.length ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="bg-[#0d1728] border border-[#243250] rounded-lg px-2 py-1.5 text-sm flex-1 min-w-[12rem]"
+              value={pick} onChange={(e) => { setPick(e.target.value); setRes(null); }}>
+              {groups.map((g) => (
+                <optgroup key={g} label={g}>
+                  {options.filter((o) => o.group === g).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <button className={btnPri} disabled={busy || !opt} onClick={run}>
+              {busy ? "Replaying…" : res ? "Run it again" : "Replay with this change"}
+            </button>
+          </div>
+        ) : <div className="text-slate-500">There is no decision to change for this game.</div>}
+        {res ? (
+          <>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className={`${card} p-3`}>
+                <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">What happened</div>
+                {scoreLine(res.real)}
+                <div className="text-xs text-slate-400">In goal: {nm(res.real.goalie)}</div>
+                {res.goalieGone ? (
+                  <div className="text-xs text-amber-300 mt-0.5">
+                    {nm(res.real.goalie)} can't play today, so these odds have {nm(res.started)} in goal.
+                  </div>
+                ) : null}
+                {split(res.base, res.n)}
+              </div>
+              <div className={`${card} p-3`}>
+                <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">{res.label}</div>
+                {res.alt ? (
+                  <>
+                    {scoreLine(res.alt)}
+                    <div className="text-xs text-slate-400">In goal: {nm(res.alt.goalie)} · the same night, replayed</div>
+                  </>
+                ) : (
+                  <div className="text-slate-400 py-1.5">A re-roll with your change — the odds, not one score.</div>
+                )}
+                {split(res.chg, res.n)}
+              </div>
+            </div>
+            <div className="text-xs text-slate-400">
+              {swing === 0 ? "Over the replays the change makes no difference to how often you win."
+                : `Over the replays the change ${swing > 0 ? "wins" : "costs"} you about ${Math.abs(swing)} game${Math.abs(swing) === 1 ? "" : "s"} in a hundred.`}
+              {" "}Both columns are replayed on the same {res.n} sets of bounces, but a swing of three or four in a hundred is still inside the noise.
+            </div>
+          </>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
 function SeasonSummaryModal({ G, h, onClose, notify }) {
   const d = seasonSummaryData(G, h);
   const you = G.teams[G.userTeam];
@@ -13513,6 +14833,7 @@ function SeasonSummaryModal({ G, h, onClose, notify }) {
   return (
     <Modal wide title={`${d.year} season summary`} onClose={onClose}
       actions={<>
+        <SeasonCardBtn G={G} year={d.year} />
         <button className={btnGhost} onClick={() => copyText(seasonSummaryText(G, h), notify)}>Copy as text</button>
         <button className={btnGhost} onClick={() => window.print()}>Print</button>
       </>}>
@@ -13865,6 +15186,28 @@ function DraftBoard({ G, setG, notify, openPlayer }) {
         </div>
       ) : null}
 
+      {/* Gold Plan: the side table that set the order, top six. */}
+      {G.goldResult && G.goldResult.year === G.year ? (
+        <div className={`${card} p-3 text-sm`}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+            <span className="text-slate-400">Gold Plan</span>
+            <span className={G.goldResult.table[0].id === G.userTeam ? "text-emerald-300 font-medium" : "font-medium"}>
+              {G.teams[G.goldResult.table[0].id].city} {G.teams[G.goldResult.table[0].id].name}
+            </span>
+            <span className="text-slate-400">
+              {G.goldResult.from === 1 ? "had the worst record and won it anyway" : `would have picked ${ordinal(G.goldResult.from)} on record`}
+            </span>
+          </div>
+          <div className="text-xs text-slate-500 tnum flex flex-wrap gap-x-3">
+            {G.goldResult.table.slice(0, 6).map((r, i) => (
+              <span key={r.id} className={r.id === G.userTeam ? "text-emerald-300" : ""}>
+                {i + 1}. {G.teams[r.id].abbr} {r.gold} pts{r.games ? ` in ${r.games} GP` : " (never out)"}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {/* Clubs ringing you to move up. Computed from the board, so an offer can
           never be stale — it simply stops being listed. */}
       {upOffers.length ? (
@@ -14123,6 +15466,194 @@ function DraftBoard({ G, setG, notify, openPlayer }) {
   );
 }
 
+/* ---- league rule votes: the offseason ballot card, results and history ---- */
+// One decided item's roll call: who voted yes, who voted no.
+function VoteRollCall({ G, it }) {
+  if (!it.votes) return <div className="text-xs text-slate-500 mt-1">The club-by-club roll call is only kept for recent votes.</div>;
+  const me = voteUserId(G);
+  const ids = (v) => Object.keys(it.votes).filter((id) => it.votes[id] === v).map(Number);
+  const chip = (id) => <span key={id} className={"inline-block px-1.5 py-0.5 rounded text-[10px] mr-1 mb-1 " + (id === me ? "bg-sky-500 text-slate-900 font-bold" : "bg-[#18243c] text-slate-300")}>{voteAbbr(G, id)}</span>;
+  const row = (lab, v, cls) => { const xs = ids(v); return xs.length ? <div className="mt-1"><div className={"text-[10px] font-semibold uppercase tracking-wide mb-0.5 " + cls}>{lab} · {xs.length}</div>{xs.map(chip)}</div> : null; };
+  return <div className="mt-1">{row("Yes", 1, "text-emerald-400")}{row("No", 0, "text-rose-400")}{row("Didn't vote", null, "text-slate-500")}</div>;
+}
+// The tally for one decided item: a bar with the two-thirds line marked.
+function VoteResultRow({ G, it }) {
+  const [roll, setRoll] = useState(false);
+  const tot = Math.max(1, it.yes + it.no + it.abst);
+  const mine = it.user === true ? "Yes" : it.user === false ? "No" : "didn't vote";
+  return (
+    <div className="py-2 border-b border-[#1e2b45] last:border-0">
+      <div className="flex items-start gap-2">
+        <span className={"text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 " + (it.passed ? "bg-emerald-500 text-slate-900" : "bg-rose-500/80 text-white")}>{it.passed ? "PASSED" : "FAILED"}</span>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-semibold">{it.title}</div>
+          <div className="text-xs text-slate-400">{voteValText(it.k, it.from)} → {voteValText(it.k, it.to)} · you: {mine}{it.mine ? " · your proposal" : ""}{it.lobby ? ` · you lobbied ${it.lobby.n}× ${it.lobby.dir > 0 ? "for" : "against"}` : ""}</div>
+        </div>
+        <div className="text-sm font-bold tabular-nums shrink-0">{it.yes}–{it.no}</div>
+      </div>
+      <div className="relative h-2 rounded bg-rose-500/40 mt-1.5 overflow-hidden">
+        <div className="absolute inset-y-0 left-0 bg-emerald-500" style={{ width: (it.yes / tot * 100) + "%" }} />
+        <div className="absolute inset-y-0 w-0.5 bg-white" style={{ left: (it.need / tot * 100) + "%" }} title={`${it.need} needed`} />
+      </div>
+      <div className="flex justify-between text-[10px] text-slate-500 mt-0.5"><span>{it.need} of {tot} needed (two-thirds)</span>
+        <button className="text-sky-400 hover:underline" onClick={() => setRoll((r) => !r)}>{roll ? "Hide" : "How the clubs voted"}</button></div>
+      {roll ? <VoteRollCall G={G} it={it} /> : null}
+    </div>
+  );
+}
+function VoteHistoryList({ G }) {
+  const hist = (G.voteHistory || []).slice().reverse();
+  if (!hist.length) return <div className="text-xs text-slate-500">No votes held yet.</div>;
+  return <div className="space-y-2">{hist.map((h) => (
+    <div key={h.season}>
+      <div className="text-xs font-semibold text-slate-400">{h.season} offseason</div>
+      {h.items.map((it, i) => <div key={i} className="flex gap-2 text-xs py-0.5">
+        <span>{it.passed ? "✅" : "❌"}</span><span className="flex-1">{it.title}</span><span className="tabular-nums text-slate-400">{it.yes}–{it.no}</span></div>)}
+    </div>))}</div>;
+}
+// Top of the offseason screen: the open ballot, or this offseason's results.
+function RuleVoteCard({ G, setG, notify }) {
+  const [past, setPast] = useState(false);
+  const upd = (fn) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); fn(g2); setG(g2); };
+  const V = G.ruleVote, hist = G.voteHistory || [];
+  const last = hist[hist.length - 1];
+  const done = !V && last && last.season === voteSeason(G) ? last : null;
+  const b = "px-3 py-1.5 rounded-lg text-xs font-semibold ";
+  if (G.ruleVotes == null) return (
+    <div className={`${card} p-3 border-sky-700/40`}>
+      <div className="font-semibold">🗳️ League rule votes</div>
+      <div className="text-sm text-slate-400 mt-1">Once every offseason the clubs can vote on rule changes put to the league. Two-thirds carries a vote, and a passed rule starts next season. This career predates the votes, so they're off until you switch them on.</div>
+      <div className="flex gap-2 mt-3">
+        <button className={b + "bg-sky-600 text-white"} onClick={() => { upd((g) => { g.ruleVotes = true; openRuleVote(g); }); notify && notify("🗳️ League rule votes on"); }}>Turn on</button>
+        <button className={b + "bg-[#18243c] text-slate-300"} onClick={() => upd((g) => { g.ruleVotes = false; })}>No thanks</button>
+      </div>
+    </div>);
+  if (!V && !done) return null;
+  return (
+    <div className={`${card} p-3 border-sky-700/40`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-semibold">🗳️ League rule vote</div>
+        <div className="text-xs text-slate-500">{voteSeason(G)} offseason</div>
+      </div>
+      {V ? <>
+        <div className="text-xs text-slate-400 mt-1">The league puts {V.items.length} proposal{V.items.length > 1 ? "s" : ""} to {voteBody(G)}. Two-thirds of the clubs must vote yes; a passed rule takes effect in {voteNextLabel(G)}. Vote now, or the clubs decide without you when the new season starts.</div>
+        {V.items.map((it, j) => (
+          <div key={j} className="mt-3 p-3 rounded-lg bg-[#0d1728] border border-[#1e2b45]">
+            <div className="text-sm font-semibold">{it.title}</div>
+            <div className="text-xs text-slate-400 mt-0.5">{it.blurb}</div>
+            <div className="text-xs text-slate-500 mt-1">Now: <b className="text-slate-300">{voteValText(it.k, it.from)}</b> → proposed: <b className="text-slate-300">{voteValText(it.k, it.to)}</b></div>
+            {it.mine ? <div className="text-xs text-emerald-300 mt-1">📣 Put forward by your club</div> : null}
+            {it.why ? <div className="text-xs text-amber-300/80 mt-1">{it.why}</div> : null}
+            <LobbyRow G={G} j={j} it={it} act={upd} say={(m) => notify && notify(m)} />
+            <div className="flex gap-2 mt-2">
+              {[[true, "Yes"], [false, "No"], [null, "Abstain"]].map(([v, lab]) => (
+                <button key={lab} onClick={() => upd((g) => castRuleVote(g, j, v))}
+                  className={b + (it.user === v ? (v === true ? "bg-emerald-500 text-slate-900" : v === false ? "bg-rose-500 text-white" : "bg-slate-500 text-white") : "bg-[#18243c] text-slate-300")}>{lab}</button>))}
+            </div>
+          </div>))}
+        <button className={b + "bg-sky-600 text-white mt-3 w-full py-2 text-sm"}
+          onClick={() => { let r = null; upd((g) => { r = resolveRuleVote(g); }); if (r && notify) notify(`🗳️ ${r.items.filter((i) => i.passed).length} of ${r.items.length} passed`); }}>Cast your ballot</button>
+      </> : null}
+      {done ? <div className="mt-1">{done.items.map((it, i) => <VoteResultRow key={i} G={G} it={it} />)}
+        {done.items.some((i) => i.passed) ? <div className="text-xs text-emerald-300/80 mt-2">Passed rules are staged in League rules and take effect in {voteNextLabel(G)}.</div> : null}</div> : null}
+      {hist.length > (done ? 1 : 0) ? <div className="mt-3">
+        <button className="text-xs text-sky-400 hover:underline" onClick={() => setPast((p) => !p)}>{past ? "Hide past votes" : `Past votes (${hist.length})`}</button>
+        {past ? <div className="mt-2"><VoteHistoryList G={G} /></div> : null}
+      </div> : null}
+    </div>
+  );
+}
+
+// ---- League office: what could be voted on, who'd back it, and how to push for it ----
+// `act(fn)` runs fn on the game state and redraws; `say(msg)` toasts. Both come from the host screen.
+function LobbyRow({G, j, it, act, say}){
+  const L = it.lobby, n = L ? L.n : 0, cash = voteCashPrice(G);
+  const btn = "px-2 py-1 rounded text-[11px] font-semibold bg-[#18243c] text-slate-200 hover:bg-[#1f2e4d] disabled:opacity-40 disabled:hover:bg-[#18243c]";
+  const go = (d, how) => act(g => { const e = lobbyBallot(g, j, d, how); if(e) say(e); });
+  return (
+    <div className="mt-2 pt-2 border-t border-[#1e2b45]">
+      <div className="text-[11px] text-slate-400">Lobby the clubs{n ? <> — <b className="text-slate-200">{n} push{n>1?"es":""} {L.dir>0?"for":"against"}</b></> : ""} · you have {voteInfluence(G)} influence{cash!=null ? ` and can spend ${voteCashText(cash)} a push` : ""}</div>
+      <div className="flex flex-wrap gap-1 mt-1">
+        {[[1,"👍 Toward yes"],[-1,"👎 Toward no"]].map(([d,lab]) => (
+          <React.Fragment key={d}>
+            <button className={btn} disabled={n>=VOTE_PUSH_MAX || (n>0 && L.dir!==d)} onClick={()=>go(d,"inf")}>{lab} · 1 influence</button>
+            {cash!=null && <button className={btn} disabled={n>=VOTE_PUSH_MAX || (n>0 && L.dir!==d)} onClick={()=>go(d,"cash")}>{lab} · {voteCashText(cash)}</button>}
+          </React.Fragment>))}
+      </div>
+    </div>
+  );
+}
+function LeagueOffice({G, act, say}){
+  const [past, setPast] = useState(false);
+  const rows = voteOfficeRows(G), camp = G.voteCampaign, cash = voteCashPrice(G);
+  const btn = "px-2.5 py-1 rounded text-xs font-semibold bg-sky-500 text-slate-900 disabled:opacity-40";
+  const hist = G.voteHistory || [];
+  const push = (k, how) => act(g => { const e = startCampaign(g, k, how); say(e || "📣 On the next offseason's ballot"); });
+  const nextWhen = voteNextBallotSeason(G)===voteSeason(G) ? "this offseason's ballot" : `the ${voteNextBallotSeason(G)} offseason's ballot`;
+  return (
+    <div>
+      <OCard className="border-sky-700/40">
+        <div className="flex items-start justify-between gap-2">
+          <div><div className="font-bold">🏛️ League office</div>
+            <div className="text-xs text-slate-400 mt-0.5">Every offseason the clubs vote on a few rule changes. Here you can see what could come up, which clubs would back it, and push for one to be put to a vote — with influence or money. You can also lobby on a live ballot (on the offseason screen).</div></div>
+          <div className="text-right shrink-0"><div className="text-xl font-bold tabular-nums">{voteInfluence(G)}<span className="text-xs text-slate-500">/{VOTE_INF_MAX}</span></div><div className="text-[10px] text-slate-500 uppercase">influence</div></div>
+        </div>
+        <div className="text-[11px] text-slate-500 mt-1">Influence: +2 every offseason (+1 after a strong season). A push costs 1 influence{cash!=null ? ` or ${voteCashText(cash)}` : ""}; putting a rule on the ballot costs {VOTE_CAMPAIGN_COST} pushes.</div>
+        {G.ruleVotes!==true && <div className="text-xs text-amber-300/90 mt-2">League rule votes are {G.ruleVotes==null?"not switched on for this career":"off"} — turn them on in Rules to use any of this.</div>}
+        {camp && (() => { const r = rows.find(x => x.k===camp.k); return (
+          <div className="mt-2 p-2 rounded bg-emerald-900/20 border border-emerald-800/40 text-xs flex items-center gap-2">
+            <span className="flex-1">📣 You're pushing <b>{r ? r.title : camp.k}</b> — it goes first on {nextWhen}.</span>
+            <button className="px-2 py-1 rounded bg-[#18243c] text-slate-300 text-[11px]" onClick={()=>act(g => withdrawCampaign(g))}>Withdraw (refund)</button>
+          </div>); })()}
+      </OCard>
+      <OCard className="mt-3">
+        <div className="font-bold mb-1">What could come to a vote</div>
+        {rows.map(r => {
+          const frac = r.lean / Math.max(1, r.n), needFrac = r.need / Math.max(1, r.n+1);
+          const verdict = r.lean >= r.need ? "Would pass" : r.lean >= r.need*0.8 ? "Close" : r.lean >= r.need*0.55 ? "Uphill" : "Long shot";
+          const vcls = r.lean >= r.need ? "text-emerald-400" : r.lean >= r.need*0.8 ? "text-amber-300" : "text-rose-400";
+          const mine = camp && camp.k===r.k;
+          return (
+            <div key={r.k} className="py-2.5 border-b border-[#1e2b45] last:border-0">
+              <div className="flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold">{r.title}</div>
+                  <div className="text-xs text-slate-400">{voteValText(r.k, r.from)} → {voteValText(r.k, r.to)}</div>
+                </div>
+                <span className={"text-[11px] font-bold shrink-0 "+vcls}>{verdict}</span>
+              </div>
+              <div className="relative h-1.5 rounded bg-rose-500/30 mt-1.5 overflow-hidden" title={`${r.lean} of ${r.n} other clubs lean yes today (${r.need} needed)`}>
+                <div className="absolute inset-y-0 left-0 bg-emerald-500/80" style={{width:(frac*100)+"%"}}/>
+                <div className="absolute inset-y-0 w-0.5 bg-white" style={{left:(needFrac*100)+"%"}}/>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{r.lean} of {r.n} other clubs lean yes today · {r.need} needed · {r.why}</div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                {r.status==="ok" && !mine && <>
+                  <button className={btn} disabled={!!camp || !voteCanPay(G,"inf",VOTE_CAMPAIGN_COST)} onClick={()=>push(r.k,"inf")}>📣 Push for a vote · {VOTE_CAMPAIGN_COST} influence</button>
+                  {cash!=null && <button className={btn} disabled={!!camp || !voteCanPay(G,"cash",VOTE_CAMPAIGN_COST)} onClick={()=>push(r.k,"cash")}>📣 {voteCashText(cash*VOTE_CAMPAIGN_COST)}</button>}
+                </>}
+                {mine && <span className="text-xs text-emerald-300">📣 On {nextWhen}</span>}
+                {r.status==="recent" && <span className="text-xs text-slate-500">Voted on last offseason — back in a year</span>}
+                {r.status==="staged" && <span className="text-xs text-amber-300/80">Already staged for next season</span>}
+              </div>
+            </div>);
+        })}
+        {!rows.length && <div className="text-xs text-slate-500">Nothing is up for change under the current rules.</div>}
+      </OCard>
+      {hist.length > 0 && <OCard className="mt-3">
+        <button className="text-sm font-bold" onClick={()=>setPast(p=>!p)}>{past?"▾":"▸"} Past votes ({hist.length})</button>
+        {past && <div className="mt-2"><VoteHistoryList G={G}/></div>}
+      </OCard>}
+    </div>
+  );
+}
+
+function OCard({ className = "", children }) { return <div className={`${card} p-3 ${className}`}>{children}</div>; }
+function LeagueOfficeTab({ G, setG, notify }) {
+  const upd = (fn) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); fn(g2); setG(g2); };
+  return <LeagueOffice G={G} act={upd} say={(m) => notify && notify(m)} />;
+}
+
 function OffseasonTab({ G, setG, notify, openPlayer }) {
   // Derived from the phase, not from a stored field — otherwise a finished
   // rollover leaves a stale draft board on screen.
@@ -14171,7 +15702,10 @@ function OffseasonTab({ G, setG, notify, openPlayer }) {
         </div>
       ) : null}
 
-      <Section title={`${G.year} awards`} className="p-3">
+      <RuleVoteCard G={G} setG={setG} notify={notify} />
+
+      <Section title={`${G.year} awards`} className="p-3"
+        right={step !== "done" ? <SeasonCardBtn G={G} year={G.year} /> : null}>
         {A ? (
           <div className="grid sm:grid-cols-2 gap-x-4 gap-y-3 text-sm pt-1">
             {["mvp", "scoring", "goals", "defence", "goalie", "rookie"].map((k) => {
@@ -14268,9 +15802,18 @@ function RulesModal({ G, setG, onClose }) {
       <Row label="Fighting" hint="five each, and a swing in momentum"><Sel k="fighting" opts={[[true, "On"], [false, "Off"]]} /></Row>
       <Row label="Playoff format" hint="takes effect next season"><Sel k="playoffFormat" opts={[["divisional", "Divisional + wildcards"], ["seeded", "Seeded 1–8"]]} /></Row>
       <Row label="Series length" hint="takes effect next season"><Sel k="seriesLen" opts={[[7, "Best of 7"], [5, "Best of 5"]]} /></Row>
+      {/* A league rule, not a depth system — so it isn't in DEPTH_RULES and the Deep preset leaves it alone. */}
+      <Row label="Gold Plan draft order" hint="instead of a lottery, clubs knocked out of the playoff race earn points for every win from then on — most points picks first; takes effect next season"><Sel k="goldPlan" opts={[[false, "Lottery"], [true, "Gold Plan"]]} /></Row>
+      {ruleValue(G, "goldPlan") ? <Row label="Gold Plan counts from" hint="elimination: each club's points from the night it's out (the PWHL rule). Trade deadline: every club's points from the deadline on, so getting eliminated early buys nothing"><Sel k="goldFrom" opts={[["elim", "Elimination"], ["deadline", "Trade deadline"]]} /></Row> : null}
       <Row label="Hard cap" hint="off means the cap is advisory"><Sel k="hardCap" opts={[[true, "On"], [false, "Off"]]} /></Row>
       <Row label="Cap amount" hint="$M per club"><Sel k="capAmount" opts={[[75, "$75M"], [88, "$88M"], [105, "$105M"]]} /></Row>
       <Row label="Retained salary" hint="keep part of a contract you trade away"><Sel k="retainedSalary" opts={[[true, "On"], [false, "Off"]]} /></Row>
+      <Row label="League rule votes" hint="every offseason the clubs vote on proposed rule changes; two-thirds passes, and it starts next season">
+        <select className="bg-[#0d1728] border border-[#243250] rounded px-2 py-1 text-sm" value={String(!!G.ruleVotes)}
+          onChange={(e) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); g2.ruleVotes = e.target.value === "true"; if (g2.ruleVotes && g2.phase === "offseason") openRuleVote(g2); setG(g2); }}>
+          <option value="true">On</option><option value="false">Off</option>
+        </select></Row>
+      {(G.voteHistory || []).length ? <div className="py-2 border-b border-[#1e2b45]"><div className="text-sm mb-1">🗳️ Past votes</div><VoteHistoryList G={G} /></div> : null}
       <Row label="Injuries" hint="how often bodies break"><Sel k="injuries" opts={[["low", "Low"], ["normal", "Normal"], ["high", "High"]]} /></Row>
       {/* Not a switch but an instruction: the club runs itself, and this is
           how. Each one is a real strategy with a real cost. */}
@@ -14523,6 +16066,7 @@ const TABS = [
   { key: "analytics", label: "Shot maps", group: "League" },
   { key: "playoffs", label: "Playoffs", group: "League" },
   { key: "allstar", label: "All-Star", group: "League" },
+  { key: "office", label: "League office", group: "League" },
   { key: "trade", label: "Trade", group: "Market" },
   { key: "deadline", label: "Deadline", group: "Market" },
   { key: "fa", label: "Free agents", group: "Market" },
@@ -14617,7 +16161,7 @@ function App() {
     }
     // The seed comes from the club picker, so the league he previewed is the
     // league he gets. Without it the preview would be a different world.
-    const g = newGame(opts.team, { difficulty: opts.difficulty, rules: opts.rules, seed: opts.seed, start: opts.start });
+    const g = newGame(opts.team, { difficulty: opts.difficulty, rules: opts.rules, seed: opts.seed, start: opts.start, ruleVotes: true });
     const free = [0, 1, 2].find((s) => !slotMeta(s));
     setSlot(free != null ? free : 0);
     setG(g);
@@ -14778,6 +16322,7 @@ function App() {
         {tab === "analytics" && <AnalyticsTab G={G} openTeam={setClub} />}
         {tab === "playoffs" && <PlayoffsTab G={G} setG={setG} openPlayer={setPlayer} />}
         {tab === "allstar" && <AllStarTab G={G} openPlayer={setPlayer} />}
+        {tab === "office" && <LeagueOfficeTab G={G} setG={setG} notify={notify} />}
         {tab === "trade" && <TradeTab G={G} setG={setG} notify={notify} openPlayer={setPlayer} />}
         {tab === "deadline" && <DeadlineTab G={G} go={go} openPlayer={setPlayer} openTeam={setClub} />}
         {tab === "fa" && <FreeAgencyTab G={G} setG={setG} notify={notify} openPlayer={setPlayer} />}

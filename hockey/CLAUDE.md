@@ -970,6 +970,45 @@ scoring and goal-scoring titles render `val` with bars scaled to the leader; the
 Vezina and Calder render the share as a percentage. Printing "31% of the vote" next to a man who
 scored 54 goals was a made-up number where the real one belonged.
 
+## Ported from football (Nov 2026): voting card, compare totals, season card, what-if
+- **Award voting on the player page** — `awardVotingOf(G, p)` reads the stored ballots
+  (`G.history[].awards.votes` plus the live `G.awards`, de-duplicated by year) and `AwardVotingCard`
+  renders it under `TrophyCase` in `PlayerModal`. Counting titles (scoring/goals) show the count,
+  voted trophies the share. Nothing is stored; a pre-ballot save just shows no card. The
+  "How the voting went" view already existed on the offseason awards card.
+- **Compare** (`CompareModal`, opened via `onCompare`/`PlayerPicker`) gained football's
+  `Career totals` (`CompareBar`, from `careerTotals`, which already includes the live season) and
+  `Awards` columns (`awardChips`: Cups, then trophies by count, then All-Star). Goalies get
+  GP/W/SO rows, skaters GP/G/A/PTS/PIM.
+- **Season card** — `seasonCardRow` (from `G.gmSeasons`; rebuilt from `G.history` only for a
+  manager who never moved, otherwise null rather than the wrong club), `seasonCardData`
+  (leaders from **career rows filtered to that club**, because `p.season` is blank by then),
+  `drawSeasonCard` (1080×1350, pure, no emoji — the Cup is gold lettering), `SeasonCardBtn` /
+  `SeasonCardModal` (portal to `document.body`, z-index 80, Escape caught in capture phase so it
+  doesn't close the season-summary modal beneath it; clicks stopped so the career-table row
+  doesn't open the club). Buttons: season summary modal actions, offseason `{year} awards` card,
+  and a 📸 column in `ManagerCareer`. Share = `toBlob` → Web Share with files → download.
+- **What-if replay** (`WhatIfModal`, "What if?" button on `GameTab` for your own games).
+  `simGame` is NOT pure here (it draws from `G.seed` and `ensureLines`/chemistry write to the
+  club), so replays run in a copied two-club world (`whatIfWorld`) and never touch the save —
+  the `whatIf` check serialises `G` before/after and plays the following days against a twin.
+  `keepPregame` (called in `simDay`/`simSeriesGame` right before your game, draws nothing)
+  keeps an in-memory snapshot in `PREGAME`; `whatIfBase` only claims `exact` after an unchanged
+  replay reproduces the real score. After a reload there is no snapshot, so it becomes "a re-roll
+  with your change" on today's roster. Both modes also run `WHATIF_N` replays of the original and
+  changed setups on the SAME seeds. Decisions: starting goalie (new `homeGoalie`/`awayGoalie`
+  opts in `simGame`, which draw nothing when absent), checking line, ice-time split, pull timing.
+  - Easy to break: `res.real.goalie` comes from the **box score**, not `base.started` (after a
+    reload the real starter may be hurt/sent down/traded and `started` is today's pick); when that
+    happens `goalieGone` is set and the modal says whose odds they are.
+  - Award voting card: scoring/goals titles are tie-broken on goals but the ballot sorts on the
+    count alone, so `awardVotingOf` moves the stored title-holder (`A[k]`) to 1st before numbering.
+  - Season card fallback (no `gmSeasons`) reads the club's `t.seasons` row for exact rounds/cup;
+    `h.rounds` caps at 3 (mandate scale) and can't tell a Cup Final loss from a Conference Final.
+  Easy to break: any new top-level `G` field a game reads must not be in `PREGAME_SKIP`, and any
+  new draw added to `simGame` before the goalie pick shifts nothing only if it's unconditional.
+  Regular-season OT/SO losses count as `OTL`; in the playoffs a loss is a loss.
+
 ## The board, and getting sacked
 `boardConfidence` was tracked and displayed from the first build with nothing depending on it, so
 every mandate was advisory. Below `FIRING_LINE` the board acts; winning the Cup buys a year
@@ -1353,3 +1392,113 @@ why, so it doesn't try the same thing again.
 **Rails the daily prompt enforces:** never touch `.github/`, never delete an existing feature,
 no new dependencies or network calls, no `Math.random()` in engine code, and never weaken
 `tools/simtest.js` to make a change pass.
+
+## Gold Plan draft order (Nov 2026)
+Behind the `goldPlan` rule (structural, default **off**). It's a row in `RulesModal`'s league
+section, NOT in `DEPTH_RULES`: Deep means "every system on", and the `depthRules` check requires
+every depth rule's Deep value to differ from off. A different draft order isn't a depth system. The PWHL's system: once a club is mathematically
+out of the playoff race, every standings point it earns from then on goes into a side table, and
+the non-playoff clubs pick in order of that table instead of the lottery.
+- `trackGold(G)` runs at the end of every `simDay` (only while the rule is live) and stamps
+  `t.gold = {year, day, pts, w, gp}` the first night `clinchState` says a club is eliminated.
+  Post-elimination points are read later as a difference, so there is no per-game hook. It reads the
+  table only and **draws nothing** — the `goldPlan` check pins that a seed plays the identical season
+  with the rule on or off.
+- `goldTable(G)`: non-playoff clubs, most post-elimination points first, then the club eliminated
+  EARLIER, then the worse record. A club alive on the last night has 0 and was never out.
+- `buildDraftClass` uses it in place of the lottery (`G.lottery = null`) and keeps
+  `G.goldResult = {year, table, from}` for the draft screen's Gold Plan card.
+- `clinchState`'s elimination test is conservative (rivals gain nothing in the best case), so clubs
+  are flagged out late — measured ~80% of the way through an 82-game year. That shortens the Gold
+  window versus the real PWHL rule; a sharper elimination test would lengthen it.
+- **`goldFrom`** (structural, `"elim"` default | `"deadline"`; the row only shows while the Gold
+  Plan is on). With `"deadline"`, `trackGold` stamps EVERY club once on `deadlineDay(G)`, and the
+  table is points since the deadline (non-playoff clubs only). It exists because the lab found the
+  elimination version gets gamed: tank until you're out, then win.
+- `pickSlot`'s pre-draft projection still reads record order, not the Gold table.
+- Compared against the lottery in `../lab/` (see the hub CLAUDE.md, "Draft lab").
+
+## League rule votes (2026-11, all four games)
+
+Once per offseason the league puts one to three proposed rule changes to a vote of the clubs
+(Kyle remembered this from FIFA 13/14 mobile's manager mode). Same names, wording and placement in
+all four games.
+
+- **Engine** (`openRuleVote`, `castRuleVote`, `resolveRuleVote`, `ballotCandidates`, `voteCtx`,
+  `RULE_BALLOT`, `VOTE_PASS` = 2/3). `finishSeason` opens the ballot; the top of `startNextSeason` resolves it if the user
+  never voted (user = abstain). Each `RULE_BALLOT` item is a REAL rule the engine honours, with
+  `propose(from, G)` → `{to, title, blurb}` and `lean(club, to, from)`. `voteCtx` gives each club
+  `str` (last season's record, 0–1 percentile), `rich` (money percentile) and `trad` (a fixed
+  per-club traditionalist streak); a club votes yes when `lean + mood + noise - 0.08 > 0`, `mood`
+  being one league-wide swing per item. Two-thirds of ALL voting clubs passes.
+- **A pass is staged, never live**: `voteStage` writes `G.pendingRules`, and the game's own
+  `applyPendingRules` promotes it when the next season starts — for every rule, structural or not.
+- An item isn't proposed if it was on last offseason's ballot or the commissioner already staged it.
+- Votes use their own hash-seeded stream (`voteRand(voteHash(G.voteSalt, season, n))`), never the
+  main RNG — `voteSalt` is derived from `G.seed` without advancing it, so a ballot never changes a seeded season (the harness checks `G.seed` is untouched).
+- **State**: `G.ruleVote` (open ballot), `G.voteHistory` (every result; club-by-club `votes` kept for
+  the newest `VOTE_KEEP_DETAIL` = 12 seasons), `G.ruleVotes` (true = on; null = an old save that
+  never chose = off, and the offseason card offers "Turn on / No thanks"). `newGame` defaults it OFF
+  so harness/lab callers keep their baselines; the new-career screen passes `ruleVotes: true`.
+- **UI**: `RuleVoteCard` at the top of the offseason screen (ballot with Yes/No/Abstain → "Cast your
+  ballot", then results with a two-thirds tally bar and "How the clubs voted" roll call, plus "Past
+  votes"); the switch and past votes are rows in the League rules modal (after Retained salary).
+- **Ballot here**: the 32 clubs vote on `capAmount` ($75/88/105M; big markets want it higher), `hardCap`, `otLoserPoint` (top clubs against it), `otFormat`, `fighting`, `playoffFormat`, `seriesLen`, `goldPlan`. Hockey's UI is copy-on-write: the card mutates through `upd` (clone + `migrate`).
+- Harness: `ruleVote` check.
+
+### Lobbying, campaigns and the League office (Nov 2026)
+
+- **Influence** (`G.voteInf`, start 3, max 10): +2 every offseason, +1 more after a strong season
+  (`voteGainInfluence`, inside `openRuleVote`). **Money** is the second currency; each game says what a
+  push costs through `voteCashPrice` / `voteCashHave` / `voteCashPay` / `voteCashText` ($2M of budget left a push).
+- **Lobby** an open ballot item (`lobbyBallot(G, j, dir, how)`): each push moves every AI club's lean by
+  `VOTE_PUSH` = 0.10 toward yes (dir 1) or no (dir -1), up to `VOTE_PUSH_MAX` = 4 pushes, one direction per
+  item. Stored in `item.lobby`; `voteLobbyBias(it)` is added in `resolveRuleVote`. UI: `LobbyRow` inside
+  `RuleVoteCard`.
+- **Campaign** (`startCampaign(G, k, how)`, costs `VOTE_CAMPAIGN_COST` = 2 pushes): the rule goes FIRST on the
+  next offseason's ballot (`G.voteCampaign`, taken by `voteTakeCampaign` in `openRuleVote`) with the user's yes
+  pre-cast. If it can't be proposed by then (already staged, or it was on the previous ballot) the cost is
+  refunded. `withdrawCampaign` refunds too. One campaign at a time.
+- **League office** (a top-level **League office** tab under League): every ballot rule with what it changes, how many other clubs lean yes today
+  (`voteOfficeRows`, no noise), a "Would pass / Close / Uphill / Long shot" verdict, the push buttons, and past votes.
+- None of this touches the main RNG or exists unless the user uses it.
+- **New ballot items this round**: `seasonLen` (82↔56), `shootout`, `retainedSalary`, `homeIce`, `twoWayDeals`, `contractBonuses`, `pickProtection`, `undraftedFA`, `worldCup`, `goldFrom`, `floorPct` (new rule: the payroll floor as a share of the cap, was the fixed `CAP_FLOOR_PCT`), and `revShare` (`applyRevShare` in `startNextSeason`). `ruleValue` now returns a staged value only for STRUCTURAL rules, so a passed system rule (`twoWayDeals` etc.) is not live until the new season.
+- **Expansion** (a ballot item) is in hockey (`leagueSize`), pro football (`proTeams`) and baseball (`leagueSize`,
+  30 → 32 with a realignment into 8 divisions of 4; needed the team-id layout 2 migration). Soccer has none: its
+  pyramids are fixed real-league sizes.
+- **Not done**: hockey 3-points-for-a-regulation-win, playoff-field-size votes in hockey/pro
+  football, baseball shift/pitch-clock rules, soccer squad-cap/homegrown quotas (nothing in the engine reads them),
+  vote memory in trade talks.
+
+### Expansion (`leagueSize`, Nov 2026)
+A ballot item (32 → 34 → 36, `EXPANSION_MAX`; no commissioner control). A passed vote stages `leagueSize`; `expandLeague(G)`
+runs in `startNextSeason` right after `G.year++` and before `aiFreeAgency`/`fillRosters`, so the market and the roster
+legality passes treat the new clubs like any other.
+- **Two clubs at a time, one per conference** (the circle-method schedule needs an even count), each in its conference's
+  smaller division, in the biggest open `MARKETS` city (the relocation list; `EXPANSION_EAST` decides the conference).
+  `expansionAbbr` builds a unique abbreviation. Ids are `G.teams.length`, so nothing renumbers.
+- **Expansion draft**: every existing club protects 7F/3D/1G by `keepValue` (`expansionProtected`); players 21 and under and
+  anyone with a no-trade clause are exempt; each club loses at most one exposed player. New clubs alternate picks by
+  ovr + position need + youth. Then first call on the 3 best free agents, generated players up to `ROSTER_SHAPE`
+  (tier ~54 down), and a 5-man farm. Your protected list is automatic; the news names who you lost.
+- Money: each old club's `t.revenue` gets `EXPANSION_FEE / 0.42` (= +$2M budget at the rollover); a new club gets a
+  market-sized revenue so it isn't born on the $6M floor. `t.expansion` = first season; `G.expansions` logs each one.
+- `buildSchedule` now reads `G.teams` (was the static `TEAMS`). `voteBody` reads the live count.
+- Harness: `expansion` check (balanced 9/8 divisions, ≤1 player lost per club, legal rosters/cap/picks, 41 games each,
+  a 34-club season and rollover, save round-trip, nothing past 36). Verified in the browser: Atlanta joined the Atlantic.
+
+## Real teams (Nov 2026)
+- `TEAMS` are the real 32 NHL clubs in their real divisions (`DIVS` = Atlantic, Metropolitan, Central,
+  Pacific; `name` is the nickname), with real colours (`COLOURS`, index-matched) and a 1–5 market size.
+  `MARKETS` (relocation and expansion) are real cities with no NHL club — Houston, Atlanta, Hamilton,
+  Quebec City, Kansas City, Hartford, Milwaukee, Portland, Cleveland, Saskatoon — under historic or local
+  names. Players stay fictional.
+- Old saves: `realTeams` (start of `migrate`, guarded by `G.teamsV` = `TEAMS_V`) gives each original slot
+  its real club (a relocated club keeps its new city; expansion clubs keep their names) and rewrites old
+  names kept as text. Harness: `realTeams` check.
+- The switch moved the RNG and exposed three single-seed checks that sat on their thresholds; they are
+  pooled now (measured over 40 seeds first): league save percentage averages four leagues, the
+  goaltending trophy must go to a top-three save percentage in five seasons and to the leader in at
+  least two (the ballot also counts wins and shutouts), and the MVP check asks for a defenceman or
+  goalie on the Hart top five in some season. A non-forward actually WINS the Hart about once in forty
+  seasons (real NHL: roughly one in eight) — `mvpScore` is forward-heavy; tuning it is a separate job.
