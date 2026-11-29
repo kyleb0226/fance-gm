@@ -1,4 +1,4 @@
-/* Pocket GM career totals — seasons and titles across all four games, for the menu page.
+/* Fance GM career totals — seasons and titles across all four games, for the menu page.
  *
  * Reads each save one at a time (they are several MB each) and keeps the small result in
  * localStorage under pgmhub_career, keyed by the save's last-saved time, so a save is only

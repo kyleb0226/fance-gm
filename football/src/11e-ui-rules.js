@@ -1,5 +1,5 @@
 /* ----------------------------- league rule votes (UI) ----------------------------- */
-// Same cards as the other Pocket GM games: the ballot at the top of the offseason
+// Same cards as the other Fance GM games: the ballot at the top of the offseason
 // Office screen, the results with a club-by-club roll call, and the history.
 function VoteRollCall({ G, it }){
   if (!it.votes) return <div className="text-xs text-slate-500 mt-1">The club-by-club roll call is only kept for recent votes.</div>;

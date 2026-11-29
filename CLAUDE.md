@@ -1,14 +1,21 @@
-# Pocket GM — context
+# Fance GM — context
+
+> **Renamed Nov 28 2026: Pocket GM → Fance GM.** "Pocket GM" is another developer's iPhone series, so every
+> name players see (titles, menus, share cards, iOS display name, links) now says Fance GM, and the repo is
+> `kyleb0226/fance-gm` (Pages: https://kyleb0226.github.io/fance-gm/). **Deliberately unchanged** so saves survive:
+> localStorage/IndexedDB keys (`pocketgm_*`, `pgmh:` …), the backup format name `pocketgm-saves`, the hockey save
+> field `pocketgm`, the iOS bundle id `com.kyle.PocketGM` and the Xcode target/folder names, plus `[pocketgm]` log tags.
+> The local folder is still `~/pocket-gm-hub`. The baseball notes keep their honest "inspired by Pocket GM" credit.
 
 **One app, four games.** Soccer, baseball, hockey and football GM sims live together in this repo, with
 a menu page in front of them. The same build ships as a website (Vercel) and as one iOS app.
 
 | Folder | What | Started life as |
 | --- | --- | --- |
-| `soccer/` | Pocket GM — Soccer | `kyleb0226/soccer-gm` (now `soccer-gm-OBS`) |
-| `baseball/` | Pocket GM — Baseball | `kyleb0226/baseball-gm` (now `baseball-gm-OBS`) |
-| `hockey/` | Pocket GM — Hockey | `kyleb0226/hockey-gm` (now `hockey-gm-OBS`) |
-| `football/` | Pocket GM — Football (college + pro) | built here, Nov 2026 — edit `football/src/`, see its CLAUDE.md |
+| `soccer/` | Fance GM — Soccer | `kyleb0226/soccer-gm` (now `soccer-gm-OBS`) |
+| `baseball/` | Fance GM — Baseball | `kyleb0226/baseball-gm` (now `baseball-gm-OBS`) |
+| `hockey/` | Fance GM — Hockey | `kyleb0226/hockey-gm` (now `hockey-gm-OBS`) |
+| `football/` | Fance GM — Football (college + pro) | built here, Nov 2026 — edit `football/src/`, see its CLAUDE.md |
 | `site/` | menu page, `saves.js`, hub worker, icons | — |
 | `ios/` | the one iOS app (WKWebView) | replaced three single-game wrappers |
 
@@ -66,7 +73,7 @@ Never let a theme rule put `filter`/`backdrop-filter`/`transform` on `body` (hoc
 
 ## iOS app
 
-`ios/PocketGM.xcodeproj`, bundle id `com.kyle.PocketGM`, display name "Pocket GM". One WKWebView
+`ios/PocketGM.xcodeproj`, bundle id `com.kyle.PocketGM`, display name "Fance GM". One WKWebView
 loads `Web/index.html` (the menu); everything is bundled, so it runs offline.
 
 ```bash
@@ -107,10 +114,10 @@ de-duplicated by its `at` timestamp).
 - **Menu → "Your saves"**: Back up (download on web, share sheet in the app via the `pgmSaves`
   message handler) and Restore (file picker).
 - **iOS auto-import**: any `.json` dropped in the app's Documents/Import (Files app → On My iPhone →
-  Pocket GM → Import) is merged when the menu loads, then moved to Documents/Imported.
+  Fance GM → Import) is merged when the menu loads, then moved to Documents/Imported.
 - **The old single-game apps** (`~/PocketGM-{Soccer,Baseball,Hockey}-iOS`) were updated one last
   time to inject `saves.js`: they write `pocket-gm-<game>-saves.json` to their own Documents on
-  every launch and show a "Move saves to Pocket GM" button. Verified Oct 2026 in the simulator:
+  every launch and show a "Move saves to Fance GM" button. Verified Oct 2026 in the simulator:
   a hockey career and a baseball franchise both came across and loaded.
 
 Web saves on the Vercel domain need nothing — the URL and keys didn't change.
@@ -136,7 +143,7 @@ Manual runs still work from the Actions tab.
 ## Deploy
 
 **GitHub Pages** — `.github/workflows/pages.yml` builds and publishes on every push to `main`, to
-https://kyleb0226.github.io/pocket-gm-hub/. That is the same origin the old game repos were served
+https://kyleb0226.github.io/fance-gm/. That is the same origin the old game repos were served
 from (`kyleb0226.github.io/soccer-gm/` etc., which broke when they were renamed -OBS), so every save
 made on those pages appears here automatically — storage is per origin, not per path. Everything in
 `site/` is path-relative so the build works at a domain root or under a subpath.

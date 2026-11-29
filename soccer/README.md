@@ -1,4 +1,4 @@
-# Pocket GM — Soccer
+# Fance GM — Soccer
 
 Single-file React football-manager game (sibling of [baseball-gm](https://github.com/kyleb0226/baseball-gm)).
 Pick your XI and formation, sim a two-division season with promotion/relegation, run the cup,

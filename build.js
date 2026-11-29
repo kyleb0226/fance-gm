@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Builds Pocket GM — the menu plus all four games — into one folder.
+ * Builds Fance GM — the menu plus all four games — into one folder.
  *
  * The games live in this repo (soccer/, baseball/, hockey/, football/). This copies them
  * next to the menu, drops the development files, and adds a small "all games"
@@ -69,7 +69,7 @@ function dirSize(dir) {
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 fs.cpSync(SITE, OUT, { recursive: true });
-console.log(`Pocket GM → ${path.relative(ROOT, OUT)}/`);
+console.log(`Fance GM → ${path.relative(ROOT, OUT)}/`);
 
 for (const slug of GAMES) copyGame(slug);
 

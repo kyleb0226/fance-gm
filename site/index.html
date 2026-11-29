@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Pocket GM — Soccer, Baseball, Hockey</title>
+<title>Fance GM — Soccer, Baseball, Hockey</title>
 <meta name="description" content="Four single-file management sims: run a soccer club, a baseball front office, a hockey team, or a football program. Free, offline-capable, saves in your browser." />
 <link rel="manifest" href="manifest.json" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="Pocket GM" />
+<meta name="apple-mobile-web-app-title" content="Fance GM" />
 <style>
   :root {
     --bg: #0b1220;
@@ -142,7 +142,7 @@
       <i style="background:var(--hockey)"></i>
       <i style="background:var(--football)"></i>
     </span>
-    <h1>Pocket GM</h1>
+    <h1>Fance GM</h1>
     <p class="tag">Four management sims that run entirely in your browser. No account, no install required, saves stay on your device.</p>
   </header>
 
@@ -217,12 +217,12 @@
         </ol>
       </div>
     </div>
-    <button id="install" type="button">Install Pocket GM</button>
-    <p class="note" id="installed-note" hidden>Installed — look for the Pocket GM icon on your home screen.</p>
+    <button id="install" type="button">Install Fance GM</button>
+    <p class="note" id="installed-note" hidden>Installed — look for the Fance GM icon on your home screen.</p>
   </section>
 
   <footer>
-    Source: <a href="https://github.com/kyleb0226/pocket-gm-hub">pocket-gm-hub</a>
+    Source: <a href="https://github.com/kyleb0226/fance-gm">fance-gm</a>
   </footer>
 
 </div>
@@ -300,10 +300,10 @@
   document.getElementById('backup').addEventListener('click', async e => {
     e.target.disabled = true;
     try {
-      const b = await PGMSaves.exportAll('Pocket GM');
+      const b = await PGMSaves.exportAll('Fance GM');
       const n = Object.keys(b.localStorage).length + Object.values(b.idb).reduce((t, d) => t + Object.keys(d).length, 0);
       if (!n) { status('No saves on this device yet.'); return; }
-      const name = `pocket-gm-saves-${b.created.slice(0, 10)}.json`;
+      const name = `fance-gm-saves-${b.created.slice(0, 10)}.json`;
       const json = JSON.stringify(b);
       if (native) native.postMessage({ name, json });
       else {

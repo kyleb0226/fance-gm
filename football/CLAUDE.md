@@ -1,4 +1,4 @@
-# Pocket GM — Football
+# Fance GM — Football
 
 College (138 FBS programs, real 2026 conferences) + the real 32-team NFL (AFC / NFC) in one world; players are fictional.
 Play as a college head coach or a pro GM. Started Nov 2026.
@@ -6,7 +6,7 @@ Play as a college head coach or a pro GM. Started Nov 2026.
 ## Layout — edit `src/`, never `index.html`
 
 `index.html` is generated: `node tools/assemble.js` joins `tools/template.html` + `src/*.js` in
-filename order (the game still ships as one file like the other Pocket GM games).
+filename order (the game still ships as one file like the other Fance GM games).
 
 | File | What |
 | --- | --- |

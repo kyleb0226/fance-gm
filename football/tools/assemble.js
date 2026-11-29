@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds index.html from tools/template.html + src/*.js (in filename order).
-// The game ships as one file like the other Pocket GM games; src/ is only how it's edited.
+// The game ships as one file like the other Fance GM games; src/ is only how it's edited.
 const fs = require("fs"), path = require("path");
 const ROOT = path.join(__dirname, "..");
 const src = fs.readdirSync(path.join(ROOT, "src")).filter(f => /\.jsx?$/.test(f)).sort().map(f => `/* ===== ${f} ===== */\n` + fs.readFileSync(path.join(ROOT, "src", f), "utf8")).join("\n");

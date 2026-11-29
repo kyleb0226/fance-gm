@@ -1,4 +1,4 @@
-# Pocket GM — Soccer
+# Fance GM — Soccer
 
 Single-file React football-manager game (sibling of `~/baseball-gm`). You manage a club in an
 8-nation × 4-division world of real clubs at real league sizes (611 clubs in 2026–27), pick the XI and tactics, sim the league, the national

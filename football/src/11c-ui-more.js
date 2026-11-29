@@ -298,7 +298,7 @@ function drawSeasonCard(cv, G, t, row, honors){
   x.font = F(32, 700, false); x.fillStyle = "rgba(255,255,255,.6)"; x.fillText("HONORS", 70, 975);
   x.font = F(36, 600, false); x.fillStyle = "#f1f5f9"; (honors.length ? honors : [["", "A season in the books."]]).slice(0, 6).forEach(([n, a], i) => { const s = n ? `${n} — ${a}` : a; let str = s; while (x.measureText(str).width > W - 140 && str.length > 10) str = str.slice(0, -2); x.fillText(str === s ? s : str + "…", 70, 1030 + i * 50); });
   x.font = F(30, 600, false); x.fillStyle = "rgba(255,255,255,.55)"; x.fillText(`${t.pro ? "GM" : "Coach"} ${G.coach.name}  ·  career ${G.coach.w}–${G.coach.l}`, 70, Hh - 60);
-  x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.4)"; x.fillText("POCKET GM FOOTBALL", W - 70, Hh - 60);
+  x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.4)"; x.fillText("FANCE GM FOOTBALL", W - 70, Hh - 60);
 }
 function SeasonCardBtn({ row, tid, label }){
   const ui = useUI(), G = ui.G, [open, setOpen] = useState(false), ref_ = useRef(null), t = T(G, tid);

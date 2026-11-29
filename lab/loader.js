@@ -1,5 +1,5 @@
 /*
- * Loads one Pocket GM game's engine headlessly (same trick as each game's tools/simtest.js):
+ * Loads one Fance GM game's engine headlessly (same trick as each game's tools/simtest.js):
  * pull the <script type="text/babel-src" id="app-src"> block out of index.html, transpile it
  * with the game's vendored Babel, run it in a vm with a minimal browser shim, and publish the
  * names asked for. Nothing is rendered.

@@ -1,5 +1,5 @@
 /* ----------------------------- league rules ----------------------------- */
-// Football's small rule book, modelled on the other Pocket GM games' RULES_DEFAULT.
+// Football's small rule book, modelled on the other Fance GM games' RULES_DEFAULT.
 // The defaults ARE the behaviour the game always had, so a save without `G.rules`
 // plays exactly as before. Every football rule waits for the next season: setRule
 // stages into G.pendingRules and applyPendingRules (top of startSeason) promotes it.

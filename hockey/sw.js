@@ -1,4 +1,4 @@
-/* Offline cache for Pocket GM — Hockey.
+/* Offline cache for Fance GM — Hockey.
  *
  * Paths are RELATIVE to the service worker's own location, so the same file
  * works whether the game is served from a domain root, a project subpath like

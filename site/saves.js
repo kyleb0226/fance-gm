@@ -1,4 +1,4 @@
-/* Pocket GM save transfer — one backup file for every game's saves.
+/* Fance GM save transfer — one backup file for every game's saves.
  *
  * Each game keeps a small slot index in localStorage and the save blobs in an
  * IndexedDB database with a single out-of-line-keyed "saves" store (hockey also
@@ -95,7 +95,7 @@
 
   /** Merge a backup in. Returns { soccer, baseball, hockey, football, skipped: [...] } counts. */
   async function importBackup(b) {
-    if (!b || b.format !== "pocketgm-saves") throw new Error("That file isn't a Pocket GM saves backup.");
+    if (!b || b.format !== "pocketgm-saves") throw new Error("That file isn't a Fance GM saves backup.");
     const ls = b.localStorage || {};
     const idb = b.idb || {};
     const added = { soccer: 0, baseball: 0, hockey: 0, football: 0, skipped: [] };

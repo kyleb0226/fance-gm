@@ -1,4 +1,4 @@
-# Pocket GM — Baseball
+# Fance GM — Baseball
 
 Single-file baseball **GM simulation** game (inspired by the iOS *Pocket GM Football/Basketball* apps).
 You run the front office of one of the real 30 MLB clubs (players are fictional): roster, lineup/rotation, season

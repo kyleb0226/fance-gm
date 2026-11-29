@@ -1,7 +1,7 @@
 const { useState, useEffect, useRef, useMemo } = React;
 
 /* =========================================================================
-   POCKET GM — FOOTBALL
+   FANCE GM — FOOTBALL
    A fictional 32-team pro league on top of a full college football world:
    all 138 FBS programs in their real 2026 conferences, a 12-team playoff,
    bowls, rivalries, polls, the Heisman and every major award. Players are

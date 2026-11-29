@@ -1,4 +1,4 @@
-/* Pocket GM house look, taken from the football game and laid over soccer, baseball and hockey.
+/* Fance GM house look, taken from the football game and laid over soccer, baseball and hockey.
    build.js inlines this into each of those games; nothing here changes how they work.
    Selectors lean on the games' own Tailwind classes ([class~="x"] matches one whole class,
    so hover:bg-… variants are left alone). */

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Headless harness for Pocket GM — Football. Assembles index.html, transpiles the app
+/* Headless harness for Fance GM — Football. Assembles index.html, transpiles the app
  * block with the vendored Babel, runs it in a vm with a thin browser shim and plays
  * whole seasons through the engine (no UI is rendered).
  *   node tools/simtest.js          # every check

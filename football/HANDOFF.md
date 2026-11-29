@@ -6,7 +6,7 @@ on the local hub port, so batch rebuilds and never touch saves.
 ## Where things stand
 
 Everything is committed and pushed. Kyle approved the push of the Nov 17–23 work and the Nov 27
-fixes on Nov 27, and `0af93ad` is live at https://kyleb0226.github.io/pocket-gm-hub/ (live files
+fixes on Nov 27, and `0af93ad` is live at https://kyleb0226.github.io/fance-gm/ (live files
 matched the local build; all four games reach their start screens). Every push to `main` publishes
 that public site, and the repo is public too.
 

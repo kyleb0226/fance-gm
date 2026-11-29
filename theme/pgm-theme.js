@@ -1,4 +1,4 @@
-// Pocket GM house look: tells the stylesheet which game this is and lifts the club's colour
+// Fance GM house look: tells the stylesheet which game this is and lifts the club's colour
 // out of the game's own header so the top bar and the backdrop can wear it. Display only.
 (function () {
   var root = document.documentElement;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Headless sim harness for Pocket GM — Soccer.
+ * Headless sim harness for Fance GM — Soccer.
  *
  * The whole game is one <script type="text/babel-src"> block inside index.html.
  * This pulls that block out, transpiles it with the vendored Babel, and runs it in
@@ -833,7 +833,7 @@ const CHECKS = {
 /* ---------------------------------- main --------------------------------- */
 const want = process.argv[2];
 const app = loadGame();
-console.log(`Pocket GM — Soccer · headless checks${want ? ` (${want})` : ""}`);
+console.log(`Fance GM — Soccer · headless checks${want ? ` (${want})` : ""}`);
 const names = want ? [want] : Object.keys(CHECKS);
 for (const n of names) {
   if (!CHECKS[n]) { console.error(`unknown check "${n}" — have: ${Object.keys(CHECKS).join(", ")}`); process.exit(2); }

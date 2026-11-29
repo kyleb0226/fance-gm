@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Pocket GM — Baseball</title>
+<title>Fance GM — Baseball</title>
 <link rel="manifest" href="manifest.json" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -31,7 +31,7 @@ const { useState, useEffect, useRef, useMemo, useContext } = React;
 const PlayerCtx = React.createContext(null);
 
 /* =========================================================================
-   POCKET GM — BASEBALL   (single-file React)
+   FANCE GM — BASEBALL   (single-file React)
    Full GM suite: roster, lineup/rotation, season sim, standings, stat
    leaders, finances/contracts, trades, free agency, amateur draft,
    playoffs, and a multi-season franchise loop. Fictional players/teams.
@@ -2923,7 +2923,7 @@ function exportSave(G){
     const a = document.createElement("a");
     const u = G.teams[G.userTeamId];
     a.href = url;
-    a.download = `pocketgm-${u?u.abbr:"save"}-${G.season}-day${(G.day||0)+1}.json`;
+    a.download = `fancegm-${u?u.abbr:"save"}-${G.season}-day${(G.day||0)+1}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(url), 1000);
     return true;
@@ -2933,7 +2933,7 @@ function importSave(file, onLoad){
   const r = new FileReader();
   r.onload = e=>{
     try{ const g = migrate(JSON.parse(e.target.result));
-      if(g && Array.isArray(g.teams)){ onLoad(g); } else { alert("That file isn't a valid Pocket GM save."); }
+      if(g && Array.isArray(g.teams)){ onLoad(g); } else { alert("That file isn't a valid Fance GM save."); }
     }catch(err){ alert("Couldn't read that save file."); }
   };
   r.readAsText(file);
@@ -7497,7 +7497,7 @@ function drawSeasonCard(cv, d){
   else x.fillText("A season in the books.", 70, 1124);
   x.fillStyle = "rgba(255,255,255,.5)"; font(26, 700);
   if(d.gm) x.fillText(fit(`GM ${d.gm}` + (d.careerW!=null && (d.careerW+d.careerL)>0 ? `  ·  career ${d.careerW}–${d.careerL}` : ""), 640), 70, 1296);
-  x.textAlign = "right"; x.fillText("POCKET GM BASEBALL", W-70, 1296); x.textAlign = "left";
+  x.textAlign = "right"; x.fillText("FANCE GM BASEBALL", W-70, 1296); x.textAlign = "left";
 }
 
 /* ------------------------------ What-if replay ------------------------------ */

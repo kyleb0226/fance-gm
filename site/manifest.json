@@ -1,6 +1,6 @@
 {
-  "name": "Pocket GM",
-  "short_name": "Pocket GM",
+  "name": "Fance GM",
+  "short_name": "Fance GM",
   "description": "Three management sims: soccer, baseball and hockey. Runs offline, saves on your device.",
   "start_url": "./",
   "scope": "./",

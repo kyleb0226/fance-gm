@@ -26,7 +26,7 @@ function MainMenu({ onNew, onLoad }){
     <div className="relative min-h-screen flex flex-col">
       <div className="absolute inset-0"><SceneBackdrop teams={reel} hold={6500} dim={.5} /></div>
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10">
-        <div className="text-[11px] tracking-[.5em] text-white/70 uppercase rise">Pocket GM</div>
+        <div className="text-[11px] tracking-[.5em] text-white/70 uppercase rise">Fance GM</div>
         <div className="disp text-6xl sm:text-8xl text-white rise" style={{ textShadow: "0 6px 40px rgba(0,0,0,.7)", animationDelay: "80ms" }}>Football</div>
         <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. The 32 NFL clubs in the AFC and NFC. One career that can cross between them.</div>
         <div className="mt-7 w-full max-w-md space-y-2 rise" style={{ animationDelay: "240ms" }}>

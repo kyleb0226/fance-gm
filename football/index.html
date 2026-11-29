@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Pocket GM — Football</title>
+<title>Fance GM — Football</title>
 <link rel="manifest" href="manifest.json" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -55,7 +55,7 @@
 const { useState, useEffect, useRef, useMemo } = React;
 
 /* =========================================================================
-   POCKET GM — FOOTBALL
+   FANCE GM — FOOTBALL
    A fictional 32-team pro league on top of a full college football world:
    all 138 FBS programs in their real 2026 conferences, a 12-team playoff,
    bowls, rivalries, polls, the Heisman and every major award. Players are
@@ -1842,7 +1842,7 @@ function allStarBowls(G){
 
 /* ===== 05f-rules.js ===== */
 /* ----------------------------- league rules ----------------------------- */
-// Football's small rule book, modelled on the other Pocket GM games' RULES_DEFAULT.
+// Football's small rule book, modelled on the other Fance GM games' RULES_DEFAULT.
 // The defaults ARE the behaviour the game always had, so a save without `G.rules`
 // plays exactly as before. Every football rule waits for the next season: setRule
 // stages into G.pendingRules and applyPendingRules (top of startSeason) promotes it.
@@ -4157,7 +4157,7 @@ function drawSeasonCard(cv, G, t, row, honors){
   x.font = F(32, 700, false); x.fillStyle = "rgba(255,255,255,.6)"; x.fillText("HONORS", 70, 975);
   x.font = F(36, 600, false); x.fillStyle = "#f1f5f9"; (honors.length ? honors : [["", "A season in the books."]]).slice(0, 6).forEach(([n, a], i) => { const s = n ? `${n} — ${a}` : a; let str = s; while (x.measureText(str).width > W - 140 && str.length > 10) str = str.slice(0, -2); x.fillText(str === s ? s : str + "…", 70, 1030 + i * 50); });
   x.font = F(30, 600, false); x.fillStyle = "rgba(255,255,255,.55)"; x.fillText(`${t.pro ? "GM" : "Coach"} ${G.coach.name}  ·  career ${G.coach.w}–${G.coach.l}`, 70, Hh - 60);
-  x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.4)"; x.fillText("POCKET GM FOOTBALL", W - 70, Hh - 60);
+  x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.4)"; x.fillText("FANCE GM FOOTBALL", W - 70, Hh - 60);
 }
 function SeasonCardBtn({ row, tid, label }){
   const ui = useUI(), G = ui.G, [open, setOpen] = useState(false), ref_ = useRef(null), t = T(G, tid);
@@ -4360,7 +4360,7 @@ function RivalryHistory(){
 
 /* ===== 11e-ui-rules.js ===== */
 /* ----------------------------- league rule votes (UI) ----------------------------- */
-// Same cards as the other Pocket GM games: the ballot at the top of the offseason
+// Same cards as the other Fance GM games: the ballot at the top of the offseason
 // Office screen, the results with a club-by-club roll call, and the history.
 function VoteRollCall({ G, it }){
   if (!it.votes) return <div className="text-xs text-slate-500 mt-1">The club-by-club roll call is only kept for recent votes.</div>;
@@ -4523,7 +4523,7 @@ function MainMenu({ onNew, onLoad }){
     <div className="relative min-h-screen flex flex-col">
       <div className="absolute inset-0"><SceneBackdrop teams={reel} hold={6500} dim={.5} /></div>
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10">
-        <div className="text-[11px] tracking-[.5em] text-white/70 uppercase rise">Pocket GM</div>
+        <div className="text-[11px] tracking-[.5em] text-white/70 uppercase rise">Fance GM</div>
         <div className="disp text-6xl sm:text-8xl text-white rise" style={{ textShadow: "0 6px 40px rgba(0,0,0,.7)", animationDelay: "80ms" }}>Football</div>
         <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. The 32 NFL clubs in the AFC and NFC. One career that can cross between them.</div>
         <div className="mt-7 w-full max-w-md space-y-2 rise" style={{ animationDelay: "240ms" }}>

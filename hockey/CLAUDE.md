@@ -1,4 +1,4 @@
-# Pocket GM — Hockey
+# Fance GM — Hockey
 
 Single-file React hockey-manager game (sibling of `~/soccer-gm` and `~/baseball-gm`). You run a
 club in a 32-team, two-conference, four-division league: set the four forward lines, three

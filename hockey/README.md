@@ -1,4 +1,4 @@
-# Pocket GM — Hockey
+# Fance GM — Hockey
 
 A single-file hockey management game. 32 clubs, a hard salary cap, four forward lines, three
 defence pairs, and a Cup.

@@ -1,13 +1,13 @@
-/* Service worker for the Pocket GM menu page only.
+/* Service worker for the Fance GM menu page only.
  *
  * Paths are relative to wherever the site is served from — the domain root on
- * Vercel, /pocket-gm-hub/ on GitHub Pages. Its scope is that folder, so it also
+ * Vercel, /fance-gm/ on GitHub Pages. Its scope is that folder, so it also
  * sees requests for soccer/, baseball/ and hockey/ beneath it. It deliberately does NOT answer those: each game ships its own
  * worker at /<game>/sw.js, which takes over that scope once the game has been
  * opened. Passing through (no respondWith) leaves the browser's default fetch in
  * charge, so the hub can never serve a stale copy of a game.
  */
-const CACHE = "pocketgm-hub-v5";
+const CACHE = "pocketgm-hub-v6";
 const GAMES = ["soccer/", "baseball/", "hockey/", "football/"].map(g => new URL(g, self.registration.scope).pathname);
 const SHELL = [
   "./",

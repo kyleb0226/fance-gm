@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-<title>Pocket GM — Hockey</title>
+<title>Fance GM — Hockey</title>
 <link rel="manifest" href="manifest.json" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 <link rel="icon" href="icon-192.png" />
@@ -34,7 +34,7 @@
 
 <script type="text/babel-src" id="app-src">
 /* ============================================================================
- * Pocket GM — Hockey
+ * Fance GM — Hockey
  * Sibling of ~/soccer-gm and ~/baseball-gm. One file, one `G` state object.
  * The engine is deliberately NOT the soccer xG model: shots are generated per
  * forward-line vs defence-pair matchup across a 60-minute shift budget, which
@@ -10793,7 +10793,7 @@ function Splash({ onStart }) {
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold">Pocket GM <span className="text-sky-400">Hockey</span></h1>
+        <h1 className="text-2xl sm:text-3xl font-bold">Fance GM <span className="text-sky-400">Hockey</span></h1>
         <p className="text-slate-400 text-sm mt-1">32 clubs, a hard cap, four lines and a Cup.</p>
       </div>
 
@@ -14566,7 +14566,7 @@ function drawSeasonCard(cv, d) {
     28, 20, 600, 600);
   c.fillText(f.text, X, 1290);
   c.textAlign = "right";
-  font(28, 800); c.fillText("POCKET GM HOCKEY", W - X, 1290);
+  font(28, 800); c.fillText("FANCE GM HOCKEY", W - X, 1290);
   c.textAlign = "left";
   return cv;
 }
@@ -15896,7 +15896,7 @@ function RulesModal({ G, setG, onClose }) {
    loaded into a blank league. */
 function exportSave(G) {
   const t = G.teams[G.userTeam];
-  const name = `pocketgm-${(t ? t.abbr : "save").toLowerCase()}-${G.year}.json`;
+  const name = `fancegm-${(t ? t.abbr : "save").toLowerCase()}-${G.year}.json`;
   const blob = new Blob([JSON.stringify({ pocketgm: "hockey", v: 1, saved: G.year, data: G })],
     { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -15913,7 +15913,7 @@ function importSave(file, done) {
       // Accept both the wrapper and a bare game object.
       const g = raw && raw.data && raw.pocketgm ? raw.data : raw;
       if (!g || !Array.isArray(g.teams) || !g.players || g.year == null) {
-        done(null, "That doesn't look like a Pocket GM save.");
+        done(null, "That doesn't look like a Fance GM save.");
         return;
       }
       done(migrate(g), null);

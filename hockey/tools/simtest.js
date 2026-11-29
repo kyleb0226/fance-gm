@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Headless sim harness for Pocket GM — Hockey.
+ * Headless sim harness for Fance GM — Hockey.
  *
  * The whole game is one <script type="text/babel-src"> block inside index.html.
  * This pulls that block out, transpiles it with the vendored Babel, and runs it
@@ -5711,7 +5711,7 @@ const CHECKS = {
     const text = cv.calls.map((c) => c.txt).join("\n");
     ok(text.includes(t.city.toUpperCase()) && text.includes(t.name.toUpperCase()), "the club is on it");
     ok(text.includes(`${d.w}–${d.l}–${d.otl}`) && text.includes(`${d.pts} POINTS`), "so are the record and the points");
-    ok(text.includes("TEAM LEADERS") && text.includes("HONORS") && text.includes("POCKET GM HOCKEY"), "leaders, honours and the brand");
+    ok(text.includes("TEAM LEADERS") && text.includes("HONORS") && text.includes("FANCE GM HOCKEY"), "leaders, honours and the brand");
     ok(text.includes("The board asked:") && (text.includes("MET") || text.includes("MISSED")), "and the mandate");
     const inFrame = (c) => c.y > 0 && c.y < 1350 && (c.alpha < 0.5 || (c.align === "left" ? c.x >= 0 && c.x + c.w <= 1080 : c.x - c.w >= 0 && c.x <= 1080));
     ok(cv.calls.every(inFrame), "nothing is drawn off the card", JSON.stringify(cv.calls.filter((c) => !inFrame(c)).slice(0, 3)));
@@ -6108,7 +6108,7 @@ const CHECKS = {
 /* ---------------------------------- main --------------------------------- */
 const want = process.argv[2];
 const app = loadGame();
-console.log(`Pocket GM — Hockey · headless checks${want ? ` (${want})` : ""}`);
+console.log(`Fance GM — Hockey · headless checks${want ? ` (${want})` : ""}`);
 const names = want ? [want] : Object.keys(CHECKS);
 for (const n of names) {
   if (!CHECKS[n]) { console.error(`unknown check "${n}" — have: ${Object.keys(CHECKS).join(", ")}`); process.exit(2); }

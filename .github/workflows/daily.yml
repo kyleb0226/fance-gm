@@ -31,7 +31,7 @@ on:
         default: "auto"
         type: choice
         options: [auto, S, M, L]
-  # Paused when the games moved into pocket-gm-hub (Oct 2026): it was failing
+  # Paused when the games moved into this monorepo (then pocket-gm-hub, now fance-gm; Oct 2026): it was failing
   # every morning before the move, and it only knows about hockey while new
   # features are now meant to land in all three games together. Run it by hand
   # from the Actions tab, or restore the schedule once the prompt covers all three.
@@ -45,7 +45,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # The game lives in hockey/ of the pocket-gm-hub monorepo.
+    # The game lives in hockey/ of the fance-gm monorepo (formerly pocket-gm-hub).
     defaults:
       run:
         working-directory: hockey
@@ -115,7 +115,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           claude_args: "--allowedTools Bash,Read,Edit,Write,Glob,Grep --max-turns 60 --model claude-sonnet-5"
           prompt: |
-            You are the daily autopilot for Pocket GM — Hockey, a single-file
+            You are the daily autopilot for Fance GM — Hockey, a single-file
             React hockey management game. Today is ${{ steps.brief.outputs.date }}.
             The game lives in `hockey/` of a monorepo that also holds `soccer/`
             and `baseball/`; work inside `hockey/` and leave the others alone.

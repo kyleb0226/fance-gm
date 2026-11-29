@@ -1,4 +1,4 @@
-# ⚾ Pocket GM — Baseball
+# ⚾ Fance GM — Baseball
 
 A single-file baseball **general-manager simulation** game, inspired by the iOS *Pocket GM Football /
 Basketball* apps. Run the front office of a fictional 30-team league across multiple seasons.

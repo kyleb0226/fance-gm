@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Headless sim harness for Pocket GM — Baseball.
+ * Headless sim harness for Fance GM — Baseball.
  *
  * The whole game is one <script type="text/babel-src"> block inside index.html.
  * This pulls that block out, transpiles it with the vendored Babel, and runs it in
@@ -510,7 +510,7 @@ const CHECKS = {
       createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true });
     let err = null;
     try { A.drawSeasonCard({ getContext: () => ctx }, d); } catch (e) { err = e.message; }
-    ok(!err && texts.includes(`${d.w}–${d.l}`) && texts.includes("POCKET GM BASEBALL"), "card draws without error", err);
+    ok(!err && texts.includes(`${d.w}–${d.l}`) && texts.includes("FANCE GM BASEBALL"), "card draws without error", err);
     // play the postseason out
     let guard = 0;
     while (G.phase === "playoffs" && guard++ < 200) {
@@ -807,7 +807,7 @@ const CHECKS = {
 /* ---------------------------------- main --------------------------------- */
 const want = process.argv[2];
 const app = loadGame();
-console.log(`Pocket GM — Baseball · headless checks${want ? ` (${want})` : ""}`);
+console.log(`Fance GM — Baseball · headless checks${want ? ` (${want})` : ""}`);
 const names = want ? [want] : Object.keys(CHECKS);
 for (const n of names) {
   if (!CHECKS[n]) { console.error(`unknown check "${n}" — have: ${Object.keys(CHECKS).join(", ")}`); process.exit(2); }
