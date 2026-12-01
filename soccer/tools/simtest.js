@@ -48,6 +48,9 @@ const EXPORTS = [
   "dressingRoomWeek", "xiCohesion", "trainingWeek", "fmDevMult", "fmInjuryMult", "learnablePositions",
   "fmFocusGrowth", "setSlotRole", "rolesEffect", "roleFit", "ROLES", "roleGroup", "mentalOf", "fm20",
   "userSeniors", "startShare", "SQUAD_STATUS", "setStatus", "FORMATIONS",
+  "staffMarket", "hireStaff", "releaseStaff", "staffOf", "coachWageBill", "coachLvl", "COACH_WAGE", "ensureStaffPeople",
+  "staffWeek", "youthIntake", "scoutingOf", "scoutCount", "toggleScoutAssign", "requestScoutReport", "scoutingWeek",
+  "scoutConf", "syncScoutKnow", "toggleShortlist", "scoutReport", "injure",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -1073,6 +1076,55 @@ const CHECKS = {
     let md = 0;
     while (G.phase === "regular" && md++ < 20) A.simRound(G);
     ok(G.day >= 18 && user.pld > 0, `twenty matchdays play cleanly with training, roles and statuses on (day ${G.day})`);
+  },
+
+  // Football Manager layer: staff as people, and the scouting network and shortlist.
+  staff(A) {
+    section("Staff and scouting (Football Manager layer)");
+    const G = A.newGame(0, { seed: 51 });
+    const user = G.clubs[G.userTeamId];
+    const m1 = A.staffMarket(G, "att"), m2 = A.staffMarket(G, "att");
+    ok(JSON.stringify(m1) === JSON.stringify(m2) && m1.every(c => c.rating >= 5 && c.rating <= 19),
+      "the staff market is the same all season, ratings 5–19");
+    const best = m1.slice().sort((a, b) => b.rating - a.rating)[0];
+    A.hireStaff(G, best);
+    const tier = best.rating >= 15 ? 3 : best.rating >= 10 ? 2 : 1;
+    ok(A.coachLvl(user, "att") === tier && A.staffOf(user, "att").name === best.name,
+      `hiring ${best.name} (${best.rating}) sets the attacking coaching tier to ${tier}`);
+    const ai = G.clubs.find(c => c.id !== user.id && !c.out);
+    const old = Math.round(["att", "def", "gk", "fit"].reduce((s, r) => s + A.COACH_WAGE[A.coachLvl(ai, r)], 0) * 10) / 10;
+    ok(A.coachWageBill(ai) === old, "an AI club's coaching wage bill is unchanged");
+    A.releaseStaff(G, "att");
+    ok(A.coachLvl(user, "att") === 0 && !A.staffOf(user, "att"), "letting him go empties the role");
+    user.coaches = { att: 0, def: 2, gk: 0, fit: 0 };
+    A.ensureStaffPeople(G); const once = JSON.stringify(user.staff); A.ensureStaffPeople(G);
+    ok(A.staffOf(user, "def").rating === 12 && JSON.stringify(user.staff) === once, "an old tier-2 coach becomes a named coach rated 12, once");
+
+    // the physio takes weeks off injuries
+    A.hireStaff(G, Object.assign({}, A.staffMarket(G, "physio")[0], { rating: 19 }));
+    const hurt = Object.values(G.players).filter(p => p.teamId === user.id && !p.youth).slice(0, 8);
+    hurt.forEach(p => A.injure(p, 6));
+    for (let d = 0; d < 4; d++) { G.day = d; A.staffWeek(G); }
+    ok(hurt.some(p => p.injury.weeks < 6), `a top physio speeds recovery (${hurt.filter(p => p.injury.weeks < 6).length} of 8 back sooner)`);
+
+    // scouting: knowledge grows, reports arrive, and they clear the fog
+    const sc = A.scoutingOf(G);
+    const n = A.scoutCount(G);
+    for (let c = 0; c < n; c++) A.toggleScoutAssign(G, c);
+    ok(sc.assign.length === n && !A.toggleScoutAssign(G, 7).ok, `${n} scout(s) out; one more is refused`);
+    G.day = 10;
+    A.scoutingWeek(G);
+    ok((sc.know[0] || 0) > 0, `a week abroad builds knowledge (${Math.round(sc.know[0])}%)`);
+    const target = Object.values(G.players).find(p => p.teamId != null && p.teamId !== user.id && p.age >= 22 && !p.youth);
+    A.requestScoutReport(G, target);
+    G.day = 13;
+    A.scoutingWeek(G);
+    const rep = A.inboxList(G).find(x => x.kind === "report" && x.title.includes(target.name));
+    A.syncScoutKnow(G);
+    ok(!!rep && /★/.test(rep.body) && A.scoutConf(target) === 1, "the chief scout's report arrives with stars, and he is fully known");
+    A.toggleShortlist(G, target); target.listed = true;
+    A.scoutingWeek(G);
+    ok(A.inboxList(G).some(x => x.title.startsWith("Shortlist: " + target.name)), "a shortlisted player going up for sale is flagged");
   },
 };
 

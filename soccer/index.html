@@ -51,11 +51,13 @@ const PlayerCtx = React.createContext(null);
      transfers · loans · owner · job security · manager career / legacy · news
      FOOTBALL MANAGER LAYER (Dec 2026): INBOX · FM HELPERS · FM MODIFIERS
        · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS · SQUAD STATUS & PROMISES
-       · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING · ROLES & DUTIES · PLAYER PROFILE
+       · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING · ROLES & DUTIES · PLAYER PROFILE · STAFF
+       · SCOUTING NETWORK & SHORTLIST
      save / load · new game
    Screens (React)
      navigation · League Rules screen · menu / splash · hub · LIVE MATCH (UI) · 2D HIGHLIGHTS
      squad · TRAINING (UI) · DRESSING ROOM (UI) · ROLES & DUTIES (UI) · PLAYER PROFILE (UI)
+     STAFF (UI) · SCOUTING (UI)
      OPPOSITION INSTRUCTIONS (UI) · tactics / formation
      league table · players browser · clubs browser · leaders · cup · fixtures · transfers
      free agents · youth · stadium · finances · awards / hof · nation · records / history
@@ -2784,7 +2786,15 @@ const COACH_ATT_MULT = [1, 1.015, 1.03, 1.045];   // xG for
 const COACH_DEF_MULT = [1, 0.985, 0.97, 0.955];   // xG against
 const COACH_FIT_MULT = [1, 0.93, 0.86, 0.80];     // fitness drain
 function coachLvl(c, role){ return clamp((c && c.coaches && c.coaches[role])||0, 0, 3); }
-function coachWageBill(c){ return round(["att","def","gk","fit"].reduce((s,r)=>s+COACH_WAGE[coachLvl(c,r)],0)*10)/10; }
+// Yearly wages for a club's coaches: a named staff member's own wage (FM layer), else the
+// old tier wage; plus the FM layer's extra roles. AI clubs have no named staff, so for
+// them this is the old sum.
+function coachWageBill(c){
+  let total = 0;
+  ["att","def","gk","fit"].forEach(r => { const s = staffOf(c, r); total += s ? s.wage : COACH_WAGE[coachLvl(c, r)]; });
+  ["assistant","scout","physio","youth"].forEach(r => { const s = staffOf(c, r); if(s) total += s.wage; });
+  return round(total*10)/10;
+}
 const PITCH_TIERS = [
   { name:"Council Pitch",     cost:0,  xg:1.00, inj:1.00 },
   { name:"Professional Turf", cost:4,  xg:1.01, inj:0.95 },
@@ -4559,6 +4569,7 @@ function youthIntake(G, club){
     const p = makePlayer(pos, [16,18], -10 + lvl*1.5, club.country||0);
     // give academy prospects real headroom (better academies -> higher ceilings)
     p.pot = clamp(Math.max(p.pot, p.ovr + rint(8, 14+lvl*3)), p.ovr, 99);
+    if(club.userControlled && staffRating(club, "youth")) p.pot = clamp(p.pot + Math.round((staffRating(club, "youth") - 10) / 2), p.ovr, 99);   // FM: head of youth development
     p.teamId = club.id; p.salary = Math.min(p.salary, 0.4); p.years = rint(2,4); p.youth = true;
     G.players[p.id] = p; intake.push(p);
     if(TEAM_IDX) (TEAM_IDX[club.id]=TEAM_IDX[club.id]||[]).push(p);
@@ -5440,10 +5451,10 @@ function logNews(G, type, msg, teamId){
      OPPOSITION REPORT & INSTRUCTIONS
      TEAM TALKS & TOUCHLINE SHOUTS  (the watched match; see also LIVE MATCH (UI))
      SQUAD STATUS & PROMISES · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING
-     ROLES & DUTIES · PLAYER PROFILE (FM attributes)
+     ROLES & DUTIES · PLAYER PROFILE (FM attributes) · STAFF · SCOUTING NETWORK & SHORTLIST
    Unless a section says otherwise, nothing here changes how AI clubs play, so the
    league's calibrated numbers (goals, points, development) stay where they were.
-   Tests: node tools/simtest.js inbox | matchday | squad
+   Tests: node tools/simtest.js inbox | matchday | squad | staff
    ========================================================================= */
 
 // ===== INBOX =====
@@ -5560,6 +5571,7 @@ const INBOX_KINDS = {
   promise:  { icon:"🤝", from:"Assistant manager" },
   room:     { icon:"🫂", from:"Assistant manager" },
   training: { icon:"🏋️", from:"First-team coach" },
+  report:   { icon:"🔭", from:"Chief scout" },
   playtime: {
     icon:"🗣", from:"Player",
     reply:(G, it, k) => answerPlaytime(G, it.ref.playerId, k),
@@ -5874,6 +5886,13 @@ function oppReport(G, opp, home){
   if(them.ATT - us.DEF >= 4) lines.push("Their attack is stronger than our back line: consider sitting deeper.");
   if(dm && dm.share >= 0.22) lines.push(`Tight-marking ${dm.p.name} would take a real slice out of their threat.`);
   if((opp.tactic || "") === "attacking") lines.push("They push men forward and leave space behind them.");
+  // a good assistant manager (12+) adds a concrete recommendation
+  if(staffRating(user, "assistant") >= 12){
+    const tip = dm && dm.share >= 0.22 ? `tight-mark ${dm.p.name}`
+      : us.ATT - them.DEF >= 4 ? "start on the front foot (attacking mentality)"
+      : them.ATT - us.DEF >= 4 ? "sit deep and hit them on the break" : "stay balanced and be patient";
+    lines.push(`Assistant's tip: ${tip}.`);
+  }
   return { title:`Opposition report: ${opp.name} (${home ? "home" : "away"})`, lines, danger:dm };
 }
 
@@ -6389,7 +6408,10 @@ function fmFocusGrowth(G, p){
 // (every few matchdays) the playing-time check and the dressing room. Returns nothing.
 function fmWeekly(G){
   if(AUTO_MANAGE) return;
+  ensureStaffPeople(G);
   trainingWeek(G);
+  staffWeek(G);
+  scoutingWeek(G);
   if(G.day % STATUS_CHECK_EVERY === STATUS_CHECK_EVERY - 1){
     statusCheck(G);
     dressingRoomWeek(G);
@@ -6542,6 +6564,249 @@ function fm20(v){
 function mentalDevMult(p){
   const m = mentalOf(p);
   return clamp(1 + ((m.professionalism + m.determination) / 2 - 12) * 0.016, 0.9, 1.1);
+}
+
+// ===== STAFF =====
+// FM's staff are people: named, rated 1–20, on yearly wages, hired from a staff market
+// that changes every season. The four coaching roles keep driving the match engine
+// through the existing tiers (club.coaches[role] = 1..3, set from the coach's rating),
+// so the match maths is unchanged. Four new roles add effects for your club:
+// assistant manager (formation familiarity, a sharper opposition report), chief scout
+// (scouting speed), head physio (faster recovery), head of youth development (intake).
+
+const STAFF_ROLES = {
+  assistant: { name:"Assistant manager",         emoji:"🧑‍💼", does:"Formation familiarity builds faster; sharper opposition reports." },
+  att:       { name:"Attacking coach",           emoji:"⚔️", does:"Creates more chances (via the coaching tier)." },
+  def:       { name:"Defensive coach",           emoji:"🛡️", does:"Concede fewer chances (via the coaching tier)." },
+  gk:        { name:"Goalkeeping coach",         emoji:"🧤", does:"Sharper keeping (via the coaching tier)." },
+  fit:       { name:"Fitness coach",             emoji:"🏃", does:"Slower fitness drain (via the coaching tier)." },
+  scout:     { name:"Chief scout",               emoji:"🔭", does:"Country knowledge builds faster; one more scout at 15+." },
+  physio:    { name:"Head physio",               emoji:"🩺", does:"Injured players sometimes heal a week early." },
+  youth:     { name:"Head of youth development", emoji:"🎓", does:"Better ceilings for the youth intake." },
+};
+const STAFF_KEYS = Object.keys(STAFF_ROLES);
+const STAFF_MARKET_N = 4;   // candidates per role in each season's market
+
+// A coach's engine tier from his 1–20 rating: 15+ Elite, 10+ Great, below that Good.
+function staffTier(rating){
+  return rating >= 15 ? 3 : rating >= 10 ? 2 : 1;
+}
+
+// Yearly wage (£M) for a staff member: the existing coach wages (0.8 / 2 / 4.5) sit on
+// this curve at ratings of about 8, 12 and 18. Returns a number.
+function staffWage(rating){
+  return round((0.3 + Math.pow(rating / 20, 2) * 4.4) * 10) / 10;
+}
+
+// The staff member in a role at a club, or null.
+function staffOf(club, role){
+  return (club && club.staff && club.staff[role]) || null;
+}
+
+// His rating, or 0 with nobody in the role. Returns a number.
+function staffRating(club, role){
+  const s = staffOf(club, role);
+  return s ? s.rating : 0;
+}
+
+// This season's candidates for a role. Derived from the season and role (fmNoise), so the
+// market is the same all season and costs no save space. Returns an array of people.
+function staffMarket(G, role){
+  const out = [];
+  for(let i = 0; i < STAFF_MARKET_N; i++){
+    const r = k => fmNoise("staff", G.season, role, i, k);
+    const rating = 5 + Math.floor(r("rating") * 15);   // 5..19
+    out.push({ id:`st${G.season}-${role}-${i}`, role,
+      name:FIRST[Math.floor(r("first") * FIRST.length)] + " " + LAST[Math.floor(r("last") * LAST.length)],
+      age:34 + Math.floor(r("age") * 28), nat:Math.floor(r("nat") * COUNTRIES.length), rating, wage:staffWage(rating) });
+  }
+  return out;
+}
+
+// Older saves hired coaches by tier, with no person attached: give each such coach a
+// name and a rating that matches his tier (8 / 12 / 16). Idempotent. Returns nothing.
+function ensureStaffPeople(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  ["att", "def", "gk", "fit"].forEach(role => {
+    const tier = coachLvl(club, role);
+    if(!tier || staffOf(club, role)) return;
+    const rating = [0, 8, 12, 16][tier];
+    const r = k => fmNoise("legacyStaff", club.id, role, k);
+    club.staff = club.staff || {};
+    club.staff[role] = { id:`st-legacy-${club.id}-${role}`, role, rating, wage:staffWage(rating),
+      name:FIRST[Math.floor(r("first") * FIRST.length)] + " " + LAST[Math.floor(r("last") * LAST.length)],
+      age:40 + Math.floor(r("age") * 20), nat:club.country || 0, hired:G.season };
+  });
+}
+
+// Hires a market candidate into his role at your club (replacing whoever had it).
+// Returns { ok, msg }.
+function hireStaff(G, person){
+  const club = G.clubs[G.userTeamId];
+  if(!club || !STAFF_ROLES[person.role]) return { ok:false, msg:"No such role." };
+  club.staff = club.staff || {};
+  club.staff[person.role] = Object.assign({}, person, { hired:G.season });
+  if(COACH_ROLES[person.role]){
+    club.coaches = club.coaches || { att:0, def:0, gk:0, fit:0 };
+    club.coaches[person.role] = staffTier(person.rating);
+  }
+  logNews(G, "event", `👔 ${person.name} joins as ${STAFF_ROLES[person.role].name.toLowerCase()} (rated ${person.rating}).`, club.id);
+  return { ok:true, msg:`${person.name} hired as ${STAFF_ROLES[person.role].name.toLowerCase()} (${money(person.wage)}/yr).` };
+}
+
+// Lets the person in a role go. Returns { ok, msg }.
+function releaseStaff(G, role){
+  const club = G.clubs[G.userTeamId], s = staffOf(club, role);
+  if(!s) return { ok:false, msg:"Nobody in that role." };
+  delete club.staff[role];
+  if(COACH_ROLES[role] && club.coaches) club.coaches[role] = 0;
+  return { ok:true, msg:`${s.name} has left the club.` };
+}
+
+// The weekly staff effects: the physio sometimes takes a week off an injury, the
+// assistant adds formation familiarity. Repeatable (fmNoise). Returns nothing.
+function staffWeek(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  const physio = staffRating(club, "physio");
+  if(physio){
+    userSeniors(G).forEach(p => {
+      if(isInjured(p) && p.injury.weeks > 1 && fmNoise("physio", p.id, G.season, G.day) < physio / 40) p.injury.weeks--;
+    });
+  }
+  const asst = staffRating(club, "assistant");
+  if(asst) club.formFam = Math.min(100, (club.formFam != null ? club.formFam : 100) + Math.floor(asst / 5));
+}
+
+// ===== SCOUTING NETWORK & SHORTLIST =====
+// Send scouts to countries: each week they build knowledge of that country, and the more
+// you know, the clearer every player there looks (it raises scoutConf's floor). Ask for a
+// report on one player and the chief scout files it a few matchdays later: FM's ability
+// and potential stars (against your own XI), a recommendation, his likely fee and wage.
+// Shortlisted players are watched: you hear when one is listed or enters the last year
+// of his contract.
+
+const SCOUT_KNOW_WEEK = 6;     // % of a country learned per week by one scout (×chief scout factor)
+const SCOUT_KNOW_CAP = 0.85;   // full knowledge of a country lifts scoutConf to at least 85%
+const SCOUT_REPORT_DAYS = 3;   // matchdays for a report on one player
+
+// The scouting state, created on first use. Returns { assign, know, reports, done }.
+function scoutingOf(G){
+  if(!G.scouting) G.scouting = { assign:[], know:{}, reports:{}, done:{} };
+  return G.scouting;
+}
+
+// How many countries your scouts can cover at once: one, plus one per scouting-network
+// tier, plus one with a chief scout rated 15+. Returns a number.
+function scoutCount(G){
+  const club = G.clubs[G.userTeamId];
+  const tier = (club && club.scoutTier) || 0;
+  return 1 + tier + (staffRating(club, "scout") >= 15 ? 1 : 0);
+}
+
+// Sends a scout to a country, or brings him home. Returns { ok, msg }.
+function toggleScoutAssign(G, country){
+  const sc = scoutingOf(G);
+  if(sc.assign.includes(country)){
+    sc.assign = sc.assign.filter(c => c !== country);
+    return { ok:true, msg:`Scout recalled from ${COUNTRIES[country].name}.` };
+  }
+  if(sc.assign.length >= scoutCount(G)) return { ok:false, msg:`All ${scoutCount(G)} of your scouts are busy.` };
+  sc.assign.push(country);
+  return { ok:true, msg:`A scout is on his way to ${COUNTRIES[country].name}.` };
+}
+
+// Asks the chief scout for a report on a player. Returns { ok, msg }.
+function requestScoutReport(G, p){
+  const sc = scoutingOf(G);
+  if(!p || p.teamId === G.userTeamId) return { ok:false, msg:"He's already your player." };
+  if(sc.reports[p.id]) return { ok:false, msg:"A report on him is already on its way." };
+  sc.reports[p.id] = { due:G.day + SCOUT_REPORT_DAYS, season:G.season };
+  return { ok:true, msg:`Report on ${p.name} due in ${SCOUT_REPORT_DAYS} matchdays.` };
+}
+
+// FM-style stars (0.5..5, in halves) for a rating against your XI's average.
+function scoutStars(v, xiAvg){
+  return clamp(Math.round(((v - (xiAvg - 12)) / 4.8) * 2) / 2, 0.5, 5);
+}
+
+// The chief scout's report on a player, as a title and lines. Returns { title, lines, stars }.
+function scoutReport(G, p){
+  const club = G.clubs[G.userTeamId];
+  const xi = (club.xi || []).map(id => G.players[id]).filter(Boolean);
+  const xiAvg = xi.length ? xi.reduce((s, q) => s + q.ovr, 0) / xi.length : 65;
+  const ability = scoutStars(p.ovr, xiAvg), potential = scoutStars(p.pot || p.ovr, xiAvg);
+  const m = mentalOf(p);
+  const verdict = p.ovr >= xiAvg + 2 ? "A real upgrade on what we have. Recommend signing."
+    : p.ovr >= xiAvg - 2 ? "Would slot into the first team."
+    : p.age <= 21 && (p.pot || p.ovr) >= xiAvg + 2 ? "One for the future: sign and develop."
+    : "Not good enough for us right now.";
+  const at = p.teamId != null && G.clubs[p.teamId] ? G.clubs[p.teamId].name : "free agent";
+  const lines = [
+    `${p.name}, ${p.age}, ${p.pos} at ${at}. Ability ${ability}★, potential ${potential}★ (against our XI).`,
+    `Personality: ${personalityOf(p).label}. Determination ${m.determination}, professionalism ${m.professionalism}, ` +
+      `consistency ${m.consistency}, big matches ${m.bigMatches}.`,
+    `Likely fee about ${money(round(p.value * 1.15 * 10) / 10)}; he would want about ${money(wageDemand(p))}/yr. ` +
+      `Contract: ${p.years || 0} year${p.years === 1 ? "" : "s"} left.`,
+    `Verdict: ${verdict}`,
+  ];
+  return { title:`Scout report: ${p.name}`, lines, stars:{ ability, potential } };
+}
+
+// Adds a player to the shortlist, or takes him off. Returns { ok, msg, on }.
+function toggleShortlist(G, p){
+  G.shortlist = G.shortlist || [];
+  if(G.shortlist.includes(p.id)){
+    G.shortlist = G.shortlist.filter(id => id !== p.id);
+    return { ok:true, on:false, msg:`${p.name} taken off your shortlist.` };
+  }
+  G.shortlist.push(p.id);
+  return { ok:true, on:true, msg:`${p.name} added to your shortlist.` };
+}
+
+// The weekly scouting pass: country knowledge grows, finished reports are filed, and the
+// shortlist is watched. Returns nothing.
+function scoutingWeek(G){
+  const sc = scoutingOf(G), club = G.clubs[G.userTeamId];
+  const pace = SCOUT_KNOW_WEEK * (0.6 + staffRating(club, "scout") / 25);
+  sc.assign.forEach(c => { sc.know[c] = Math.min(100, (sc.know[c] || 0) + pace); });
+  Object.keys(sc.reports).forEach(pid => {
+    const job = sc.reports[pid], p = G.players[pid];
+    if(!p || job.season !== G.season){ delete sc.reports[pid]; return; }
+    if(G.day < job.due) return;
+    delete sc.reports[pid];
+    sc.done[pid] = { season:G.season, day:G.day };
+    const r = scoutReport(G, p);
+    inboxAdd(G, { kind:"report", tab:"scouting", title:r.title, body:r.lines.join("\n") });
+  });
+  G.shortlist = (G.shortlist || []).filter(id => G.players[id] && G.players[id].teamId !== G.userTeamId);
+  G.shortlist.forEach(id => {
+    const p = G.players[id];
+    if(p.listed) inboxAdd(G, { key:"sl-listed:" + id + ":" + G.season, kind:"report", tab:"scouting",
+      title:`Shortlist: ${p.name} is up for sale`, body:`${p.name}'s club has put him on the transfer list.` });
+    if(p.years <= 1) inboxAdd(G, { key:"sl-contract:" + id + ":" + G.season, kind:"report", tab:"scouting",
+      title:`Shortlist: ${p.name}'s contract is running down`,
+      body:`${p.name} is in the last year of his contract: cheaper now, or free in the summer.` });
+  });
+}
+
+// The UI's view of your scouting (set each render, like SCOUT_FLOOR): country knowledge,
+// finished reports, and each club's country. scoutConf reads it.
+let SCOUT_KNOW = { know:{}, done:{}, country:null };
+
+// Points SCOUT_KNOW at this save's scouting. Called on every render. Returns nothing.
+function syncScoutKnow(G){
+  const sc = scoutingOf(G);
+  SCOUT_KNOW = { know:sc.know, done:sc.done, country:id => (G.clubs[id] || {}).country || 0 };
+}
+
+// The floor your scouting puts under a player's scoutConf: 1 if you have a report on him,
+// else up to SCOUT_KNOW_CAP from knowledge of his club's country. Returns 0..1.
+function scoutKnowFloor(p){
+  if(SCOUT_KNOW.done[p.id]) return 1;
+  const c = SCOUT_KNOW.country && p.teamId != null ? SCOUT_KNOW.country(p.teamId) : null;
+  return c == null ? 0 : ((SCOUT_KNOW.know[c] || 0) / 100) * SCOUT_KNOW_CAP;
 }
 
 /* ----------------------------- save / load ----------------------------- */
@@ -6963,6 +7228,7 @@ function App(){
 
   const user = G.clubs[G.userTeamId];
   SCOUT_FLOOR = scoutTierOf(user).floor;   // the user's scouting network lifts the fog everywhere in the UI
+  syncScoutKnow(G);   // FM scouting: country knowledge and reports lift the fog too
 
   // Two-level navigation. A flat strip of 19-21 tabs was unreadable (and brutal on a
   // phone), so tabs live in five sections; the section row is always visible and only
@@ -6979,7 +7245,7 @@ function App(){
       <header className="sticky top-0 z-20 bg-[#0d1526] border-b border-[#1d2940] px-4 py-3 flex items-center gap-3 flex-wrap">
         <div className="font-black text-lg tracking-tight">⚽ FANCE <span className="text-emerald-400">GM</span></div>
         <div className="text-sm text-slate-400">{user.name}</div>
-        <div className="ml-auto flex items-center gap-2 text-sm">
+        <div className="ml-auto flex items-center gap-2 text-sm flex-wrap justify-end">
           <Badge>{G.season}</Badge>
           <Badge>{COUNTRIES[user.country||0].flag} {divName(user.country||0, user.div)}</Badge>
           <Badge>{G.phase==="regular"?`MD ${G.day+1}/${G.schedule.length}`:G.phase.toUpperCase()}</Badge>
@@ -7027,6 +7293,8 @@ function App(){
         {tab==="squad" && <Squad G={G} commit={commit} tShow={tShow} />}
         {tab==="tactics" && <Tactics G={G} commit={commit} tShow={tShow} />}
         {tab==="training" && <TrainingView G={G} commit={commit} tShow={tShow} />}
+        {tab==="staff" && <StaffView G={G} commit={commit} tShow={tShow} />}
+        {tab==="scouting" && <ScoutingView G={G} commit={commit} tShow={tShow} />}
         {tab==="table" && <LeagueTable G={G} />}
         {tab==="players" && <PlayersBrowser G={G} />}
         {tab==="stats" && <Leaders G={G} />}
@@ -7063,10 +7331,10 @@ function App(){
 // Tabs grouped into sections. Phase-only and optional tabs (Offseason, Nation) fold
 // into the section they belong to rather than being appended to one long strip.
 function navGroups(G){
-  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["training","Training"],["youth","Youth"],["finances","Finances"]];
+  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["training","Training"],["staff","Staff"],["youth","Youth"],["finances","Finances"]];
   const comp = [["table","Table"],["fixtures","Fixtures"],["cup","Cup"],["contcup","Champions Cup"],["stats","Leaders"]];
   if(intlOn(G)) comp.push(["nation","Nation"]);
-  const market = [["transfers","Transfers"],["fa","Free Agents"],["players","Players"],["clubs","Clubs"]];
+  const market = [["transfers","Transfers"],["scouting","Scouting"],["fa","Free Agents"],["players","Players"],["clubs","Clubs"]];
   const history = [["awards","Awards"],["hof","Hall of Fame"],["records","Records"],["payouts","Prize Money"],["news","News"]];
   const groups = [
     { key:"club",    label:"🏟 Club",        tabs:club },
@@ -7557,7 +7825,7 @@ function PotPill({v}){ return <span className="inline-block w-8 text-center roun
 // ---- Scouting fog: unproven players (youth, low pro experience) show a SCOUTED rating that can be
 // off and converges to the truth as they rack up appearances. Deterministic per id; AI/sim use TRUE.
 function scoutApps(p){ return ((p.career&&p.career.App)||0) + ((p.stats&&p.stats.App)||0); }
-function scoutConf(p){ if(!p) return 1; let c=clamp(scoutApps(p)/55, 0, 1); if(p.youth) c=Math.min(c,0.30); c=clamp(c+(p.age-17)*0.025, 0, 1); return clamp(Math.max(c, SCOUT_FLOOR), 0, 1); }   // Scouting Network raises the floor
+function scoutConf(p){ if(!p) return 1; let c=clamp(scoutApps(p)/55, 0, 1); if(p.youth) c=Math.min(c,0.30); c=clamp(c+(p.age-17)*0.025, 0, 1); return clamp(Math.max(c, SCOUT_FLOOR, scoutKnowFloor(p)), 0, 1); }   // Scouting Network + FM scouting raise the floor
 function scoutBias(p){ return (mulberry32((p.id>>>0)||1)()*2-1)*8; }
 function scoutedOvr(p){ const c=scoutConf(p); return clamp(Math.round(p.ovr + scoutBias(p)*(1-c)), 20, 99); }
 function scoutedPot(p){ const c=scoutConf(p); return clamp(Math.round(p.pot + scoutBias(p)*(1-c)*1.1), 20, 99); }
@@ -8811,6 +9079,130 @@ function FmPlayerPanel({p, G, commit, tShow}){
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ===== STAFF (UI) =====
+// The Staff tab: who you employ in each role, and this season's market for that role.
+function StaffView({G, commit, tShow}){
+  ensureStaffPeople(G);
+  const club = G.clubs[G.userTeamId];
+  const [open, setOpen] = useState(null);   // role whose market is shown
+  const act = r => { commit(G); tShow(r.msg); };
+  return (
+    <div className="space-y-3">
+      <Card>
+        <div className="font-semibold">👔 Staff <span className="text-xs text-slate-400 font-normal">— {money(coachWageBill(club))}/yr in wages</span></div>
+        <div className="text-xs text-slate-400 mt-1">Rated 1–20. The coaching roles work through the coaching tiers (Good / Great / Elite at 1–9 / 10–14 / 15+).</div>
+      </Card>
+      {STAFF_KEYS.map(role => {
+        const s = staffOf(club, role), info = STAFF_ROLES[role];
+        return (
+          <Card key={role}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div className="font-semibold text-sm">{info.emoji} {info.name}</div>
+                <div className="text-xs text-slate-500">{info.does}</div>
+              </div>
+              <div className="text-right text-sm">
+                {s ? <div>{s.name} <span className={"tnum " + fm20Tone(s.rating)}>{s.rating}</span><div className="text-xs text-slate-500">{s.age}y · {money(s.wage)}/yr</div></div>
+                   : <div className="text-slate-500 text-xs">Vacant</div>}
+              </div>
+            </div>
+            <div className="flex gap-2 mt-2">
+              <button onClick={()=>setOpen(open === role ? null : role)} className="px-2 py-1 rounded text-xs bg-[#16213a] text-emerald-300">{open === role ? "Hide candidates" : "See candidates"}</button>
+              {s && <button onClick={()=>act(releaseStaff(G, role))} className="px-2 py-1 rounded text-xs bg-[#16213a] text-rose-300">Let go</button>}
+            </div>
+            {open === role && (
+              <div className="mt-2 space-y-1">
+                {staffMarket(G, role).map(c => (
+                  <div key={c.id} className="flex items-center gap-2 text-xs bg-[#0d1526] rounded px-2 py-1">
+                    <span className="flex-1">{(COUNTRIES[c.nat] || {}).flag} {c.name}, {c.age}</span>
+                    <span className={"tnum w-6 text-right " + fm20Tone(c.rating)}>{c.rating}</span>
+                    <span className="text-slate-400 w-20 text-right">{money(c.wage)}/yr</span>
+                    <button disabled={s && s.id === c.id} onClick={()=>act(hireStaff(G, c))} className="px-2 py-0.5 rounded bg-emerald-500 text-slate-900 font-semibold disabled:opacity-40">Hire</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+// ===== SCOUTING (UI) =====
+// The Scouting tab: where your scouts are, what you know of each country, reports on
+// their way, and the shortlist.
+function ScoutingView({G, commit, tShow}){
+  const sc = scoutingOf(G);
+  const slots = scoutCount(G);
+  const toggle = c => { const r = toggleScoutAssign(G, c); commit(G); tShow(r.msg); };
+  const list = (G.shortlist || []).map(id => G.players[id]).filter(Boolean);
+  const pending = Object.keys(sc.reports).map(id => G.players[id]).filter(Boolean);
+  return (
+    <div className="space-y-3">
+      <Card>
+        <div className="font-semibold">🔭 Scouting network <span className="text-xs text-slate-400 font-normal">— {sc.assign.length}/{slots} scouts out</span></div>
+        <div className="text-xs text-slate-400 mt-1">Send scouts to a country: the more you know of it, the clearer every player there looks.</div>
+        <div className="grid sm:grid-cols-2 gap-2 mt-2">
+          {COUNTRIES.map((C, ci) => {
+            const on = sc.assign.includes(ci), k = Math.round(sc.know[ci] || 0);
+            return (
+              <button key={ci} onClick={()=>toggle(ci)} className={"text-left px-2 py-1.5 rounded border " + (on ? "border-emerald-500/60 bg-emerald-500/10" : "border-[#243152] bg-[#16213a]")}>
+                <div className="flex justify-between text-sm"><span>{C.flag} {C.name}</span><span className="text-xs text-slate-400">{on ? "scout here · " : ""}{k}%</span></div>
+                <div className="h-1 rounded bg-[#0d1526] mt-1 overflow-hidden"><div className="h-full bg-sky-400" style={{width:k + "%"}}></div></div>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+      {pending.length > 0 && (
+        <Card>
+          <div className="font-semibold text-sm mb-1">Reports on their way</div>
+          {pending.map(p => <div key={p.id} className="text-xs text-slate-300"><PName p={p} /> · due matchday {sc.reports[p.id].due + 1}</div>)}
+        </Card>
+      )}
+      <Card>
+        <div className="font-semibold text-sm mb-1">★ Shortlist <span className="text-xs text-slate-400 font-normal">— add players from their player card</span></div>
+        {!list.length && <div className="text-xs text-slate-500">Nobody yet.</div>}
+        {list.map(p => {
+          const at = p.teamId != null && G.clubs[p.teamId] ? G.clubs[p.teamId].abbr : "FA";
+          return (
+            <div key={p.id} className="flex items-center gap-2 text-xs py-0.5">
+              <span className="w-9 text-slate-500">{p.pos}</span>
+              <PName p={p} />
+              <span className="text-slate-500">{p.age} · {at}</span>
+              <span className="ml-auto"><ScoutOvrPill p={p} /></span>
+              <span className="w-16 text-right text-slate-400">{money(p.value)}</span>
+              <span className={"w-10 text-right " + (p.years <= 1 ? "text-amber-300" : "text-slate-500")}>{p.years || 0}y</span>
+              {p.listed && <span className="text-indigo-300">listed</span>}
+              {sc.done[p.id] && <span className="text-emerald-300" title="You have a report on him">✔</span>}
+            </div>
+          );
+        })}
+      </Card>
+    </div>
+  );
+}
+
+// Scout / shortlist buttons for a player who isn't yours. Returns an element or null.
+function ScoutButtons({p, G, commit, tShow}){
+  if(!commit || p.retired || p.teamId === G.userTeamId) return null;
+  const sc = scoutingOf(G);
+  const listed = (G.shortlist || []).includes(p.id);
+  const run = r => { commit(G); if(tShow) tShow(r.msg); };
+  return (
+    <div className="flex gap-2 flex-wrap text-xs">
+      <button disabled={!!sc.reports[p.id]} onClick={()=>run(requestScoutReport(G, p))}
+        className="px-2 py-1 rounded bg-[#16213a] text-sky-300 disabled:opacity-40">
+        🔭 {sc.done[p.id] ? "Scout him again" : sc.reports[p.id] ? "Report on its way" : "Scout him"}
+      </button>
+      <button onClick={()=>run(toggleShortlist(G, p))} className="px-2 py-1 rounded bg-[#16213a] text-amber-300">
+        {listed ? "★ On your shortlist" : "☆ Add to shortlist"}
+      </button>
     </div>
   );
 }
@@ -11298,27 +11690,17 @@ function Finances({G, commit, tShow}){
         <div className="text-[11px] text-slate-500 mt-2">Each built tier adds a small yearly upkeep to running costs.</div>
       </Card>
 
-      {/* coaching staff */}
+      {/* coaching staff — FM layer: hired as named people on the Staff tab */}
       <Card>
-        <div className="font-semibold mb-1">👔 Coaching Staff <span className="text-slate-500 text-xs font-normal">— {money(coachWageBill(user))}/yr in wages</span></div>
-        <div className="text-xs text-slate-500 mb-2">Specialists on yearly wages (settled with running costs). ⚔️ creates more chances · 🛡️ concedes fewer · 🧤 sharper keeping · 🏃 slower fitness drain. Hire, upgrade or let go anytime.</div>
-        <div className="grid sm:grid-cols-2 gap-2">
-          {Object.keys(COACH_ROLES).map(role=>{
-            const lvl = coachLvl(user, role);
-            return (
-              <div key={role} className="bg-[#0d1526] rounded p-2">
-                <div className="text-sm font-medium mb-1">{COACH_ROLES[role].emoji} {COACH_ROLES[role].name}</div>
-                <div className="flex gap-1 flex-wrap">
-                  {COACH_TIER_NAME.map((nm,i)=>(
-                    <button key={i} onClick={()=>{ user.coaches = user.coaches||{att:0,def:0,gk:0,fit:0}; user.coaches[role]=i; commit(G); tShow(i===0?`${COACH_ROLES[role].name} released`:`${COACH_TIER_NAME[i]} ${COACH_ROLES[role].name} hired (${money(COACH_WAGE[i])}/yr)`); }}
-                      className={"px-2 py-1 rounded text-xs font-semibold "+(lvl===i?"bg-emerald-500 text-slate-900":"bg-[#16213a] text-slate-300 hover:bg-[#1d2940]")}>
-                      {nm}{i>0 && <span className="opacity-70"> {money(COACH_WAGE[i])}</span>}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+        <div className="font-semibold mb-1">👔 Staff <span className="text-slate-500 text-xs font-normal">— {money(coachWageBill(user))}/yr in wages</span></div>
+        <div className="text-xs text-slate-500 mb-2">Coaches, scouts, the physio and youth staff are hired as people on the Club → Staff tab. Their wages are settled with running costs.</div>
+        <div className="grid sm:grid-cols-2 gap-1 text-xs">
+          {STAFF_KEYS.map(role => { const s = staffOf(user, role); return (
+            <div key={role} className="flex justify-between bg-[#0d1526] rounded px-2 py-1">
+              <span>{STAFF_ROLES[role].emoji} {STAFF_ROLES[role].name}</span>
+              <span className={s ? "text-slate-200" : "text-slate-600"}>{s ? `${s.name} (${s.rating})` : coachLvl(user, role) ? COACH_TIER_NAME[coachLvl(user, role)] : "Vacant"}</span>
+            </div>
+          ); })}
         </div>
       </Card>
 
@@ -12788,6 +13170,7 @@ function PlayerModal({p, G, onClose, commit, tShow}){
           </div>
         </div>
         <div className="p-4 space-y-4">
+          <ScoutButtons p={p} G={G} commit={commit} tShow={tShow} />
           <FmPlayerPanel p={p} G={G} commit={commit} tShow={tShow} />
           <div className="grid grid-cols-3 gap-2">
             {attrs.map(([k,v])=>(
