@@ -44,6 +44,10 @@ const EXPORTS = [
   "fmMods", "tacticMods", "fmNoise", "liveInit", "livePlaySpan", "liveFinish", "applyTeamTalk", "liveBoosts",
   "talkContext", "setOppInstr", "nextUserFixture", "dangerMan", "markedShare", "oppReport", "inboxOppReport",
   "SHOUTS", "TEAM_TALKS", "LIVE_STOPS", "ensureXI", "liveMomentsBetween",
+  "assignStatuses", "statusCheck", "answerPlaytime", "judgePromises", "chatWithPlayer", "teamLeaders",
+  "dressingRoomWeek", "xiCohesion", "trainingWeek", "fmDevMult", "fmInjuryMult", "learnablePositions",
+  "fmFocusGrowth", "setSlotRole", "rolesEffect", "roleFit", "ROLES", "roleGroup", "mentalOf", "fm20",
+  "userSeniors", "startShare", "SQUAD_STATUS", "setStatus", "FORMATIONS",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -972,6 +976,103 @@ const CHECKS = {
     ok(G.day === day + 1 && user.pld === pld + 1 && fx.game.played, "the full-time whistle records the result and plays the rest of the matchday");
     const ft = A.applyTeamTalk(G, M, "ft", "praise");
     ok(ft && ft.reactions.length >= 11, "a full-time talk reaches everyone who played");
+  },
+
+  // Football Manager layer: the squad. Squad status and promises, one-to-one chats, the
+  // dressing room, training, roles and duties, and the FM attribute profile. All of it
+  // is your club only: AI clubs' numbers are checked to be untouched.
+  squad(A) {
+    section("Squad, training and roles (Football Manager layer)");
+    const G = A.newGame(0, { seed: 41 });
+    const user = G.clubs[G.userTeamId];
+    A.assignStatuses(G);
+    const seniors = A.userSeniors(G);
+    const xiSet = new Set((user.xi || []).map(String));
+    const xiBest = seniors.filter(x => xiSet.has(String(x.id))).slice(0, 3);
+    const keepers = seniors.filter(x => x.pos === "GK" && !xiSet.has(String(x.id)));
+    ok(seniors.every(p => A.SQUAD_STATUS[p.status]) && xiBest.every(p => p.status === "star") && keepers.every(k => k.status === "backup"),
+      "every senior player gets a squad status: the XI's best three are stars, spare keepers are backups");
+    ok(A.xiCohesion(G, user) === 1, "a new career's XI counts as settled (nobody joined this season)");
+
+    // A star who isn't starting asks to see you; a broken promise costs him and the room.
+    const p = seniors[3];
+    A.setStatus(G, p, "star");
+    user.pld = 10;
+    p.compStats = { L: { Start: 1 } };
+    seniors.forEach(q => { if (q !== p) q.compStats = { L: { Start: 9 } }; });
+    A.statusCheck(G);
+    const ask = A.inboxList(G).find(x => x.kind === "playtime" && x.ref.playerId === p.id && x.needs);
+    ok(!!ask, `${p.name} (star, ${Math.round(A.startShare(G, p) * 100)}% of starts) asks for more football`);
+    A.inboxReply(G, ask.id, "promise");
+    ok((G.promises || []).some(x => x.pid === p.id), "promising him games records the promise");
+    const before = p.morale, mate = seniors[5], mateBefore = mate.morale;
+    G.day += 7;
+    A.judgePromises(G);
+    ok(p.morale <= before - 15 && mate.morale === Math.max(0, mateBefore - 2) && !(G.promises || []).length,
+      `a broken promise: his morale ${before} → ${p.morale}, the room −2`);
+
+    // One-to-one chats: earned praise lands, and you can't spam it.
+    const q = seniors[1];
+    q.stats.App = 6; q.stats.ratingSum = 6 * 7.6; q.stats.ratingN = 6; q.morale = 60;
+    const r1 = A.chatWithPlayer(G, q, "praise"), r2 = A.chatWithPlayer(G, q, "praise");
+    ok(r1.ok && q.morale === 65 && !r2.ok, `praising an in-form player lands once (${r1.msg}); again straight away is refused`);
+
+    // The dressing room: three leaders; an unsettled leader drags the room.
+    const leaders = A.teamLeaders(G);
+    ok(leaders.length === 3, `three team leaders (${leaders.map(x => x.name).join(", ")})`);
+    leaders[0].morale = 20;
+    const other = seniors.find(x => !leaders.includes(x)), om = other.morale;
+    A.dressingRoomWeek(G);
+    ok(other.morale === Math.max(0, om - 1) && typeof user.cohesion === "number", "an unsettled leader costs the room a point of morale a week");
+
+    // Training: intensity and focus act on your club only.
+    user.training = { focus: "rest", intensity: "heavy" };
+    const ai = G.clubs.find(c => c.id !== user.id && !c.out);
+    const aiP = Object.values(G.players).find(x => x.teamId === ai.id);
+    ok(A.fmDevMult(G, ai, aiP) === 1 && A.fmInjuryMult(ai, aiP) === 1, "AI clubs' development and injury risk are untouched");
+    user.training = { focus: "balanced", intensity: "heavy" };
+    const heavy = A.fmDevMult(G, user, p);
+    user.training = { focus: "balanced", intensity: "light" };
+    ok(heavy > A.fmDevMult(G, user, p), "heavy training develops faster than light");
+    user.training = { focus: "rest", intensity: "normal" };
+    const tired = seniors[6]; tired.fitness = 70;
+    A.trainingWeek(G);
+    ok(tired.fitness === 76, `a rest week recovers 6 extra fitness (${tired.fitness})`);
+
+    // Learning a position, and an individual attribute focus.
+    const learner = seniors.find(x => x.pos !== "GK" && A.learnablePositions(x).length);
+    const pos = A.learnablePositions(learner)[0];
+    learner.trainFocus = "pos:" + pos;
+    for (let i = 0; i < 30 && learner.trainFocus; i++) A.trainingWeek(G);
+    ok((learner.positions || []).includes(pos) && A.inboxList(G).some(x => x.kind === "training" && x.title.includes(pos)),
+      `${learner.name} learned ${pos} in training`);
+    const f = seniors.find(x => x.pos !== "GK" && x.sho < 95);
+    f.trainFocus = "sho"; const sho = f.sho;
+    A.fmFocusGrowth(G, f);
+    ok(f.sho === sho + 1, "an attribute focus grows that attribute");
+
+    // Roles and duties.
+    const slots = A.FORMATIONS[user.formation] || A.FORMATIONS["4-3-3"];
+    A.ensureXI(user, G.players);
+    const none = A.rolesEffect(user, G.players);
+    slots.forEach((s, i) => { const rs = A.ROLES[A.roleGroup(s)]; A.setSlotRole(user, i, rs[rs.length - 1].k, "attack"); });
+    const attacking = A.rolesEffect(user, G.players);
+    ok(none.xgFor === 1 && attacking.xgFor > 1 && attacking.xgAgainst > 1, `attacking duties: chances ×${attacking.xgFor.toFixed(3)} for, ×${attacking.xgAgainst.toFixed(3)} against`);
+    const st = A.roleFit(G.players[user.xi[0]], slots[0], A.ROLES[A.roleGroup(slots[0])][0]).stars;
+    ok(st >= 1 && st <= 5, "role fit is shown as 1–5 stars");
+
+    // The FM profile: repeatable, on the 1–20 scale, and an injury-prone player is rated so.
+    const m1 = A.mentalOf(p), m2 = A.mentalOf(p);
+    ok(JSON.stringify(m1) === JSON.stringify(m2) && Object.values(m1).every(v => v >= 1 && v <= 20),
+      "mental and hidden attributes are repeatable and on the 1–20 scale");
+    const prone = Object.values(G.players).find(x => (x.traits || []).includes("injuryProne"));
+    ok(!prone || A.mentalOf(prone).injuryProneness >= 15, "an injury-prone player shows high injury proneness");
+    ok(A.fm20(99) === 20 && A.fm20(20) === 1, "attributes convert to FM's 1–20 scale");
+
+    // A season with all of it switched on still plays cleanly.
+    let md = 0;
+    while (G.phase === "regular" && md++ < 20) A.simRound(G);
+    ok(G.day >= 18 && user.pld > 0, `twenty matchdays play cleanly with training, roles and statuses on (day ${G.day})`);
   },
 };
 

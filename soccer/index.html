@@ -50,11 +50,13 @@ const PlayerCtx = React.createContext(null);
      offseason · award voting · youth (5v5) · hall of fame · internationals · preseason
      transfers · loans · owner · job security · manager career / legacy · news
      FOOTBALL MANAGER LAYER (Dec 2026): INBOX · FM HELPERS · FM MODIFIERS
-       · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS
+       · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS · SQUAD STATUS & PROMISES
+       · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING · ROLES & DUTIES · PLAYER PROFILE
      save / load · new game
    Screens (React)
      navigation · League Rules screen · menu / splash · hub · LIVE MATCH (UI) · 2D HIGHLIGHTS
-     squad · OPPOSITION INSTRUCTIONS (UI) · tactics / formation
+     squad · TRAINING (UI) · DRESSING ROOM (UI) · ROLES & DUTIES (UI) · PLAYER PROFILE (UI)
+     OPPOSITION INSTRUCTIONS (UI) · tactics / formation
      league table · players browser · clubs browser · leaders · cup · fixtures · transfers
      free agents · youth · stadium · finances · awards / hof · nation · records / history
      INBOX (UI) · news · offseason · box score · what-if (UI) · season card (UI)
@@ -2606,7 +2608,7 @@ function maybeInjure(club, players, settings, injMult=1){
   const xi = (club.xi||[]).map(id=>players[id]).filter(Boolean);
   // a knackered player is likelier to pick up a knock (0.012 fresh → ~0.030 exhausted);
   // injMult < 1 = a better playing surface (home club's pitch tier, both teams benefit)
-  xi.forEach(p=>{ const f=p.fitness!=null?p.fitness:100; if(!isInjured(p) && chance((0.012 + (100-f)/100*0.018)*injMult)) injure(p, rint(1,6)); });
+  xi.forEach(p=>{ const f=p.fitness!=null?p.fitness:100; if(!isInjured(p) && chance((0.012 + (100-f)/100*0.018)*injMult*fmInjuryMult(club, p))) injure(p, rint(1,6)); });
 }
 
 /* ----------------------------- XI selection ---------------------------- */
@@ -2755,7 +2757,7 @@ const TRAIN_TIERS = [
 function trainTierOf(c){ return TRAIN_TIERS[clamp((c&&c.trainTier)||0,0,TRAIN_TIERS.length-1)]; }
 function trainMultOf(G, p){
   const c = p && p.teamId!=null && G ? G.clubs[p.teamId] : null;
-  return c ? trainTierOf(c).mult : 1;
+  return c ? trainTierOf(c).mult * fmDevMult(G, c, p) : 1;   // × FM training (1 for AI clubs)
 }
 const SCOUT_TIERS = [
   { name:"Local Scouts",           cost:0,   floor:0    },
@@ -3257,6 +3259,7 @@ function simRoundInner(G){
   // recovers a chunk of their fitness deficit (a rested player climbs to ~95, a
   // player who featured twice this week recovers from a lower base).
   Object.values(G.players).forEach(p=>{ if(isInjured(p)) p.injury.weeks--; if(isSuspended(p)) p.susp--; const f=p.fitness!=null?p.fitness:100; p.fitness = clamp(Math.round(f + (100-f)*0.5 + 2), 0, 100); if(p.morale!=null && p.morale!==60) p.morale = clamp(p.morale + (p.morale<60?1:-1), 0, 100); });
+  fmWeekly(G);   // FM layer: training, squad status and promises, the dressing room
   // mid-season sacking: confidence bottoms out after enough games played
   if(jobSecurityOn(G) && !G.pendingSack && G.day>=8 && (G.boardConfidence!=null && G.boardConfidence<=6)){
     G.pendingSack = true;
@@ -4434,6 +4437,7 @@ function inSeasonDev(G){
     const rel=keys.filter(k=>(w[k]||0)>0.05);
     const before=p.ovr;
     (rel.length?rel:keys).forEach(k=>{ if(p[k]!=null && chance(0.5)) p[k]=clamp(round(p[k]+gauss(center,0.6)),20,99); });
+    fmFocusGrowth(G, p);   // FM layer: your players' individual training focus
     computeOvr(p); p.peakOvr=Math.max(p.peakOvr||p.ovr, p.ovr);
     if(p.ovr!==before){ p.seasonDev=(p.seasonDev||0)+(p.ovr-before); p.salary=wageFor(p); p.value=playerValue(p); }
   });
@@ -5435,9 +5439,11 @@ function logNews(G, type, msg, teamId){
      FM MODIFIERS ................. fmMods: the one hook into tacticMods for your club
      OPPOSITION REPORT & INSTRUCTIONS
      TEAM TALKS & TOUCHLINE SHOUTS  (the watched match; see also LIVE MATCH (UI))
+     SQUAD STATUS & PROMISES · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING
+     ROLES & DUTIES · PLAYER PROFILE (FM attributes)
    Unless a section says otherwise, nothing here changes how AI clubs play, so the
    league's calibrated numbers (goals, points, development) stay where they were.
-   Tests: node tools/simtest.js inbox | matchday
+   Tests: node tools/simtest.js inbox | matchday | squad
    ========================================================================= */
 
 // ===== INBOX =====
@@ -5550,6 +5556,18 @@ const INBOX_KINDS = {
   injury:   { icon:"🩹", from:"Physio" },
   contract: { icon:"📝", from:"Director of football" },
   youth:    { icon:"🎓", from:"Head of youth development" },
+  scout:    { icon:"🧑‍💼", from:"Assistant manager" },
+  promise:  { icon:"🤝", from:"Assistant manager" },
+  room:     { icon:"🫂", from:"Assistant manager" },
+  training: { icon:"🏋️", from:"First-team coach" },
+  playtime: {
+    icon:"🗣", from:"Player",
+    reply:(G, it, k) => answerPlaytime(G, it.ref.playerId, k),
+    stale:(G, it) => {
+      const p = G.players[it.ref.playerId];
+      return !p || p.teamId !== G.userTeamId ? "He has left the club." : null;
+    },
+  },
   bid: {
     icon:"💬", from:"Director of football",
     reply:(G, it, k) => k === "accept" ? acceptTransferOffer(G, it.ref.offerId)
@@ -5761,19 +5779,32 @@ function fmNoise(...parts){
 // calibration is untouched. Returns { xgFor, xgAgainst, drain }.
 function fmMods(club, opp, players){
   const m = { xgFor:1, xgAgainst:1, drain:1 };
-  const oi = club && club.oppInstr;
-  if(!oi || !opp || oi.vs !== opp.id) return m;
-  if(oi.mark != null && players){
-    m.xgAgainst *= 1 - OPP_MARK_CUT * markedShare(opp, players, oi.mark);
-    m.xgFor *= OPP_MARK_COST;
+  if(!club || !club.userControlled) return m;   // a club you no longer run keeps none of this
+  // opposition instructions, only against the opponent they were set for
+  const oi = club.oppInstr;
+  if(oi && opp && oi.vs === opp.id){
+    if(oi.mark != null && players){
+      m.xgAgainst *= 1 - OPP_MARK_CUT * markedShare(opp, players, oi.mark);
+      m.xgFor *= OPP_MARK_COST;
+    }
+    ["press", "deep"].forEach(k => {
+      if(!oi[k]) return;
+      const e = OPP_INSTR[k];
+      m.xgFor *= e.xgFor || 1;
+      m.xgAgainst *= e.xgAgainst || 1;
+      m.drain *= e.drain || 1;
+    });
   }
-  ["press", "deep"].forEach(k => {
-    if(!oi[k]) return;
-    const e = OPP_INSTR[k];
-    m.xgFor *= e.xgFor || 1;
-    m.xgAgainst *= e.xgAgainst || 1;
-    m.drain *= e.drain || 1;
-  });
+  // the week's training focus
+  const f = TRAINING_FOCUS[trainingOf(club).focus];
+  m.xgFor *= f.xgFor || 1;
+  m.xgAgainst *= f.xgAgainst || 1;
+  // a settled XI plays a little better together (recorded weekly by dressingRoomWeek)
+  if(typeof club.cohesion === "number") m.xgFor *= 1 + COHESION_SWING * (club.cohesion - COHESION_MID);
+  // roles and duties
+  const r = rolesEffect(club, players);
+  m.xgFor *= r.xgFor;
+  m.xgAgainst *= r.xgAgainst;
   return m;
 }
 
@@ -5985,6 +6016,532 @@ function livePossession(G, M){
   const home = G.clubs[M.homeId], away = G.clubs[M.awayId];
   const mid = c => n01(unitRatings(c, G.players).MID);
   return clamp(round(50 + (mid(home) - mid(away)) * 45 + 2), 28, 72);
+}
+
+// ===== SQUAD STATUS & PROMISES =====
+// Every senior player at your club has a squad status (Star player … Backup, or Hot
+// prospect) that says how much football he expects. Every few matchdays the club checks
+// league starts against that: a player well short of his status loses morale and asks to
+// see you (an inbox decision). Promise him games and the promise is tracked; break it and
+// he — and the dressing room — remember. AI clubs have no statuses, so none of this
+// touches them.
+
+const SQUAD_STATUS = {
+  star:     { label:"Star player",     share:0.85 },
+  regular:  { label:"Regular starter", share:0.65 },
+  rotation: { label:"Squad rotation",  share:0.40 },
+  backup:   { label:"Backup",          share:0.15 },
+  prospect: { label:"Hot prospect",    share:0.20 },
+};
+const STATUS_KEYS = ["star", "regular", "rotation", "backup", "prospect"];
+const STATUS_CHECK_EVERY = 4;   // matchdays between playing-time checks
+const STATUS_MIN_GAMES = 8;     // league games played before anyone complains
+const STATUS_SLACK = 0.25;      // he complains once his share of starts is this far under his status
+const PROMISE_WINDOW = 6;       // matchdays to keep a playing-time promise
+const PROMISE_STARTS = 3;       // league starts he must get inside that window
+
+// Your senior squad, best first. Returns an array of players.
+function userSeniors(G){
+  return Object.values(G.players)
+    .filter(p => p.teamId === G.userTeamId && !p.youth)
+    .sort((a, b) => b.ovr - a.ovr);
+}
+
+// Gives every senior player at your club without a status his default one, read off the
+// current XI so positions count (a second keeper is never a "star"): the best three of
+// the XI are stars, the rest of it regulars; off the XI, a young player with real
+// headroom is a hot prospect, the next seven outfielders are rotation, everyone else
+// (including spare keepers) a backup. Returns nothing.
+function assignStatuses(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  ensureXI(club, G.players);
+  const xi = new Set((club.xi || []).map(String));
+  const squad = userSeniors(G);
+  const starters = squad.filter(p => xi.has(String(p.id)));
+  const rest = squad.filter(p => !xi.has(String(p.id)));
+  starters.forEach((p, i) => { if(!SQUAD_STATUS[p.status]) p.status = i < 3 ? "star" : "regular"; });
+  let rotation = 0;
+  rest.forEach(p => {
+    if(SQUAD_STATUS[p.status]) return;
+    if(p.age <= 21 && (p.pot || p.ovr) >= p.ovr + 8) p.status = "prospect";
+    else if(p.pos !== "GK" && rotation < 7){ p.status = "rotation"; rotation++; }
+    else p.status = "backup";
+  });
+}
+
+// A player's share of your league games that he started. Returns 0..1.
+function startShare(G, p){
+  const club = G.clubs[G.userTeamId];
+  const starts = (p.compStats && p.compStats.L && p.compStats.L.Start) || 0;
+  return club && club.pld ? starts / club.pld : 0;
+}
+
+// League starts so far this season. Returns a number.
+function leagueStarts(p){
+  return (p.compStats && p.compStats.L && p.compStats.L.Start) || 0;
+}
+
+// Sets a player's squad status from the player card. Promoting him pleases him; demoting
+// him costs morale (he was told he matters less). Returns nothing.
+function setStatus(G, p, k){
+  if(!SQUAD_STATUS[k] || p.status === k) return;
+  const was = STATUS_KEYS.indexOf(p.status), now = STATUS_KEYS.indexOf(k);
+  const down = was >= 0 && now > was && k !== "prospect";
+  p.status = k;
+  if(down) p.morale = clamp((p.morale == null ? 60 : p.morale) - 5, 0, 100);
+  else p.morale = clamp((p.morale == null ? 60 : p.morale) + 3, 0, 100);
+}
+
+// The playing-time check: complaints for players well short of their status, and the
+// verdict on any promise that has run its course. Returns nothing.
+function statusCheck(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club || club.pld < STATUS_MIN_GAMES) return;
+  assignStatuses(G);
+  const promised = new Set((G.promises || []).map(x => x.pid));
+  userSeniors(G).forEach(p => {
+    const st = SQUAD_STATUS[p.status];
+    if(!st || isInjured(p) || promised.has(p.id)) return;
+    if(startShare(G, p) >= st.share - STATUS_SLACK) return;
+    p.morale = clamp((p.morale == null ? 60 : p.morale) - 3, 0, 100);
+    if(p.ptAsked === G.season) return;   // one sit-down a season; after that he just stews
+    p.ptAsked = G.season;
+    inboxAdd(G, { key:"pt:" + p.id + ":" + G.season, kind:"playtime", needs:true, tab:"squad",
+      ref:{ playerId:p.id },
+      title:`${p.name} wants more football`,
+      body:`${p.name} (${p.pos}, ${p.age}) was told he is ${st.label.toLowerCase()} but has started ` +
+        `${leagueStarts(p)} of ${club.pld} league games (${Math.round(startShare(G, p) * 100)}%, expected about ` +
+        `${Math.round(st.share * 100)}%). His morale is ${p.morale}/100.`,
+      options:[
+        { k:"promise", label:"Promise him games", hint:`${PROMISE_STARTS} starts in ${PROMISE_WINDOW} matchdays` },
+        { k:"explain", label:"Explain his role", hint:"Lower his status · morale −4" },
+        { k:"fight", label:"Fight for your place", hint:"Some respond, some sulk" },
+      ] });
+  });
+  judgePromises(G);
+}
+
+// The reply to a playing-time complaint. Returns { ok, msg }.
+function answerPlaytime(G, pid, k){
+  const p = G.players[pid];
+  if(!p || p.teamId !== G.userTeamId) return { ok:false, msg:"He is no longer at the club." };
+  const m = p.morale == null ? 60 : p.morale;
+  if(k === "promise"){
+    G.promises = G.promises || [];
+    G.promises.push({ pid:p.id, season:G.season, made:G.day, due:G.day + PROMISE_WINDOW,
+      startsAt:leagueStarts(p), need:PROMISE_STARTS });
+    p.morale = clamp(m + 6, 0, 100);
+    return { ok:true, msg:`Promise made: ${PROMISE_STARTS} starts in the next ${PROMISE_WINDOW} matchdays.` };
+  }
+  if(k === "explain"){
+    const i = STATUS_KEYS.indexOf(p.status);
+    if(i >= 0 && i < 3) p.status = STATUS_KEYS[i + 1];
+    p.morale = clamp(m - 4, 0, 100);
+    return { ok:true, msg:`${p.name} accepts he is ${SQUAD_STATUS[p.status].label.toLowerCase()} now.` };
+  }
+  // "Fight for your place": the professionals knuckle down, the hotheads sulk.
+  const key = personalityKey(p);
+  const delta = key === "modelPro" || key === "workhorse" ? 3 : key === "hothead" || key === "maverick" ? -6 : -1;
+  p.morale = clamp(m + delta, 0, 100);
+  return { ok:true, msg: delta > 0 ? `${p.name} will knuckle down.` : `${p.name} didn't take it well.` };
+}
+
+// Settles promises whose window has run: kept lifts him, broken hurts him and the room.
+// A promise from last season lapses. Returns nothing.
+function judgePromises(G){
+  if(!Array.isArray(G.promises) || !G.promises.length) return;
+  const keep = [];
+  G.promises.forEach(pr => {
+    const p = G.players[pr.pid];
+    if(!p || p.teamId !== G.userTeamId || pr.season !== G.season) return;
+    if(G.day < pr.due){ keep.push(pr); return; }
+    const got = leagueStarts(p) - pr.startsAt;
+    if(got >= pr.need){
+      p.morale = clamp((p.morale == null ? 60 : p.morale) + 8, 0, 100);
+      inboxAdd(G, { kind:"promise", title:`Promise kept: ${p.name}`, tab:"squad",
+        body:`${p.name} got the ${got} starts you promised. He trusts you.` });
+      return;
+    }
+    p.morale = clamp((p.morale == null ? 60 : p.morale) - 15, 0, 100);
+    userSeniors(G).forEach(q => { if(q.id !== p.id) q.morale = clamp((q.morale == null ? 60 : q.morale) - 2, 0, 100); });
+    logNews(G, "morale", `💔 ${p.name} says the manager broke his promise of first-team football.`, G.userTeamId);
+    inboxAdd(G, { kind:"promise", title:`Promise broken: ${p.name}`, tab:"squad",
+      body:`You promised ${p.name} ${pr.need} starts; he got ${got}. His morale has dropped sharply, and ` +
+        "the dressing room noticed (morale −2 for everyone)." });
+  });
+  G.promises = keep;
+}
+
+// ===== PLAYER CONVERSATIONS =====
+// FM's one-to-one chats from the player card: praise or criticise his form, or ask how
+// he feels. How it lands depends on whether he has earned it and on his personality.
+// One chat per player every CHAT_COOLDOWN matchdays, so it can't be spammed.
+
+const CHAT_COOLDOWN = 4;
+
+// The personality key ("modelPro", "hothead", …) for a player. Returns a string.
+function personalityKey(p){
+  const pe = personalityOf(p);
+  return PERSONALITY_KEYS.find(k => PERSONALITIES[k] === pe) || "modelPro";
+}
+
+// Can you talk to him now? Returns { ok, why }.
+function canChat(G, p){
+  if(!p || p.teamId !== G.userTeamId) return { ok:false, why:"Only your own players." };
+  const last = p.lastChat;
+  if(last && last.season === G.season && G.day - last.day < CHAT_COOLDOWN){
+    return { ok:false, why:`You spoke to him recently (again in ${CHAT_COOLDOWN - (G.day - last.day)} matchdays).` };
+  }
+  return { ok:true };
+}
+
+// The reasons a player is or isn't happy, as short lines. Returns an array of strings.
+function happinessReasons(G, p){
+  const out = [];
+  const st = SQUAD_STATUS[p.status];
+  const club = G.clubs[G.userTeamId];
+  if(st && club && club.pld >= 4){
+    const share = startShare(G, p);
+    out.push(share >= st.share - 0.1
+      ? `Happy with his playing time as ${st.label.toLowerCase()} (${Math.round(share * 100)}% of starts).`
+      : `Wants more football: ${Math.round(share * 100)}% of starts as ${st.label.toLowerCase()}.`);
+  }
+  if(p.years <= 1) out.push("His contract runs out this summer.");
+  if(p.wantsOut) out.push("He has asked to leave.");
+  const pr = (G.promises || []).find(x => x.pid === p.id);
+  if(pr) out.push(`You promised him ${pr.need} starts by matchday ${pr.due + 1}.`);
+  const m = p.morale == null ? 60 : p.morale;
+  out.push(m >= 75 ? "Overall: very happy." : m >= 50 ? "Overall: content." : m >= 30 ? "Overall: unsettled." : "Overall: very unhappy.");
+  return out;
+}
+
+// Talks to a player: "praise", "criticise" or "happiness". Returns { ok, msg }.
+function chatWithPlayer(G, p, kind){
+  const can = canChat(G, p);
+  if(!can.ok) return { ok:false, msg:can.why };
+  if(kind === "happiness") return { ok:true, msg:happinessReasons(G, p).join(" ") };
+  const games = (p.stats && p.stats.App) || 0;
+  if(games < 3) return { ok:false, msg:"He hasn't played enough this season to judge his form." };
+  const r = avgRating(p.stats), key = personalityKey(p), m = p.morale == null ? 60 : p.morale;
+  let delta, msg;
+  if(kind === "praise"){
+    if(r >= 7.0){ delta = 5; msg = `${p.name} appreciates it.`; }
+    else { delta = -1; msg = `${p.name} knows he hasn't been at his best; the praise rang hollow.`; }
+  } else {
+    if(r <= 6.4){
+      delta = key === "modelPro" || key === "workhorse" ? 4 : key === "hothead" || key === "maverick" ? -5 : 1;
+      msg = delta > 0 ? `${p.name} takes it on board.` : `${p.name} reacted angrily.`;
+    } else { delta = -6; msg = `${p.name} thinks the criticism is unfair.`; }
+  }
+  p.morale = clamp(m + delta, 0, 100);
+  p.lastChat = { season:G.season, day:G.day };
+  return { ok:true, msg:`${msg} (morale ${delta > 0 ? "+" : ""}${delta})` };
+}
+
+// ===== DRESSING ROOM =====
+// FM's squad dynamics in two numbers: the team leaders (who the room follows) and
+// cohesion (how much of the starting XI has played together before). An unsettled
+// leader drags everyone's morale; a settled XI plays a little better together.
+
+const LEADERS_N = 3;          // how many team leaders the room has
+const COHESION_SWING = 0.05;  // chances move 5% per unit of cohesion away from the norm
+const COHESION_MID = 0.8;     // a typical XI: about 4 in 5 starters were already at the club
+
+// How much the room listens to a player. Returns a number (higher = more influence).
+function leaderScore(G, p){
+  const key = personalityKey(p);
+  const seasons = (p.history || []).filter(h => h.teamId === p.teamId).length;
+  return (key === "talisman" ? 25 : key === "modelPro" ? 10 : 0) +
+    (hasTrait(p, "leader") ? 20 : 0) + (Math.min(p.age, 33) - 20) * 2 + seasons * 4 + p.ovr / 5;
+}
+
+// The room's leaders, most influential first. Returns up to LEADERS_N players.
+function teamLeaders(G){
+  return userSeniors(G).slice().sort((a, b) => leaderScore(G, b) - leaderScore(G, a)).slice(0, LEADERS_N);
+}
+
+// Did this player arrive at the club this season (a fee, a free or a loan in)?
+// Academy graduates and players back from a loan were already ours. Returns a boolean.
+function joinedThisSeason(G, p, club){
+  return (p.transfers || []).some(t => t.s === G.season && t.to === club.abbr && ["buy", "free", "loan"].includes(t.t));
+}
+
+// Share of the current XI that was already at the club before this season. Returns 0..1.
+function xiCohesion(G, club){
+  const xi = (club.xi || []).map(id => G.players[id]).filter(Boolean);
+  if(!xi.length) return COHESION_MID;
+  return xi.filter(p => !joinedThisSeason(G, p, club)).length / xi.length;
+}
+
+// The weekly dressing-room pass: an unsettled leader costs everyone a point of morale,
+// and the XI's cohesion is recorded for fmMods. Returns nothing.
+function dressingRoomWeek(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  club.cohesion = xiCohesion(G, club);
+  const unsettled = teamLeaders(G).filter(p => (p.morale == null ? 60 : p.morale) < 40);
+  if(!unsettled.length) return;
+  userSeniors(G).forEach(q => {
+    if(unsettled.includes(q)) return;
+    q.morale = clamp((q.morale == null ? 60 : q.morale) - 1, 0, 100);
+  });
+  inboxAdd(G, { key:"leaders:" + G.season + ":" + unsettled.map(p => p.id).join(","), kind:"room", tab:"squad",
+    title:"Unrest among the team leaders",
+    body:`${unsettled.map(p => p.name).join(" and ")} ${unsettled.length > 1 ? "are" : "is"} unhappy, and the ` +
+      "rest of the squad is picking up on it (morale −1 a week until it is sorted out)." });
+}
+
+// ===== TRAINING =====
+// A weekly team focus and an intensity for the whole squad, plus an individual focus for
+// any player: one attribute to work on, or a new position to learn. Team focus shades
+// match chances through fmMods; intensity trades development against injuries and
+// fitness; individual work steers where his growth goes. Your club only.
+
+const TRAINING_FOCUS = {
+  balanced:  { label:"Balanced",     desc:"A bit of everything." },
+  attacking: { label:"Attacking",    desc:"Chances for +2%, but a little looser at the back (+1%).", xgFor:1.02, xgAgainst:1.01 },
+  defending: { label:"Defending",    desc:"Chances against −3%, a touch blunter going forward (−1%).", xgFor:0.99, xgAgainst:0.97 },
+  matchprep: { label:"Match prep",   desc:"Shape and set-up: +1% for, −1% against, faster formation familiarity.", xgFor:1.01, xgAgainst:0.99, fam:4 },
+  setpieces: { label:"Set pieces",   desc:"Dead-ball routines: chances +1.5%.", xgFor:1.015 },
+  fitness:   { label:"Fitness",      desc:"Players recover 3 more fitness a week.", recovery:3 },
+  rest:      { label:"Rest",         desc:"Recover 6 more fitness a week; development slows 10%.", recovery:6, dev:0.9 },
+};
+const TRAINING_INTENSITY = {
+  light:  { label:"Light",  desc:"Development −10%, injuries −15%, +3 fitness a week.", dev:0.90, injury:0.85, recovery:3 },
+  normal: { label:"Normal", desc:"The standard week.", dev:1.00, injury:1.00, recovery:0 },
+  heavy:  { label:"Heavy",  desc:"Development +12%, injuries +15%, −3 fitness a week.", dev:1.12, injury:1.15, recovery:-3 },
+};
+const ATTR_NAMES = { pac:"Pace", sho:"Shooting", pas:"Passing", dri:"Dribbling", def:"Defending", phy:"Physical", gk:"Goalkeeping" };
+const LEARN_POS_WEEK = 4;      // % of a new position learned per week (about 25 weeks)
+const LEARN_POS_YOUNG = 6;     // …and per week at 23 or younger
+
+// Your club's training settings. Returns { focus, intensity }.
+function trainingOf(club){
+  const t = (club && club.training) || {};
+  return { focus: TRAINING_FOCUS[t.focus] ? t.focus : "balanced", intensity: TRAINING_INTENSITY[t.intensity] ? t.intensity : "normal" };
+}
+
+// Development multiplier from training for a player at `club` (1 for AI clubs and for
+// your club on Balanced/Normal). Returns a number.
+function fmDevMult(G, club, p){
+  if(!club || !club.userControlled) return 1;
+  const t = trainingOf(club);
+  return (TRAINING_FOCUS[t.focus].dev || 1) * TRAINING_INTENSITY[t.intensity].dev * mentalDevMult(p);
+}
+
+// Injury multiplier for one of `club`'s players from training intensity and his injury
+// proneness (1 for AI clubs). Returns a number.
+function fmInjuryMult(club, p){
+  if(!club || !club.userControlled) return 1;
+  const t = trainingOf(club);
+  return TRAINING_INTENSITY[t.intensity].injury * (0.7 + mentalOf(p).injuryProneness / 20 * 0.6);
+}
+
+// The positions a player could learn: neighbours of what he already plays. Returns keys.
+function learnablePositions(p){
+  const have = new Set(p.positions || [p.pos]);
+  if(have.has("GK")) return [];
+  return ALL_POS.filter(pos => pos !== "GK" && !have.has(pos) &&
+    [...have].some(h => Math.abs(BAND[h] - BAND[pos]) <= 1));
+}
+
+// One week of training for your club: extra recovery, formation familiarity from match
+// prep, and progress on any position being learned. Returns nothing.
+function trainingWeek(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  const t = trainingOf(club), f = TRAINING_FOCUS[t.focus], it = TRAINING_INTENSITY[t.intensity];
+  const extra = (f.recovery || 0) + it.recovery;
+  if(f.fam) club.formFam = Math.min(100, (club.formFam != null ? club.formFam : 100) + f.fam);
+  userSeniors(G).forEach(p => {
+    if(extra) p.fitness = clamp((p.fitness != null ? p.fitness : 100) + extra, 0, 100);
+    const focus = p.trainFocus || "";
+    if(!focus.startsWith("pos:")) return;
+    const pos = focus.slice(4);
+    if((p.positions || [p.pos]).includes(pos)){ p.trainFocus = null; return; }
+    p.learnPct = (p.learnPct || 0) + (p.age <= 23 ? LEARN_POS_YOUNG : LEARN_POS_WEEK);
+    if(p.learnPct < 100) return;
+    p.positions = (p.positions || [p.pos]).concat([pos]);
+    p.trainFocus = null;
+    p.learnPct = 0;
+    inboxAdd(G, { kind:"training", tab:"training", title:`${p.name} can now play ${pos}`,
+      body:`${p.name} has learned a new position in training: ${pos}.` });
+  });
+}
+
+// Individual attribute focus at an in-season development checkpoint: the focused
+// attribute gains a point, and (half the time) one of his other attributes gives one back,
+// so focus steers growth rather than adding to it. Repeatable (fmNoise). Returns nothing.
+function fmFocusGrowth(G, p){
+  if(p.teamId !== G.userTeamId) return;
+  const k = p.trainFocus;
+  if(!k || !ATTR_NAMES[k] || p[k] == null) return;
+  p[k] = clamp(p[k] + 1, 20, 99);
+  const others = ["pac", "sho", "pas", "dri", "def", "phy"].filter(x => x !== k && p[x] != null);
+  if(others.length && fmNoise("focus", p.id, G.season, G.day) < 0.5){
+    const x = others[Math.floor(fmNoise("focusOther", p.id, G.season, G.day) * others.length)];
+    p[x] = clamp(p[x] - 1, 20, 99);
+  }
+}
+
+// The weekly FM pass for your club, called at the end of every matchday: training, then
+// (every few matchdays) the playing-time check and the dressing room. Returns nothing.
+function fmWeekly(G){
+  if(AUTO_MANAGE) return;
+  trainingWeek(G);
+  if(G.day % STATUS_CHECK_EVERY === STATUS_CHECK_EVERY - 1){
+    statusCheck(G);
+    dressingRoomWeek(G);
+  }
+}
+
+// ===== ROLES & DUTIES =====
+// FM's player roles: every slot in your XI can be given a role (Ball-playing defender,
+// Box-to-box, Inside forward, Target man …) and a duty (Defend / Support / Attack). A role
+// leans the team toward attack or defence and suits some players better than others:
+// the fit compares the role's attribute weights with the slot's. Your club only, through
+// fmMods; with no roles set nothing changes.
+
+const ROLES = {
+  GK:   [ { k:"gk",  label:"Goalkeeper",            fit:{ gk:1 } },
+          { k:"swk", label:"Sweeper keeper",        fit:{ gk:0.6, pas:0.25, pac:0.15 }, atk:0.004, dfn:0.003 } ],
+  CB:   [ { k:"cd",  label:"Central defender",      fit:{ def:0.6, phy:0.4 }, dfn:-0.004 },
+          { k:"bpd", label:"Ball-playing defender", fit:{ def:0.5, pas:0.5 }, atk:0.006, dfn:0.002 },
+          { k:"stp", label:"Stopper",               fit:{ def:0.5, phy:0.3, pac:0.2 }, dfn:-0.003 } ],
+  FB:   [ { k:"fb",  label:"Full-back",             fit:{ def:0.5, pac:0.3, pas:0.2 } },
+          { k:"wb",  label:"Wing-back",             fit:{ pac:0.4, dri:0.3, pas:0.3 }, atk:0.008, dfn:0.006 },
+          { k:"iwb", label:"Inverted wing-back",    fit:{ pas:0.5, dri:0.3, def:0.2 }, atk:0.006, dfn:0.002 } ],
+  DM:   [ { k:"anc", label:"Anchor",                fit:{ def:0.6, phy:0.4 }, atk:-0.002, dfn:-0.008 },
+          { k:"dlp", label:"Deep-lying playmaker",  fit:{ pas:0.7, def:0.3 }, atk:0.008, dfn:0.003 },
+          { k:"bwm", label:"Ball-winning midfielder", fit:{ def:0.5, phy:0.5 }, dfn:-0.006 } ],
+  CM:   [ { k:"b2b", label:"Box-to-box",            fit:{ phy:0.4, pas:0.3, sho:0.3 }, atk:0.005, dfn:-0.002 },
+          { k:"pm",  label:"Playmaker",             fit:{ pas:0.7, dri:0.3 }, atk:0.008, dfn:0.003 },
+          { k:"bwm", label:"Ball-winning midfielder", fit:{ def:0.6, phy:0.4 }, atk:-0.002, dfn:-0.006 } ],
+  AM:   [ { k:"ap",  label:"Advanced playmaker",    fit:{ pas:0.6, dri:0.4 }, atk:0.009, dfn:0.002 },
+          { k:"ss",  label:"Shadow striker",        fit:{ sho:0.6, dri:0.4 }, atk:0.010, dfn:0.004 } ],
+  WIDE: [ { k:"w",   label:"Winger",                fit:{ pac:0.5, dri:0.5 }, atk:0.006 },
+          { k:"if",  label:"Inside forward",        fit:{ dri:0.4, sho:0.6 }, atk:0.009, dfn:0.003 },
+          { k:"wp",  label:"Wide playmaker",        fit:{ pas:0.6, dri:0.4 }, atk:0.006 } ],
+  ST:   [ { k:"af",  label:"Advanced forward",      fit:{ sho:0.6, pac:0.4 }, atk:0.008 },
+          { k:"tm",  label:"Target man",            fit:{ phy:0.6, sho:0.4 }, atk:0.005 },
+          { k:"f9",  label:"False nine",            fit:{ pas:0.5, dri:0.5 }, atk:0.006, dfn:-0.002 },
+          { k:"p",   label:"Poacher",               fit:{ sho:1 }, atk:0.007, dfn:0.002 } ],
+};
+// Duties lean a role further one way. dfn > 0 means more chances conceded.
+const DUTIES = {
+  defend:  { label:"Defend",  atk:-0.006, dfn:-0.006 },
+  support: { label:"Support", atk:0, dfn:0 },
+  attack:  { label:"Attack",  atk:0.008, dfn:0.006 },
+};
+const ROLE_FIT_WEIGHT = 0.0006;   // each point a player's role rating beats his slot rating: +0.06% chances
+
+// Which role group a formation slot belongs to. Returns a key of ROLES.
+function roleGroup(slot){
+  if(slot === "GK") return "GK";
+  if(slot === "CB") return "CB";
+  if(["RB", "LB", "RWB", "LWB"].includes(slot)) return "FB";
+  if(slot === "CDM") return "DM";
+  if(slot === "CAM") return "AM";
+  if(["RM", "LM", "RW", "LW"].includes(slot)) return "WIDE";
+  if(slot === "ST") return "ST";
+  return "CM";
+}
+
+// A player's rating in a role: its attribute weights applied to his attributes.
+// Returns a number on the 20..99 scale.
+function roleRating(p, role){
+  return Object.entries(role.fit).reduce((s, [k, w]) => s + (p[k] || 0) * w, 0);
+}
+
+// How well a player suits a role compared with a plain player in that slot: the role
+// rating minus his slot rating, and 1–5 stars. Returns { delta, stars }.
+function roleFit(p, slot, role){
+  const w = POS_W[slot] || {};
+  const slotRating = Object.entries(w).reduce((s, [k, x]) => s + (p[k] || 0) * x, 0);
+  const delta = roleRating(p, role) - slotRating;
+  return { delta, stars: clamp(Math.round(3 + delta / 3), 1, 5) };
+}
+
+// The role and duty set for XI slot i (null if none). Returns { role, duty } or null.
+function slotRole(club, i, slot){
+  const r = club.roles && club.roles[i];
+  if(!r) return null;
+  const role = (ROLES[roleGroup(slot)] || []).find(x => x.k === r.role);
+  return role ? { role, duty: DUTIES[r.duty] ? r.duty : "support" } : null;
+}
+
+// Sets (role = null clears) the role and duty for XI slot i. Returns nothing.
+function setSlotRole(club, i, role, duty){
+  club.roles = club.roles || {};
+  if(!role) delete club.roles[i];
+  else club.roles[i] = { role, duty: duty || "support" };
+}
+
+// The team-wide effect of the roles and duties set: multipliers on chances for and
+// against. Returns { xgFor, xgAgainst } (both 1 with no roles).
+function rolesEffect(club, players){
+  if(!club.roles || !Object.keys(club.roles).length || !players) return { xgFor:1, xgAgainst:1 };
+  const slots = FORMATIONS[club.formation] || FORMATIONS["4-3-3"];
+  let atk = 0, dfn = 0;
+  (club.xi || []).forEach((id, i) => {
+    const p = players[id], sr = slotRole(club, i, slots[i]);
+    if(!p || !sr) return;
+    const d = DUTIES[sr.duty];
+    atk += (sr.role.atk || 0) + d.atk + clamp(roleFit(p, slots[i], sr.role).delta, -8, 8) * ROLE_FIT_WEIGHT;
+    dfn += (sr.role.dfn || 0) + d.dfn;
+  });
+  return { xgFor: 1 + clamp(atk, -0.08, 0.08), xgAgainst: 1 + clamp(dfn, -0.08, 0.08) };
+}
+
+// ===== PLAYER PROFILE (FM attributes) =====
+// FM shows every attribute on a 1–20 scale and keeps some hidden. The six existing
+// attributes (and goalkeeping) convert to 1–20; mental and hidden attributes are DERIVED
+// from the player id, his personality and his traits — like the personality itself — so
+// every player in every save has them without a draw, a save-size cost or a migration.
+// Effects (your club only, so the AI's calibrated development holds): professionalism
+// and determination shade development, injury proneness shades injury risk.
+
+const MENTAL_KEYS = ["determination", "workRate", "composure", "leadership", "flair", "decisions"];
+const HIDDEN_KEYS = ["consistency", "bigMatches", "professionalism", "injuryProneness"];
+const MENTAL_NAMES = { determination:"Determination", workRate:"Work rate", composure:"Composure",
+  leadership:"Leadership", flair:"Flair", decisions:"Decisions", consistency:"Consistency",
+  bigMatches:"Big matches", professionalism:"Professionalism", injuryProneness:"Injury proneness" };
+// Personality nudges, on top of a repeatable 7..17 base.
+const MENTAL_TILT = {
+  talisman:  { leadership:4, bigMatches:3, determination:1 },
+  maverick:  { flair:4, consistency:-3, composure:1 },
+  modelPro:  { professionalism:4, determination:2, consistency:2 },
+  hothead:   { composure:-3, determination:1, decisions:-2 },
+  joker:     { flair:1, professionalism:-1 },
+  workhorse: { workRate:4, determination:2, flair:-1 },
+};
+
+// A player's mental and hidden attributes (1..20). Returns an object keyed by name.
+function mentalOf(p){
+  const tilt = MENTAL_TILT[personalityKey(p)] || {};
+  const out = {};
+  MENTAL_KEYS.concat(HIDDEN_KEYS).forEach(k => {
+    let v = 7 + Math.floor(fmNoise("mental", p.id, k) * 11) + (tilt[k] || 0);
+    if(k === "decisions") v += Math.round(((p.age || 24) - 24) / 3);   // decisions come with age
+    if(k === "leadership" && hasTrait(p, "leader")) v += 3;
+    if(k === "bigMatches" && hasTrait(p, "bigGame")) v += 4;
+    if(k === "injuryProneness") v = hasTrait(p, "injuryProne") ? 15 + Math.floor(fmNoise("inj", p.id) * 5) : Math.round(v * 0.6);
+    out[k] = clamp(v, 1, 20);
+  });
+  return out;
+}
+
+// A 20..99 attribute on FM's 1..20 scale. Returns a number.
+function fm20(v){
+  return clamp(Math.round(((v || 20) - 15) / 4.2), 1, 20);
+}
+
+// Development multiplier from professionalism and determination (about ±8%, centred on
+// an average player). Returns a number.
+function mentalDevMult(p){
+  const m = mentalOf(p);
+  return clamp(1 + ((m.professionalism + m.determination) / 2 - 12) * 0.016, 0.9, 1.1);
 }
 
 /* ----------------------------- save / load ----------------------------- */
@@ -6469,6 +7026,7 @@ function App(){
         {tab==="inbox" && <InboxView G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="squad" && <Squad G={G} commit={commit} tShow={tShow} />}
         {tab==="tactics" && <Tactics G={G} commit={commit} tShow={tShow} />}
+        {tab==="training" && <TrainingView G={G} commit={commit} tShow={tShow} />}
         {tab==="table" && <LeagueTable G={G} />}
         {tab==="players" && <PlayersBrowser G={G} />}
         {tab==="stats" && <Leaders G={G} />}
@@ -6490,7 +7048,7 @@ function App(){
       </main>
 
       {toast && <div className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-emerald-500 text-slate-900 px-4 py-2 rounded-lg font-semibold shadow-lg z-50">{toast}</div>}
-      {globalPlayer && <PlayerModal p={globalPlayer} G={G} onClose={()=>setGlobalPlayer(null)} />}
+      {globalPlayer && <PlayerModal p={globalPlayer} G={G} commit={commit} tShow={tShow} onClose={()=>setGlobalPlayer(null)} />}
       {showSettings && <SettingsModal G={G} commit={commit} tShow={tShow} onClose={()=>setShowSettings(false)} />}
       {showRules && <LeagueRulesModal G={G} commit={commit} tShow={tShow} onClose={()=>setShowRules(false)} />}
       {palette && <CommandPalette G={G} onGo={setTab} onClose={()=>setPalette(false)} />}
@@ -6505,7 +7063,7 @@ function App(){
 // Tabs grouped into sections. Phase-only and optional tabs (Offseason, Nation) fold
 // into the section they belong to rather than being appended to one long strip.
 function navGroups(G){
-  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["youth","Youth"],["finances","Finances"]];
+  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["training","Training"],["youth","Youth"],["finances","Finances"]];
   const comp = [["table","Table"],["fixtures","Fixtures"],["cup","Cup"],["contcup","Champions Cup"],["stats","Leaders"]];
   if(intlOn(G)) comp.push(["nation","Nation"]);
   const market = [["transfers","Transfers"],["fa","Free Agents"],["players","Players"],["clubs","Clubs"]];
@@ -7923,6 +8481,7 @@ function Squad({G, commit, tShow}){
   const toggleList = p => { p.listed = !p.listed; logNews(G,"transfer",p.listed?`🏷️ ${p.name} added to the transfer list`:`${p.name} taken off the transfer list`, user.id); commit(G); tShow(p.listed?`${p.name} listed for transfer`:`${p.name} unlisted`); };
   return (
     <div className="space-y-3">
+      <DressingRoom G={G} commit={commit} />
       <Card>
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="font-semibold">{user.name} — {squad.length} players</div>
@@ -8033,6 +8592,229 @@ function RenewModal({G, p, commit, tShow, onClose}){
 }
 
 /* ----------------------------- tactics / formation --------------------- */
+// ===== TRAINING (UI) =====
+// The Training tab: the week's team focus and intensity, then each player's individual
+// focus (an attribute to work on, or a new position to learn) and progress.
+function TrainingView({G, commit, tShow}){
+  const user = G.clubs[G.userTeamId];
+  const t = trainingOf(user);
+  const setTeam = (k, v) => { user.training = Object.assign({ focus:t.focus, intensity:t.intensity }, { [k]:v }); commit(G); };
+  const setFocus = (p, v) => {
+    p.trainFocus = v || null;
+    if(!v || !v.startsWith("pos:")) p.learnPct = 0;
+    commit(G);
+  };
+  const pick = (k, table) => (
+    <div className="flex flex-wrap gap-1.5">
+      {Object.entries(table).map(([key, e]) => (
+        <button key={key} onClick={()=>setTeam(k, key)} title={e.desc}
+          className={"px-2.5 py-1 rounded text-sm " + (t[k] === key ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-300")}>
+          {e.label}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <Card>
+        <div className="font-semibold mb-1">🏋️ Team training</div>
+        <div className="text-xs text-slate-400 mb-2">Weekly focus · {TRAINING_FOCUS[t.focus].desc}</div>
+        {pick("focus", TRAINING_FOCUS)}
+        <div className="text-xs text-slate-400 mt-3 mb-2">Intensity · {TRAINING_INTENSITY[t.intensity].desc}</div>
+        {pick("intensity", TRAINING_INTENSITY)}
+      </Card>
+      <Card>
+        <div className="font-semibold mb-1">🎯 Individual training</div>
+        <div className="text-xs text-slate-400 mb-2">Pick one attribute to work on (his growth shifts toward it) or a new position to learn.</div>
+        <div className="space-y-1">
+          {userSeniors(G).map(p => (
+            <div key={p.id} className="flex items-center gap-2 text-sm">
+              <span className="w-10 text-slate-400">{p.pos}</span>
+              <PName p={p} />
+              <span className="text-slate-500 text-xs">{p.ovr}</span>
+              <select value={p.trainFocus || ""} onChange={e=>setFocus(p, e.target.value)}
+                className="ml-auto bg-[#16213a] border border-[#243152] rounded px-2 py-1 text-xs">
+                <option value="">No individual focus</option>
+                {Object.entries(ATTR_NAMES).filter(([k]) => p.pos === "GK" ? true : k !== "gk").map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                {learnablePositions(p).map(pos => <option key={pos} value={"pos:" + pos}>Learn {pos}</option>)}
+              </select>
+              {(p.trainFocus || "").startsWith("pos:") && <span className="text-xs text-sky-300 w-10 text-right">{Math.round(p.learnPct || 0)}%</span>}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ===== DRESSING ROOM (UI) =====
+// Top of the Squad screen: the team leaders, room mood, XI cohesion, open promises, and
+// every player's squad status against the football he is actually getting.
+function DressingRoom({G, commit}){
+  const user = G.clubs[G.userTeamId];
+  assignStatuses(G);
+  const leaders = teamLeaders(G);
+  const squad = userSeniors(G);
+  const mood = squad.length ? Math.round(squad.reduce((s, p) => s + (p.morale == null ? 60 : p.morale), 0) / squad.length) : 60;
+  const coh = Math.round(xiCohesion(G, user) * 100);
+  const promises = (G.promises || []).filter(x => G.players[x.pid]);
+  const change = (p, k) => { setStatus(G, p, k); commit(G); };
+  return (
+    <Card>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="font-semibold">🫂 Dressing room</div>
+        <div className="text-xs text-slate-400">Mood {mood}/100 · XI cohesion {coh}%</div>
+      </div>
+      <div className="text-xs text-slate-400 mt-1">
+        Team leaders: {leaders.map((p, i) => <span key={p.id}>{i ? ", " : ""}<PName p={p} /> ({p.morale == null ? 60 : p.morale})</span>)}
+      </div>
+      {promises.length > 0 && (
+        <div className="text-xs text-amber-200 mt-1">
+          Promises: {promises.map(x => `${G.players[x.pid].name} — ${x.need} starts by MD ${x.due + 1} (has ${leagueStarts(G.players[x.pid]) - x.startsAt})`).join(" · ")}
+        </div>
+      )}
+      <details className="mt-2">
+        <summary className="text-xs text-emerald-300 cursor-pointer">Squad status and playing time</summary>
+        <div className="mt-1 space-y-1">
+          {squad.map(p => {
+            const st = SQUAD_STATUS[p.status] || SQUAD_STATUS.backup;
+            const share = Math.round(startShare(G, p) * 100), short = user.pld >= 4 && startShare(G, p) < st.share - STATUS_SLACK;
+            return (
+              <div key={p.id} className="flex items-center gap-2 text-xs">
+                <span className="w-9 text-slate-500">{p.pos}</span>
+                <PName p={p} />
+                <span className={"ml-auto tnum " + (short ? "text-rose-300" : "text-slate-400")}>{share}% of starts</span>
+                <select value={p.status} onChange={e=>change(p, e.target.value)} className="bg-[#16213a] border border-[#243152] rounded px-1.5 py-0.5">
+                  {STATUS_KEYS.map(k => <option key={k} value={k}>{SQUAD_STATUS[k].label}</option>)}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      </details>
+    </Card>
+  );
+}
+
+// ===== ROLES & DUTIES (UI) =====
+// A card on the Tactics screen: a role and duty for each slot of your XI, with how well
+// the player in it suits the role (1–5 stars) and the team-wide lean it adds up to.
+function RolesCard({G, commit}){
+  const user = G.clubs[G.userTeamId];
+  const slots = FORMATIONS[user.formation] || FORMATIONS["4-3-3"];
+  const eff = rolesEffect(user, G.players);
+  const pctText = x => (x >= 1 ? "+" : "") + ((x - 1) * 100).toFixed(1) + "%";
+  const set = (i, role, duty) => { setSlotRole(user, i, role, duty); commit(G); };
+  return (
+    <Card>
+      <details>
+        <summary className="font-semibold cursor-pointer">🧩 Roles & duties <span className="text-xs text-slate-400 font-normal">
+          — chances for {pctText(eff.xgFor)}, against {pctText(eff.xgAgainst)}</span></summary>
+        <div className="mt-2 space-y-1">
+          {(user.xi || []).map((id, i) => {
+            const p = G.players[id], slot = slots[i];
+            if(!p || !slot) return null;
+            const roles = ROLES[roleGroup(slot)] || [];
+            const sr = slotRole(user, i, slot);
+            const fit = sr ? roleFit(p, slot, sr.role) : null;
+            return (
+              <div key={i} className="flex items-center gap-2 text-xs flex-wrap">
+                <span className="w-10 text-slate-500">{slot}</span>
+                <span className="w-32 truncate">{p.name}</span>
+                <select value={sr ? sr.role.k : ""} onChange={e=>set(i, e.target.value || null, sr ? sr.duty : "support")}
+                  className="bg-[#16213a] border border-[#243152] rounded px-1.5 py-0.5">
+                  <option value="">Default</option>
+                  {roles.map(r => <option key={r.k} value={r.k}>{r.label}</option>)}
+                </select>
+                {sr && (
+                  <select value={sr.duty} onChange={e=>set(i, sr.role.k, e.target.value)}
+                    className="bg-[#16213a] border border-[#243152] rounded px-1.5 py-0.5">
+                    {Object.entries(DUTIES).map(([k, d]) => <option key={k} value={k}>{d.label}</option>)}
+                  </select>
+                )}
+                {fit && <span className="text-amber-300" title={`Role rating ${fit.delta >= 0 ? "+" : ""}${fit.delta.toFixed(1)} vs his slot rating`}>{"★".repeat(fit.stars)}<span className="text-slate-600">{"★".repeat(5 - fit.stars)}</span></span>}
+              </div>
+            );
+          })}
+        </div>
+      </details>
+    </Card>
+  );
+}
+
+// ===== PLAYER PROFILE (UI) =====
+// On the player card: FM-style 1–20 attributes (technical, physical, mental; the hidden
+// ones once he is well scouted or at your club) and, for your own players, squad status,
+// a one-to-one chat and individual training.
+function fm20Tone(v){
+  return v >= 16 ? "text-emerald-300 font-bold" : v >= 11 ? "text-slate-100" : "text-slate-500";
+}
+function FmAttrList({title, rows}){
+  return (
+    <div>
+      <div className="text-[11px] text-slate-500 uppercase tracking-wide mb-1">{title}</div>
+      {rows.map(([name, v]) => (
+        <div key={name} className="flex justify-between text-xs"><span className="text-slate-300">{name}</span><span className={"tnum " + fm20Tone(v)}>{v}</span></div>
+      ))}
+    </div>
+  );
+}
+function FmPlayerPanel({p, G, commit, tShow}){
+  const mine = p.teamId === G.userTeamId && !p.retired;
+  const known = mine || scoutConf(p) >= 0.85;
+  const m = mentalOf(p);
+  const tech = p.pos === "GK"
+    ? [["Goalkeeping", fm20(p.gk)], ["Passing", fm20(p.pas)]]
+    : [["Shooting", fm20(p.sho)], ["Passing", fm20(p.pas)], ["Dribbling", fm20(p.dri)], ["Defending", fm20(p.def)]];
+  const phys = [["Pace", fm20(p.pac)], ["Strength", fm20(p.phy)]];
+  const mental = MENTAL_KEYS.map(k => [MENTAL_NAMES[k], m[k]]);
+  const hidden = HIDDEN_KEYS.map(k => [MENTAL_NAMES[k], m[k]]);
+  const [said, setSaid] = useState("");
+  const chat = kind => { const r = chatWithPlayer(G, p, kind); setSaid(r.msg); if(r.ok && commit) commit(G); };
+  if(mine) assignStatuses(G);
+  return (
+    <div className="bg-[#0d1526] rounded-lg p-3 space-y-3">
+      <div className="grid grid-cols-3 gap-3">
+        <FmAttrList title="Technical" rows={tech} />
+        <FmAttrList title="Mental" rows={mental} />
+        <div className="space-y-3">
+          <FmAttrList title="Physical" rows={phys} />
+          {known
+            ? <FmAttrList title="Hidden" rows={hidden} />
+            : <div className="text-[11px] text-slate-500">Hidden attributes: scout him to find out.</div>}
+        </div>
+      </div>
+      {mine && commit && (
+        <div className="border-t border-[#1d2940] pt-2 space-y-2 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-slate-400">Squad status</span>
+            <select value={p.status} onChange={e=>{ setStatus(G, p, e.target.value); commit(G); }} className="bg-[#16213a] border border-[#243152] rounded px-1.5 py-0.5">
+              {STATUS_KEYS.map(k => <option key={k} value={k}>{SQUAD_STATUS[k].label}</option>)}
+            </select>
+            <span className="text-slate-500">{Math.round(startShare(G, p) * 100)}% of league starts</span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-slate-400">Talk to him:</span>
+            {[["praise", "Praise his form"], ["criticise", "Criticise his form"], ["happiness", "How are you?"]].map(([k, l]) => (
+              <button key={k} onClick={()=>chat(k)} className="px-2 py-0.5 rounded bg-[#16213a] hover:bg-[#1c2c4a] text-slate-200">{l}</button>
+            ))}
+          </div>
+          {said && <div className="text-sky-200">{said}</div>}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-slate-400">Individual training</span>
+            <select value={p.trainFocus || ""} onChange={e=>{ p.trainFocus = e.target.value || null; if(!(p.trainFocus || "").startsWith("pos:")) p.learnPct = 0; commit(G); }}
+              className="bg-[#16213a] border border-[#243152] rounded px-1.5 py-0.5">
+              <option value="">None</option>
+              {Object.entries(ATTR_NAMES).filter(([k]) => p.pos === "GK" ? true : k !== "gk").map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+              {learnablePositions(p).map(pos => <option key={pos} value={"pos:" + pos}>Learn {pos}</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ===== OPPOSITION INSTRUCTIONS (UI) =====
 // FM's opposition instructions for the next league fixture: tight-mark one of their
 // players, press their build-up, or sit deep. They last for that fixture only and act
@@ -8097,6 +8879,7 @@ function Tactics({G, commit, tShow}){
   return (
     <div className="space-y-3">
       <OppInstructions G={G} commit={commit} />
+      <RolesCard G={G} commit={commit} />
       <Card>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-400">Formation</span>
@@ -11952,7 +12735,7 @@ function CompareCard({p, G}){
     </div>
   );
 }
-function PlayerModal({p, G, onClose}){
+function PlayerModal({p, G, onClose, commit, tShow}){
   const cmpRef = React.useRef(null);
   const club = p.teamId!=null && G.clubs[p.teamId] ? G.clubs[p.teamId] : null;
   const attrs = p.pos==="GK"
@@ -12005,6 +12788,7 @@ function PlayerModal({p, G, onClose}){
           </div>
         </div>
         <div className="p-4 space-y-4">
+          <FmPlayerPanel p={p} G={G} commit={commit} tShow={tShow} />
           <div className="grid grid-cols-3 gap-2">
             {attrs.map(([k,v])=>(
               <div key={k} className="bg-[#16213a] rounded p-2 text-center">
