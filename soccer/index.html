@@ -5806,7 +5806,7 @@ function App(){
     <PlayerCtx.Provider value={p=>setGlobalPlayer(p)}>
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 bg-[#0d1526] border-b border-[#1d2940] px-4 py-3 flex items-center gap-3 flex-wrap">
-        <div className="font-black text-lg tracking-tight">⚽ POCKET <span className="text-emerald-400">GM</span></div>
+        <div className="font-black text-lg tracking-tight">⚽ FANCE <span className="text-emerald-400">GM</span></div>
         <div className="text-sm text-slate-400">{user.name}</div>
         <div className="ml-auto flex items-center gap-2 text-sm">
           <Badge>{G.season}</Badge>
@@ -6407,7 +6407,7 @@ function MainMenu({onLoad, onNew}){
   const [slots, setSlots] = useState(listSlots());
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-6">
-      <div className="text-4xl font-black mb-1">⚽ POCKET <span className="text-emerald-400">GM</span></div>
+      <div className="text-4xl font-black mb-1">⚽ FANCE <span className="text-emerald-400">GM</span></div>
       <div className="text-slate-400 mb-6">Soccer — manage your club to glory</div>
       <div className="w-full max-w-md space-y-3">
         <button onClick={onNew} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-900 font-bold">New Franchise</button>
@@ -6529,7 +6529,18 @@ function LiveMatch({G, commit, tShow, onClose}){
   const home = G.clubs[M.homeId], away = G.clubs[M.awayId];
   const kickoff = () => { livePlayHalf(G, M); setPhase("ht"); force(x=>x+1); };
   const secondHalf = () => { livePlayHalf(G, M); liveFinish(G, M); commit(G); setPhase("ft"); force(x=>x+1); };
-  const doSub = inId => { if(selOut==null) return; if(subs>=3){ tShow("Max 3 substitutions."); return; } if(liveSub(user, G.players, selOut, inId)){ setSubs(subs+1); setSelOut(null); force(x=>x+1); } };
+  // Watched games are league fixtures (no extra time), so the allowance is the league's normal-time
+  // number: 3 or 5 under Rules → Match. This was hard-coded to 3 while simulated games used 5.
+  const maxSubs = rules(G).subs || 3;
+  const doSub = inId => {
+    if(selOut==null) return;
+    if(subs>=maxSubs){ tShow(`Max ${maxSubs} substitutions.`); return; }
+    if(liveSub(user, G.players, selOut, inId)){
+      setSubs(subs+1);
+      setSelOut(null);
+      force(x=>x+1);
+    }
+  };
   const setTactic = t => { user.tactic=t; force(x=>x+1); };
   const xiIds = (user.xi||[]);
   const bench = (user.bench||[]);
@@ -6581,7 +6592,7 @@ function LiveMatch({G, commit, tShow, onClose}){
                 ))}
               </div>
               <div>
-                <div className="text-xs text-slate-400 mb-1">Substitutions ({subs}/3){selOut!=null?" — pick a bench player to bring on":" — tap a starter to take off"}</div>
+                <div className="text-xs text-slate-400 mb-1">Substitutions ({subs}/{maxSubs}){selOut!=null?" — pick a bench player to bring on":" — tap a starter to take off"}</div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <div className="text-[11px] text-slate-500 mb-1">On pitch</div>

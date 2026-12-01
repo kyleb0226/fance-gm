@@ -9,7 +9,7 @@ const STUBS = (() => {
   PRO_DEFS.forEach((row, di) => row.split(";").forEach(s => { const [city, nick, abbr, c1, c2] = s.split("|"); pro.push({ id: pro.length, pro: true, city, nick, abbr, name: city, conf: PRO_CONFS[di >> 2], div: PRO_DIVS[di % 4], c1, c2 }); }));
   return { col, pro };
 })();
-const WEEK_NAMES = { 15: "Championship Saturday", 16: "Playoff · First round", 17: "Playoff · Quarterfinals", 18: "Playoff · Semifinals", 19: "National Championship", 20: "Pro conference title games", 21: "The Pocket Bowl" };
+const WEEK_NAMES = { 15: "Championship Saturday", 16: "Playoff · First round", 17: "Playoff · Quarterfinals", 18: "Playoff · Semifinals", 19: "National Championship", 20: "Pro conference title games", 21: "The Fance Bowl" };
 const weekName = w => WEEK_NAMES[w] || "Week " + w;
 
 // A broken screen shouldn't take the whole career down: show the error and keep the tabs working.
@@ -40,7 +40,7 @@ function MainMenu({ onNew, onLoad }){
             </div>))}
         </div>
         <div className="mt-8 grid grid-cols-3 gap-2 w-full max-w-md text-center text-[11px] text-slate-300 rise" style={{ animationDelay: "320ms" }}>
-          {[["🏆", "Heisman night, 20+ national awards, All-Americans"], ["📖", "A reference page for every player, college and pro"], ["🎟️", "12-team playoff, 30+ bowls, the Pocket Bowl"]].map(([i, t]) => <div key={t} className="rounded-xl p-2.5" style={{ background: "rgba(10,16,30,.6)", border: "1px solid rgba(255,255,255,.08)" }}><div className="text-xl">{i}</div>{t}</div>)}
+          {[["🏆", "Heisman night, 20+ national awards, All-Americans"], ["📖", "A reference page for every player, college and pro"], ["🎟️", "12-team playoff, 30+ bowls, the Fance Bowl"]].map(([i, t]) => <div key={t} className="rounded-xl p-2.5" style={{ background: "rgba(10,16,30,.6)", border: "1px solid rgba(255,255,255,.08)" }}><div className="text-xl">{i}</div>{t}</div>)}
         </div>
       </div>
     </div>

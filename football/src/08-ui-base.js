@@ -227,6 +227,6 @@ function StatTable({ p, lvl, def, live }){
 // "3× First-team All-SEC" style chips from the raw award list.
 function awardChips(p){
   const m = new Map(); p.aw.forEach(([y, a]) => { const k = a.replace(/ \(\d\w\w\)$/, ""); const e = m.get(k) || { n: 0, ys: [] }; e.n++; if (!e.ys.includes(y)) e.ys.push(y); m.set(k, e); });
-  const w = a => a === "Heisman Trophy" ? 100 : a === "Most Valuable Player" ? 99 : /Pocket Bowl MVP/.test(a) ? 90 : /Unanimous/.test(a) ? 85 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 80 : /All-Pro/.test(a) ? 78 : /(Award|Trophy|Golden Arm)/.test(a) && !/finalist|Joe Moore/.test(a) ? 70 : /of the Year/.test(a) ? 65 : /Heisman Trophy finalist/.test(a) ? 60 : /Pro Bowl/.test(a) ? 55 : /MVP/.test(a) ? 50 : /^First-team All-/.test(a) ? 45 : /Second-team/.test(a) ? 35 : /Freshman/.test(a) ? 30 : /captain/i.test(a) ? 20 : /Week/.test(a) ? 5 : 25;
+  const w = a => a === "Heisman Trophy" ? 100 : a === "Most Valuable Player" ? 99 : /Fance Bowl MVP/.test(a) ? 90 : /Unanimous/.test(a) ? 85 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 80 : /All-Pro/.test(a) ? 78 : /(Award|Trophy|Golden Arm)/.test(a) && !/finalist|Joe Moore/.test(a) ? 70 : /of the Year/.test(a) ? 65 : /Heisman Trophy finalist/.test(a) ? 60 : /Pro Bowl/.test(a) ? 55 : /MVP/.test(a) ? 50 : /^First-team All-/.test(a) ? 45 : /Second-team/.test(a) ? 35 : /Freshman/.test(a) ? 30 : /captain/i.test(a) ? 20 : /Week/.test(a) ? 5 : 25;
   return [...m.entries()].map(([a, e]) => ({ a, n: e.n, ys: e.ys, w: w(a) })).sort((x, y) => y.w - x.w);
 }

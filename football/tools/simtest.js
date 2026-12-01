@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
-const EXPORTS = ["fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
+const EXPORTS = ["fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -62,6 +62,25 @@ const CHECKS = {
     ok(O.pp.seeds.AFC && O.pp.seeds.NFC && !O.pp.seeds.Liberty, "conference keys renamed");
     ok(O.news[0].t === "Cincinnati Bengals win the AFC Championship" && O.news[1].t === "Liberty Flames win the Liberty Bowl", `text follows, the college and bowl untouched (${O.news[0].t} / ${O.news[1].t})`);
   },
+  // The pro title game was renamed Pocket Bowl -> Fance Bowl (Dec 2026). A save from before keeps
+  // the old name as text, and title counts match "Won Fance Bowl", so it must be rewritten on load.
+  fanceBowl(A){
+    section("Fance Bowl rename");
+    const G = A.newGame({ seed: 12, mode: "pro" });
+    ok(G.bowlV === A.BOWL_V, "a new career is stamped, so it is never walked");
+    const O = JSON.parse(JSON.stringify(G));
+    delete O.bowlV;
+    O.pro[3].hist.push({ y: 2025, w: 13, l: 4, post: "Won Pocket Bowl", coach: "X", pf: 400, pa: 300 });
+    O.coach.hist.push({ y: 2025, w: 13, l: 4, note: "Won Pocket Bowl" });
+    O.news.push({ y: 2025, t: "Bills win Pocket Bowl LX, 27–20 over the Rams.", k: "champ" });
+    const anyPlayer = Object.values(O.players)[0];
+    anyPlayer.aw.push([2025, "Pocket Bowl MVP"]);
+    A.migrate(O);
+    const left = JSON.stringify(O).includes("Pocket Bowl");
+    ok(!left && O.bowlV === A.BOWL_V, "an old save has no \"Pocket Bowl\" left after loading");
+    ok(O.pro[3].hist.some(h => h.post === "Won Fance Bowl") && anyPlayer.aw.some(a => a[1] === "Fance Bowl MVP"),
+      "season rows and awards keep their meaning under the new name");
+  },
   world(A){
     section("World build");
     const G = A.newGame({ seed: 7, mode: "college" });
@@ -87,7 +106,7 @@ const CHECKS = {
     const a = G.awards.col; ok(a && a.heis.length === 10 && a.nat.length >= 22, `Heisman vote + ${a.nat.length} national awards`);
     console.log("      Heisman: " + a.heis.slice(0, 3).map(v => `${v.n} (${v.pos}, ${A.T(G, v.tid) ? A.T(G, v.tid).abbr : "?"}) ${v.pts}`).join(" · "));
     ok(a.aa1.length === 25 && Object.keys(a.conf).length === 10, "All-America team of 25 and honours for all 10 conferences");
-    ok(G.awards.pro && G.awards.pro.list.length >= 5 && G.pp.champ != null, "pro awards and a Pocket Bowl champion: " + A.T(G, G.pp.champ).nick);
+    ok(G.awards.pro && G.awards.pro.list.length >= 5 && G.pp.champ != null, "pro awards and a Fance Bowl champion: " + A.T(G, G.pp.champ).nick);
     ok(G.draft.pool.length > 224 && G.rec.length > 800, `draft pool ${G.draft.pool.length}, recruits ${G.rec.length}, portal ${G.portal.length}`);
   },
   stats(A){
@@ -120,11 +139,11 @@ const CHECKS = {
       ok(drafted.length > 300, `${mode}: ${drafted.length} pros carry their college seasons on their record`);
       const all = Object.values(G.players), rg = all.map(p => A.ringsOf(G, p)), h0 = G.hist[0];
       const natl = all.filter((p, i) => rg[i].some(r => r.y === h0.y && r.lvl === "C" && r.tid === h0.natChamp)).length, pb = all.filter((p, i) => rg[i].some(r => r.y === h0.y && r.lvl === "P" && r.tid === h0.proChamp)).length;
-      ok(natl >= 15 && natl <= 60 && pb >= 30 && pb <= 62 && rg.every(r => new Set(r.map(x => x.y + x.lvl)).size === r.length), `${mode}: championship rings — ${natl} for the ${h0.y} national title, ${pb} for the Pocket Bowl, no doubles`);
+      ok(natl >= 15 && natl <= 60 && pb >= 30 && pb <= 62 && rg.every(r => new Set(r.map(x => x.y + x.lvl)).size === r.length), `${mode}: championship rings — ${natl} for the ${h0.y} national title, ${pb} for the Fance Bowl, no doubles`);
       // the hub's career page reads this save shape (site/career.js)
       { const sbx = { window: {}, localStorage: { getItem: () => null }, setTimeout }; vm.runInNewContext(fs.readFileSync(path.join(ROOT, "..", "site", "career.js"), "utf8"), sbx);
         const res = sbx.window.PGMCareer.READ.football(sbx.window.PGMCareer.decode(json));
-        ok(res.seasons === 3 && res.w + res.l >= 33 && res.titles === G.coach.hist.filter(r => /National Champions|Won Pocket Bowl/.test(r.note || "")).length, `${mode}: hub career page reads the save (${res.seasons} seasons, ${res.w}-${res.l}, ${res.titles} titles)`); }
+        ok(res.seasons === 3 && res.w + res.l >= 33 && res.titles === G.coach.hist.filter(r => /National Champions|Won Fance Bowl/.test(r.note || "")).length, `${mode}: hub career page reads the save (${res.seasons} seasons, ${res.w}-${res.l}, ${res.titles} titles)`); }
       // pro talent must not inflate: a handful of good quarterbacks, not one on every team and the bench
       { const qbS = G.pro.map(t => A.depthChart(G, t.id).QB[0]), qbAll = A.proPlayers(G).filter(p => p.pos === "QB"), rk = A.proPlayers(G).filter(p => p.draft && p.draft.y === G.year && p.draft.rd === 1);
         const s85 = qbS.filter(p => p.ovr >= 85).length, b80 = qbAll.filter(p => p.ovr >= 80).length - qbS.filter(p => p.ovr >= 80).length, r1 = rk.reduce((a, p) => a + p.ovr, 0) / Math.max(1, rk.length);

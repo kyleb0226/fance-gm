@@ -28,7 +28,7 @@ function StoriesTab(){
         <div className="space-y-3 text-sm">
           <div className="flex items-center justify-between gap-2"><span>National champion <LPChip n={15} /></span><Sel disabled={!predOpen} value={pr.champ} onChange={v => ui.act(() => { pr.champ = v; })}><option value="">—</option>{(G.preTop || []).map((id, i) => <option key={id} value={id}>{i + 1}. {T(G, id).name}</option>)}</Sel></div>
           <div className="flex items-center justify-between gap-2"><span>Heisman winner <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.heis} onChange={v => ui.act(() => { pr.heis = v; })}><option value="">—</option>{(G.heisCands || []).map(id => G.players[id]).filter(Boolean).map(p => <option key={p.id} value={p.id}>{pname(p)} · {p.pos} · {T(G, p.tid).abbr}</option>)}</Sel></div>
-          <div className="flex items-center justify-between gap-2"><span>Pocket Bowl champion <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.proChamp} onChange={v => ui.act(() => { pr.proChamp = v; })}><option value="">—</option>{G.pro.map(t => <option key={t.id} value={t.id}>{tname(t)}</option>)}</Sel></div>
+          <div className="flex items-center justify-between gap-2"><span>Fance Bowl champion <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.proChamp} onChange={v => ui.act(() => { pr.proChamp = v; })}><option value="">—</option>{G.pro.map(t => <option key={t.id} value={t.id}>{tname(t)}</option>)}</Sel></div>
         </div>
         {pr.result && pr.result.length > 0 && <div className="mt-3 text-xs text-emerald-300">Paid out: {pr.result.join(" · ")}</div>}
       </Card>
@@ -109,7 +109,7 @@ function SeasonReview(){
   const earned = (G.lpLog || []).filter(r => r[0] === G.year), tot = sum(earned, r => r[2]);
   return <Card title={G.year + " season review"}>
     <div className="flex items-center gap-4 flex-wrap"><Helmet t={t} size={64} /><div><div className="disp text-3xl">{row.w}–{row.l}{!t.pro && row.rk ? <span className="text-base text-slate-400 ml-2">final rank No. {row.rk}</span> : null}</div><div className="text-sm text-slate-300">{row.post || (t.pro ? "Missed the playoffs" : "No bowl game")}{row.cc ? " · Conference champions" : ""}</div></div>
-      <div className="ml-auto text-right text-xs text-slate-400">{row.y && <div className="mb-1"><SeasonCardBtn row={row} tid={t.id} /></div>}{h.natChamp != null && <div>National champion: <TeamLink t={T(G, h.natChamp)} /></div>}{h.heis && h.heis[0] && <div>Heisman: <PLink pid={h.heis[0].pid} name={h.heis[0].n} /></div>}{h.proChamp != null && <div>Pocket Bowl: <TeamLink t={T(G, h.proChamp)} full /></div>}</div></div>
+      <div className="ml-auto text-right text-xs text-slate-400">{row.y && <div className="mb-1"><SeasonCardBtn row={row} tid={t.id} /></div>}{h.natChamp != null && <div>National champion: <TeamLink t={T(G, h.natChamp)} /></div>}{h.heis && h.heis[0] && <div>Heisman: <PLink pid={h.heis[0].pid} name={h.heis[0].n} /></div>}{h.proChamp != null && <div>Fance Bowl: <TeamLink t={T(G, h.proChamp)} full /></div>}</div></div>
     {honors.length > 0 && <div className="mt-3"><div className="text-[10px] uppercase tracking-widest text-slate-500 mb-1">Your players' honors</div><div className="flex flex-wrap gap-1.5">{honors.map(([p, a], i) => <span key={i} className="px-2 py-1 rounded-full bg-amber-400/10 text-amber-200 text-[11px]"><PLink p={p} /> · {a}</span>)}</div></div>}
     {earned.length > 0 && <div className="mt-3 text-xs text-slate-400">Legacy Points this year: <b className="text-amber-300">+{tot}</b> — {earned.slice(0, 6).map(r => r[3]).join(", ")}{earned.length > 6 ? "…" : ""}</div>}
   </Card>;
@@ -150,14 +150,14 @@ function SeasonCard({ h }){
       <div className="flex-1 grid sm:grid-cols-3 gap-2 text-xs">
         <div><div className="text-[9px] uppercase tracking-widest text-slate-400">National champion</div>{nc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={nc} size={22} /><TeamLink t={nc} />{h.natScore && <span className="text-slate-400 font-normal tnum">{h.natScore[0]}–{h.natScore[1]}</span>}</div> : "—"}</div>
         <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Heisman</div>{hw ? <div className="text-sm"><PLink pid={hw.pid} name={hw.n} /> <span className="text-slate-400">{hw.pos}, {(T(G, hw.tid) || {}).abbr}</span></div> : "—"}</div>
-        <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Pocket Bowl</div>{pc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={pc} size={22} /><TeamLink t={pc} full />{h.proScore && <span className="text-slate-400 font-normal tnum">{h.proScore[0]}–{h.proScore[1]}</span>}</div> : "—"}</div>
+        <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Fance Bowl</div>{pc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={pc} size={22} /><TeamLink t={pc} full />{h.proScore && <span className="text-slate-400 font-normal tnum">{h.proScore[0]}–{h.proScore[1]}</span>}</div> : "—"}</div>
       </div><span className="text-slate-500">{open ? "▾" : "▸"}</span>
     </div>
     {open && <div className="p-3 border-t border-[#1f2a44] grid md:grid-cols-3 gap-4 text-xs fade-in">
       <div><div className="disp text-sm mb-1">Final Top 25</div>{(h.top25 || []).map((r, i) => <div key={r[0]} className="flex gap-2 py-0.5"><span className="w-5 text-slate-500 tnum">{i + 1}</span><TeamLink t={T(G, r[0])} className="flex-1" /><span className="tnum text-slate-400">{r[1]}–{r[2]}</span></div>)}</div>
       <div><div className="disp text-sm mb-1">Conference champions</div>{Object.keys(h.confChamps || {}).map(cid => <div key={cid} className="flex gap-2 py-0.5"><span className="w-20 text-slate-500">{G.confs[cid].name}</span><TeamLink t={T(G, h.confChamps[cid])} /></div>)}
         <div className="disp text-sm mb-1 mt-3">National awards</div>{(h.colAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}</div>
-      <div><div className="disp text-sm mb-1">Pro honors</div>{(h.proAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}{h.pbMvp && <div className="py-0.5"><span className="text-slate-500">Pocket Bowl MVP: </span><PLink pid={h.pbMvp[0]} name={h.pbMvp[1]} /></div>}
+      <div><div className="disp text-sm mb-1">Pro honors</div>{(h.proAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}{h.pbMvp && <div className="py-0.5"><span className="text-slate-500">Fance Bowl MVP: </span><PLink pid={h.pbMvp[0]} name={h.pbMvp[1]} /></div>}
         {h.draft && <div><div className="disp text-sm mb-1 mt-3">Draft · top 10</div>{h.draft.slice(0, 10).map(r => <div key={r[0]} className="flex gap-2 py-0.5"><span className="w-5 text-slate-500 tnum">{r[0]}</span><span className="w-9 text-slate-400">{(T(G, r[1]) || {}).abbr}</span><PLink pid={r[2]} name={r[3]} /><span className="text-slate-500">{r[4]}</span></div>)}</div>}
         {h.bowls && <div><div className="disp text-sm mb-1 mt-3">Bowls</div><div style={{ maxHeight: 150 }} className="overflow-y-auto">{h.bowls.map((b, i) => { const w = b[2] > b[4] ? [b[1], b[2], b[3], b[4]] : [b[3], b[4], b[1], b[2]]; return <div key={i} className="py-0.5 truncate"><span className="text-slate-500">{b[0]}: </span>{(T(G, w[0]) || {}).abbr} {w[1]}, {(T(G, w[2]) || {}).abbr} {w[3]}</div>; })}</div></div>}</div>
     </div>}
@@ -168,7 +168,7 @@ function RecordBook({ title, rec }){
 }
 function HistoryTab(){
   const ui = useUI(), G = ui.G, [tab, setTab] = useState("Seasons"), c = G.coach, hofs = ids => ids.map(id => G.players[id]).filter(Boolean);
-  const titles = c.hist.filter(r => r.note === "National Champions" || r.note === "Won Pocket Bowl").length;
+  const titles = c.hist.filter(r => r.note === "National Champions" || r.note === "Won Fance Bowl").length;
   return (<div>
     <SubTabs tabs={["Seasons", "Record book", "Halls of Fame", "Greatest teams", "Draft classes", "Program legends", "All-star games", "What if?", "Your career"]} value={tab} onChange={setTab} />
     {tab === "Greatest teams" && <GreatestTeams />}

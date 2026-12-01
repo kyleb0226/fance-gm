@@ -269,15 +269,15 @@ function proAdvance(G, w){
   const seedOf = (c, id) => pp.seeds[c].indexOf(id);
   if (w === 18) pp.rounds.push(PRO_CONFS.flatMap(c => { const al = last.filter(g => T(G, g.h).conf === c).map(winnerOf).sort((a, b) => seedOf(c, a) - seedOf(c, b)); return [mk(pp.seeds[c][0], al[2], 19, c + " Divisional"), mk(al[0], al[1], 19, c + " Divisional")]; }));
   if (w === 19) pp.rounds.push(PRO_CONFS.map(c => { const al = last.filter(g => T(G, g.h).conf === c).map(winnerOf).sort((a, b) => seedOf(c, a) - seedOf(c, b)); return mk(al[0], al[1], 20, c + " Championship"); }));
-  if (w === 20) { const [a, b] = last.map(winnerOf); pp.rounds.push([mk(a, b, 21, "Pocket Bowl " + ROMAN(G.year - 1965), 1)]); news(G, `Pocket Bowl ${ROMAN(G.year - 1965)}: ${tname(T(G, a))} vs. ${tname(T(G, b))}.`, "pro"); }
+  if (w === 20) { const [a, b] = last.map(winnerOf); pp.rounds.push([mk(a, b, 21, "Fance Bowl " + ROMAN(G.year - 1965), 1)]); news(G, `Fance Bowl ${ROMAN(G.year - 1965)}: ${tname(T(G, a))} vs. ${tname(T(G, b))}.`, "pro"); }
 }
 function finishProSeason(G){
   const fg = gameById(G, G.pp.rounds[3][0]), champ = T(G, winnerOf(fg)), ru = T(G, loserOf(fg));
   G.pp.champ = champ.id; champ.titles++; if (champ.coach) champ.coach.ch++;
-  const mvp = G.players[fg.potg]; if (mvp) { mvp.aw.push([G.year, "Pocket Bowl MVP"]); }
-  news(G, `${tname(champ)} win Pocket Bowl ${ROMAN(G.year - 1965)}, ${Math.max(fg.hs, fg.as)}–${Math.min(fg.hs, fg.as)} over the ${ru.nick}.${mvp ? " MVP: " + pname(mvp) + "." : ""}`, "champ", champ.id);
-  const depth = {}; G.pp.rounds.forEach((r, i) => r.forEach(id => { const g = gameById(G, id); depth[loserOf(g)] = ["Lost Wild Card", "Lost Divisional", "Lost Conf. Championship", "Lost Pocket Bowl"][i]; }));
-  G.pro.forEach(t => t.hist.push({ y: G.year, w: t.w, l: t.l, post: t === champ ? "Won Pocket Bowl" : depth[t.id] || "", coach: t.coach.name, pf: t.pf, pa: t.pa }));
+  const mvp = G.players[fg.potg]; if (mvp) { mvp.aw.push([G.year, "Fance Bowl MVP"]); }
+  news(G, `${tname(champ)} win Fance Bowl ${ROMAN(G.year - 1965)}, ${Math.max(fg.hs, fg.as)}–${Math.min(fg.hs, fg.as)} over the ${ru.nick}.${mvp ? " MVP: " + pname(mvp) + "." : ""}`, "champ", champ.id);
+  const depth = {}; G.pp.rounds.forEach((r, i) => r.forEach(id => { const g = gameById(G, id); depth[loserOf(g)] = ["Lost Wild Card", "Lost Divisional", "Lost Conf. Championship", "Lost Fance Bowl"][i]; }));
+  G.pro.forEach(t => t.hist.push({ y: G.year, w: t.w, l: t.l, post: t === champ ? "Won Fance Bowl" : depth[t.id] || "", coach: t.coach.name, pf: t.pf, pa: t.pa }));
   rosterOf(G, champ.id).forEach(p => { if (!(p.st.g > 0)) (p.rg = p.rg || []).push([G.year, "P", champ.id]); });
   const h = seasonHist(G); h.proChamp = champ.id; h.proRU = ru.id; h.proScore = [Math.max(fg.hs, fg.as), Math.min(fg.hs, fg.as)]; h.pbMvp = mvp ? [mvp.id, pname(mvp), mvp.pos] : null;
   if (G.mode === "pro") { const t = userTeam(G), row = t.hist[t.hist.length - 1]; G.coach.hist.push({ y: G.year, tid: t.id, w: t.w, l: t.l, note: row.post }); G.coach.w += t.w; G.coach.l += t.l; }

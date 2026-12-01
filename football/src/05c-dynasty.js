@@ -84,7 +84,7 @@ const retainCost = p => round((Math.max(0, p.ovr - 60) * 28 + 120) / 10) * 10;
 function retainPlayer(G, p){ const c = retainCost(p), n = G.nil; if (!n || n.left < c || !p.portal) return false; n.left -= c; delete p.portal; p.stay = 1; G.portal = (G.portal || []).filter(id => id !== p.id); p.tx.push([G.year, `Pulled his name from the portal to stay at ${T(G, p.tid).name}`]); news(G, `${p.pos} ${pname(p)} withdraws from the portal and stays.`, "portal", p.tid); return true; }
 
 /* ----------------------------- job security, offers, firing ----------------------------- */
-function coachRep(G){ const c = G.coach, g = c.w + c.l; return (g ? c.w / g : .5) * 60 + Math.min(20, c.hist.length * 1.5) + c.hist.filter(r => /National Champions|Won Pocket Bowl/.test(r.note || "")).length * 8 + c.hist.filter(r => r.cc).length * 2; }
+function coachRep(G){ const c = G.coach, g = c.w + c.l; return (g ? c.w / g : .5) * 60 + Math.min(20, c.hist.length * 1.5) + c.hist.filter(r => /National Champions|Won Fance Bowl/.test(r.note || "")).length * 8 + c.hist.filter(r => r.cc).length * 2; }
 function takeJob(G, tid){
   const old = userTeam(G), nt = T(G, tid); old.coach = makeCoach(G, old.pro ? 68 : 34 + old.prestige * .5); old.coach.since = G.year + 1;
   G.uid = nt.id; G.mode = nt.pro ? "pro" : "college"; nt.coach = { name: G.coach.name, age: 45, ovr: 70, w: 0, l: 0, ch: 0, aw: [], since: G.year + 1 };
@@ -95,7 +95,7 @@ function takeJob(G, tid){
 // End of season: the seat warms or cools against what the job expects, then the phone rings (or the AD does).
 function jobReview(G){
   const t = userTeam(G), c = G.coach, row = t.hist[t.hist.length - 1] || {}, wp = (row.w + row.l) ? row.w / (row.w + row.l) : .5, exp = t.pro ? .5 : (t.prestige - 45) / 52 * .62 + .2;
-  const title = /National Champions|Won Pocket Bowl/.test(row.post || ""), bonus = title ? 25 : t.pro ? (row.post ? 8 : 0) : (row.cc ? 8 : 0) + (/Won/.test(row.post || "") ? 3 : 0);
+  const title = /National Champions|Won Fance Bowl/.test(row.post || ""), bonus = title ? 25 : t.pro ? (row.post ? 8 : 0) : (row.cc ? 8 : 0) + (/Won/.test(row.post || "") ? 3 : 0);
   c.sec = clamp(round((c.sec == null ? 62 : c.sec) + (wp - exp) * (t.pro ? 75 : 95) + bonus + ((G.fans == null ? 55 : G.fans) - 50) * .12), 0, 100); c.at = c.at || G.year;
   const years = G.year - c.at + 1, rep = coachRep(G), nm = x => x.pro ? "the " + x.city + " " + x.nick : x.name;
   G.events = G.events.filter(e => e.key !== "job");
@@ -231,7 +231,7 @@ function programEras(G, tid){
   const out = []; let i = 0;
   while (i < t.hist.length) { const f = good(t.hist[i]) ? good : bad(t.hist[i]) ? bad : null; if (!f) { i++; continue; }
     let j = i; while (j + 1 < t.hist.length && f(t.hist[j + 1])) j++;
-    if (j - i + 1 >= 3) { const rows = t.hist.slice(i, j + 1), w = sum(rows, r => r.w), l = sum(rows, r => r.l), ti = rows.filter(r => /National Champions|Won Pocket Bowl/.test(r.post || "")).length;
+    if (j - i + 1 >= 3) { const rows = t.hist.slice(i, j + 1), w = sum(rows, r => r.w), l = sum(rows, r => r.l), ti = rows.filter(r => /National Champions|Won Fance Bowl/.test(r.post || "")).length;
       out.push({ kind: f === good ? "dynasty" : "drought", from: rows[0].y, to: rows[rows.length - 1].y, w, l, titles: ti, coaches: [...new Set(rows.map(r => r.coach).filter(Boolean))] }); }
     i = j + 1; }
   return out;
@@ -239,7 +239,7 @@ function programEras(G, tid){
 
 /* ----------------------------- greatest teams ----------------------------- */
 function greatestTeams(G, pro, n){
-  const rows = []; (pro ? G.pro : G.col).forEach(t => t.hist.forEach(h => { const g = Math.max(1, h.w + h.l), champ = /National Champions|Won Pocket Bowl/.test(h.post || ""), ru = /runner-up|Lost Pocket Bowl/.test(h.post || "");
+  const rows = []; (pro ? G.pro : G.col).forEach(t => t.hist.forEach(h => { const g = Math.max(1, h.w + h.l), champ = /National Champions|Won Fance Bowl/.test(h.post || ""), ru = /runner-up|Lost Fance Bowl/.test(h.post || "");
     rows.push({ t, h, champ, s: h.w / g * 50 + ((h.pf || 0) - (h.pa || 0)) / g * 1.1 + (champ ? 22 : ru ? 8 : 0) + (h.cc ? 4 : 0) + (h.rk ? (26 - h.rk) * .5 : 0) + (!pro ? (t.prestige - 60) * .05 : 0) }); }));
   return rows.sort((a, b) => b.s - a.s).slice(0, n || 25);
 }

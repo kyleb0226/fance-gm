@@ -5,7 +5,7 @@ function gainLP(G, n, why){ G.lp = (G.lp || 0) + n; G.lpLog = G.lpLog || []; G.l
 function seasonLP(G){
   const t = userTeam(G), row = t.hist[t.hist.length - 1] || {};
   if (G.mode === "college") { if (row.cc) gainLP(G, 6, "a conference title"); if (/^Won .*Bowl/.test(row.post || "")) gainLP(G, 3, "a bowl win"); if (G.cfp && G.cfp.seeds.includes(t.id)) gainLP(G, 5, "making the playoff"); if (row.post === "National Champions") gainLP(G, 25, "the national championship"); }
-  else { if (row.post) gainLP(G, 4, "making the playoffs"); if (row.post === "Won Pocket Bowl") gainLP(G, 25, "winning the Pocket Bowl"); }
+  else { if (row.post) gainLP(G, 4, "making the playoffs"); if (row.post === "Won Fance Bowl") gainLP(G, 25, "winning the Fance Bowl"); }
   G.riv.forEach(r => { if ((r.a === t.id || r.b === t.id) && r.last[0] && r.last[0][0] === G.year && r.holder === t.id) gainLP(G, 2, "winning the " + r.name); });
 }
 const SHOP = [

@@ -20,7 +20,7 @@ for (let y = 0; y < years; y++) {
   const cs = G.cs.filter(x => x.done && x.a >= 0), ps = G.ps.filter(x => x.done);
   const top = (pool, k) => pool.slice().sort((a, b) => (b.st[k] || 0) - (a.st[k] || 0))[0];
   const h = G.hist.find(x => x.y === yr) || {};
-  console.log(`\n=== ${yr} ===  natl champ ${A.T(G, h.natChamp).name} | Heisman ${h.heis[0].n} ${h.heis[0].pos} ${A.T(G, h.heis[0].tid).abbr} | Pocket Bowl ${A.T(G, h.proChamp).nick}`);
+  console.log(`\n=== ${yr} ===  natl champ ${A.T(G, h.natChamp).name} | Heisman ${h.heis[0].n} ${h.heis[0].pos} ${A.T(G, h.heis[0].tid).abbr} | Fance Bowl ${A.T(G, h.proChamp).nick}`);
   console.log(`  pts/team col ${f1(avg(cs.map(x => x.hs + x.as)) / 2)} pro ${f1(avg(ps.map(x => x.hs + x.as)) / 2)} | starter ovr col ${f1(avg(G.col.flatMap(starters).map(p => p.ovr)))} pro ${f1(avg(G.pro.flatMap(starters).map(p => p.ovr)))} | players ${Object.keys(G.players).length}`);
   const L = (pool, k) => { const p = top(pool, k); return p ? `${p.st[k]}` : "-"; };
   console.log(`  col leaders py ${L(cp, "py")} ry ${L(cp, "ry")} rcy ${L(cp, "rcy")} sck ${L(cp, "sck")} int ${L(cp, "int")} | pro py ${L(pp, "py")} ry ${L(pp, "ry")} rcy ${L(pp, "rcy")} sck ${L(pp, "sck")} int ${L(pp, "int")}`);
@@ -48,7 +48,7 @@ all.forEach(p => { const P = p.hist.filter(r => r.lvl === "P"), C = p.hist.filte
 console.log(`\n=== careers (${all.length} players) ===`);
 console.log(`  pro A→B→A one-year hops: ${aba} (of which in simulated years: ${abaNew}) | college A→B→A: ${colAba} | duplicate season rows: ${multiYearDup} | >5 college seasons: ${gaps}`);
 const champs = {}; G.hist.forEach(h => { const n = A.T(G, h.natChamp).name; champs[n] = (champs[n] || 0) + 1; }); console.log("  national titles: " + JSON.stringify(champs));
-const pc = {}; G.hist.forEach(h => { const n = A.T(G, h.proChamp).nick; pc[n] = (pc[n] || 0) + 1; }); console.log("  Pocket Bowls: " + JSON.stringify(pc));
+const pc = {}; G.hist.forEach(h => { const n = A.T(G, h.proChamp).nick; pc[n] = (pc[n] || 0) + 1; }); console.log("  Fance Bowls: " + JSON.stringify(pc));
 console.log("  Heisman positions: " + G.hist.map(h => h.heis[0].pos).join(" "));
 console.log("  ages pro: " + [22, 26, 30, 34, 38].map(a => a + "+:" + A.proPlayers(G).filter(p => p.age >= a && p.age < a + 4).length).join(" ") + " | HOF " + G.hof.length + " colHOF " + G.colHof.length);
 console.log("  records col season: " + Object.entries(G.records.col).map(([k, r]) => k + " " + r.v).join(", "));

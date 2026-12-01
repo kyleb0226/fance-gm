@@ -4,7 +4,7 @@
 const OFF_STEPS = ["Season review", "Re-signing", "Free agency", "The Draft", "Portal & Signing Day", "Training camp"];
 const draftValue = p => p.ovr * .68 + p.pot * .32 + ({ QB: 2.5, K: -13, P: -14, C: -2, OG: -1.5, S: -1, RB: -1 }[p.pos] || 0);
 const awardScore = (p, pro) => sum(p.aw, ([, a]) => pro
-  ? (a === "Most Valuable Player" ? 25 : /Player of the Year/.test(a) ? 12 : a === "First-team All-Pro" ? 8 : a === "Second-team All-Pro" ? 4 : a === "Pro Bowl" ? 2.5 : a === "Pocket Bowl MVP" ? 6 : 0)
+  ? (a === "Most Valuable Player" ? 25 : /Player of the Year/.test(a) ? 12 : a === "First-team All-Pro" ? 8 : a === "Second-team All-Pro" ? 4 : a === "Pro Bowl" ? 2.5 : a === "Fance Bowl MVP" ? 6 : 0)
   : (a === "Heisman Trophy" ? 30 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 12 : a === "Second-team All-American" ? 5 : /Award|Trophy$|Golden Arm/.test(a) && !/finalist|Joe Moore/.test(a) ? 10 : /^First-team All-/.test(a) ? 2 : 0));
 const notable = p => p.hof || p.chof || awardScore(p, false) >= 10 || awardScore(p, true) >= 4 || (p.exp || 0) >= 7;
 function retire(G, p, why){
@@ -41,7 +41,7 @@ function beginOffseason(G){
   G.openJobs = fired.filter(t => !isUser(G, t.id)).map(t => t.id);
   G.openPro = [];
   G.pro.forEach(t => { if (isUser(G, t.id)) return; const h = t.hist.slice(-2); t.coach.age++; if (h.length === 2 && h.every(r => r.w <= 5) && G.year - t.coach.since >= 1) { const old = t.coach; G.openPro.push(t.id); t.coach = makeCoach(G, 68); t.coach.since = G.year + 1; news(G, `The ${t.nick} fire ${old.name}; ${t.coach.name} takes over.`, "coach", t.id); } });
-  G.fans = clamp((G.fans == null ? 55 : G.fans) * .85 + 8 + (/National Champions|Won Pocket Bowl/.test((userTeam(G).hist[userTeam(G).hist.length - 1] || {}).post || "") ? 14 : 0), 0, 100);
+  G.fans = clamp((G.fans == null ? 55 : G.fans) * .85 + 8 + (/National Champions|Won Fance Bowl/.test((userTeam(G).hist[userTeam(G).hist.length - 1] || {}).post || "") ? 14 : 0), 0, 100);
   jobReview(G); staffOffseason(G); realignment(G); eraShift(G); G.nego = {}; G.dead = {};
   // --- pro: retirements and expiring deals ---
   proPlayers(G).concat(Object.values(G.players).filter(p => p.fa)).forEach(p => {
@@ -59,7 +59,7 @@ function beginOffseason(G){
   G._ros = null;
   pool.sort((a, b) => draftValue(b) - draftValue(a));
   pool.slice(420).forEach(p => { p.ret = G.year; if (!notable(p)) dropP(G, p); });
-  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Pocket Bowl" ? 5 : r === "Lost Pocket Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
+  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
   G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
   G.draft.pool.forEach((id, i) => (G.draft.rank[id] = i + 1)); G.ivLeft = 30;
   // --- transfer portal entries ---

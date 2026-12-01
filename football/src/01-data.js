@@ -104,8 +104,9 @@ const CFP_QF = ["Rose Bowl","Sugar Bowl","Fiesta Bowl","Peach Bowl"], CFP_SF = [
 
 /* ----------------------------- pro league ----------------------------- */
 // The real NFL (2026): AFC and NFC, four divisions each. city|nickname|abbr|colour|colour2.
-// Row d: conference PRO_CONFS[d>>2], division PRO_DIVS[d%4]. The title game stays the
-// "Pocket Bowl". Old saves (Liberty / Frontier conferences, invented clubs) convert in realProTeams.
+// Row d: conference PRO_CONFS[d>>2], division PRO_DIVS[d%4]. The title game is the
+// "Fance Bowl" (the "Pocket Bowl" until Dec 2026; old saves convert in fanceBowl).
+// Old saves (Liberty / Frontier conferences, invented clubs) convert in realProTeams.
 const PRO_CONFS = ["AFC","NFC"], PRO_DIVS = ["East","North","South","West"];
 const PRO_DEFS = [
   "Buffalo|Bills|BUF|#00338D|#C60C30;Miami|Dolphins|MIA|#008E97|#FC4C02;New England|Patriots|NE|#002244|#C60C30;New York|Jets|NYJ|#125740|#FFFFFF",

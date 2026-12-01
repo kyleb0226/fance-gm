@@ -290,7 +290,7 @@ function drawSeasonCard(cv, G, t, row, honors){
   x.fillStyle = "#fff"; x.font = F(124); const nm = (t.pro ? t.city : t.name).toUpperCase(); let fs = 124; while (x.measureText(nm).width > W - 140 && fs > 60) { fs -= 6; x.font = F(fs); } x.fillText(nm, 70, 240);
   x.fillStyle = ink; x.font = F(84); x.fillText(t.nick.toUpperCase(), 70, 330);
   x.fillStyle = "#fff"; x.font = F(330, 900); x.fillText(`${row.w}–${row.l}`, 60, 660);
-  const champ = /National Champions|Won Pocket Bowl/.test(row.post || ""), finish = [row.post, row.cc ? "Conference champions" : "", row.rk ? "Final rank No. " + row.rk : ""].filter(Boolean);
+  const champ = /National Champions|Won Fance Bowl/.test(row.post || ""), finish = [row.post, row.cc ? "Conference champions" : "", row.rk ? "Final rank No. " + row.rk : ""].filter(Boolean);
   x.font = F(54, 800); x.fillStyle = champ ? "#facc15" : "#e2e8f0"; x.fillText((champ ? "🏆 " : "") + (finish[0] || (t.pro ? "Missed the playoffs" : "No bowl game")).toUpperCase(), 70, 760);
   x.font = F(38, 600, false); x.fillStyle = "rgba(255,255,255,.8)"; x.fillText(finish.slice(1).join("  ·  "), 70, 815);
   x.fillText(`${row.pf} points scored  ·  ${row.pa} allowed${row.cw != null ? `  ·  ${row.cw}–${row.cl} in conference` : ""}`, 70, 870);

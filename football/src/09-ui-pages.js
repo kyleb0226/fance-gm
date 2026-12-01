@@ -18,7 +18,7 @@ function Modal({ children, onClose, wide, accent }){
 /* ----------------------------- player page ----------------------------- */
 // A championship ring in the winning team's colour: gold band, team-colour stone, the year underneath.
 function ChampRing({ G, r }){
-  const t = T(G, r.tid) || {}, c = t.c1 || "#64748b", pro = r.lvl === "P", what = pro ? "Pocket Bowl champion" : "National champion";
+  const t = T(G, r.tid) || {}, c = t.c1 || "#64748b", pro = r.lvl === "P", what = pro ? "Fance Bowl champion" : "National champion";
   return (<div className="flex flex-col items-center pop" title={`${r.y} ${what} — ${t.pro ? t.city + " " + t.nick : t.name || ""}`}>
     <svg width="34" height="34" viewBox="0 0 34 34" role="img" aria-label={`${r.y} ${what} ring`}>
       <ellipse cx="17" cy="21" rx="10.5" ry="9.5" fill="none" stroke={pro ? "#f5c84b" : "#d9dee6"} strokeWidth="3.6" />
@@ -27,7 +27,7 @@ function ChampRing({ G, r }){
       <path d="M12.5 5.5 L17 10.5 L21.5 5.5 M9.5 10.5 H24.5 M17 10.5 V16.5" stroke="#fff" strokeOpacity=".55" strokeWidth=".8" fill="none" />
     </svg>
     <div className="text-[10px] font-bold leading-none mt-0.5" style={{ color: pro ? "#fcd34d" : "#e2e8f0" }}>{r.y}</div>
-    <div className="text-[8px] uppercase tracking-wider text-slate-400 leading-tight">{pro ? "Pocket Bowl" : "Natl title"}</div>
+    <div className="text-[8px] uppercase tracking-wider text-slate-400 leading-tight">{pro ? "Fance Bowl" : "Natl title"}</div>
   </div>);
 }
 function PlayerPage({ pid, onClose }){
@@ -186,7 +186,7 @@ function TeamPage({ tid, onClose }){
             <div className="overflow-x-auto"><table className="st tnum"><thead><tr><th className="l">Year</th><th>W</th><th>L</th>{!t.pro && <th>Conf</th>}{!t.pro && <th>Final rank</th>}<th>PF</th><th>PA</th><th className="l">Postseason</th><th className="l">Coach</th></tr></thead>
               <tbody>{t.hist.slice().reverse().map(h => <tr key={h.y}><td className="l font-semibold">{h.y}</td><td>{h.w}</td><td>{h.l}</td>{!t.pro && <td>{h.cw}–{h.cl}{h.cc ? " 🏆" : ""}</td>}{!t.pro && <td>{h.rk || "—"}</td>}<td>{h.pf}</td><td>{h.pa}</td><td className={cx("l", /Champions|Won Pocket/.test(h.post) ? "text-amber-300 font-bold" : "text-slate-300")}>{h.post || "—"}</td><td className="l text-slate-400">{h.coach}</td></tr>)}</tbody></table></div></div> : <Empty>History builds once a season is complete.</Empty>)}
           {tab === "Trophy case" && <div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">{(t.pro ? [["Pocket Bowls", t.titles, "🏆"], ["All-time record", t.allW + "–" + t.allL, "📒"]] : [["National titles", t.titles, "🏆"], ["Conference titles", t.confTitles, "🥇"], ["Heisman winners", t.heismans, "🗿"], ["All-Americans", t.allAm, "⭐"], ["Bowl record", t.bowlW + "–" + t.bowlL, "🏟️"], ["Draft picks", t.picks, "📝"], ["All-time record", t.allW + "–" + t.allL, "📒"]]).map(([l, v, e]) => <div key={l} className="card p-3 text-center"><div className="text-2xl">{e}</div><div className="disp text-2xl mt-1">{v}</div><div className="text-[10px] text-slate-400">{l}</div></div>)}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">{(t.pro ? [["Fance Bowls", t.titles, "🏆"], ["All-time record", t.allW + "–" + t.allL, "📒"]] : [["National titles", t.titles, "🏆"], ["Conference titles", t.confTitles, "🥇"], ["Heisman winners", t.heismans, "🗿"], ["All-Americans", t.allAm, "⭐"], ["Bowl record", t.bowlW + "–" + t.bowlL, "🏟️"], ["Draft picks", t.picks, "📝"], ["All-time record", t.allW + "–" + t.allL, "📒"]]).map(([l, v, e]) => <div key={l} className="card p-3 text-center"><div className="text-2xl">{e}</div><div className="disp text-2xl mt-1">{v}</div><div className="text-[10px] text-slate-400">{l}</div></div>)}</div>
             {rivs.length > 0 && <Card title="Rivalry trophies">{rivs.map(r => { const o = T(G, r.a === t.id ? r.b : r.a), mine = r.a === t.id ? r.aw : r.bw, theirs = r.a === t.id ? r.bw : r.aw; return <div key={r.i} className="flex items-center gap-3 py-1.5 text-sm border-b border-white/5 last:border-0"><span className="text-lg">{r.holder === t.id ? "🏆" : "▫️"}</span><div className="flex-1 min-w-0"><div className="font-semibold truncate">{r.trophy}</div><div className="text-[11px] text-slate-400">{r.name} vs <TeamLink t={o} /></div></div><div className="tnum text-xs text-slate-300">{mine}–{theirs}</div></div>; })}</Card>}
             <RingCard t={t} />
             {legends.length > 0 && <Card title="Program legends" className="mt-3">{legends.map(p => <div key={p.id} className="flex items-center gap-2 py-1 text-sm"><span className="text-[10px] text-slate-500 w-7">{p.pos}</span><PLink p={p} /><span className="text-[11px] text-amber-200/80 truncate">{awardChips(p).filter(c => c.w >= 60).slice(0, 3).map(c => (c.n > 1 ? c.n + "× " : "") + c.a).join(" · ")}</span></div>)}</Card>}

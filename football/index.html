@@ -158,8 +158,9 @@ const CFP_QF = ["Rose Bowl","Sugar Bowl","Fiesta Bowl","Peach Bowl"], CFP_SF = [
 
 /* ----------------------------- pro league ----------------------------- */
 // The real NFL (2026): AFC and NFC, four divisions each. city|nickname|abbr|colour|colour2.
-// Row d: conference PRO_CONFS[d>>2], division PRO_DIVS[d%4]. The title game stays the
-// "Pocket Bowl". Old saves (Liberty / Frontier conferences, invented clubs) convert in realProTeams.
+// Row d: conference PRO_CONFS[d>>2], division PRO_DIVS[d%4]. The title game is the
+// "Fance Bowl" (the "Pocket Bowl" until Dec 2026; old saves convert in fanceBowl).
+// Old saves (Liberty / Frontier conferences, invented clubs) convert in realProTeams.
 const PRO_CONFS = ["AFC","NFC"], PRO_DIVS = ["East","North","South","West"];
 const PRO_DEFS = [
   "Buffalo|Bills|BUF|#00338D|#C60C30;Miami|Dolphins|MIA|#008E97|#FC4C02;New England|Patriots|NE|#002244|#C60C30;New York|Jets|NYJ|#125740|#FFFFFF",
@@ -317,6 +318,33 @@ function realProTeams(G){
   for (const k of Object.keys(G)) { if (k !== "pro") { const x = G[k]; if (x && typeof x === "object") walk(x); } }
   G.proV = PRO_V;
 }
+
+// ===== FANCE BOWL RENAME (Dec 2026) =====
+// The pro title game was the "Pocket Bowl" until the app became Fance GM. Saves keep that name as
+// text (season rows "Won Pocket Bowl", awards "Pocket Bowl MVP", news, game labels), and title
+// checks across the game match "Won Fance Bowl", so every stored string is rewritten once.
+// Guarded by G.bowlV; newGame stamps it so a new career never walks the whole save.
+const BOWL_V = 1;
+
+// Rewrites every "Pocket Bowl" string in the save to "Fance Bowl". Returns nothing.
+function fanceBowl(G){
+  if (!G || G.bowlV === BOWL_V) return;
+  const seen = new Set();
+  const walk = obj => {
+    if (!obj || typeof obj !== "object" || seen.has(obj)) return;
+    seen.add(obj);
+    for (const k of Object.keys(obj)) {
+      const x = obj[k];
+      if (typeof x === "string") {
+        if (x.includes("Pocket Bowl")) obj[k] = x.replace(/Pocket Bowl/g, "Fance Bowl");
+      } else {
+        walk(x);
+      }
+    }
+  };
+  walk(G);
+  G.bowlV = BOWL_V;
+}
 function salaryFor(p){
   const m = { QB: 2.5, RB: .75, WR: 1.25, TE: .8, OT: 1.15, OG: .85, C: .8, DE: 1.3, DT: 1.05, LB: .95, CB: 1.1, S: .85, K: .28, P: .22 }[p.pos];
   const base = Math.pow(Math.max(0, p.ovr - 62) / 10, 2.4) * m * 1.55, age = p.age >= 32 ? .7 : p.age >= 30 ? .88 : 1;
@@ -355,7 +383,7 @@ function newGame(o = {}){
     coach: { name: o.name || "Coach", hist: [], aw: [], w: 0, l: 0 }, picks: {}, pickRec: { w: 0, l: 0, streak: 0, best: 0 }, preds: {}, events: [], usedEv: [], perks: {},
     scouted: {}, pitches: {}, records: { col: {}, pro: {}, colCareer: {}, proCareer: {} }, hof: [], colHof: [], legends: {}, seed,
     rules: Object.assign({}, RULES_DEFAULT), pendingRules: null, ruleVotes: !!o.ruleVotes, ruleVote: null, voteHistory: [] };   // NewCareer passes ruleVotes: true
-  buildCollege(G); buildPro(G); G.proV = PRO_V;
+  buildCollege(G); buildPro(G); G.proV = PRO_V; G.bowlV = BOWL_V;
   G.col.forEach(t => { buildColRoster(G, t); t.coach = makeCoach(G, 30 + t.prestige * .5); });
   G.pro.forEach(t => { buildProRoster(G, t); t.coach = makeCoach(G, 68); });
   G._ros = null;
@@ -822,15 +850,15 @@ function proAdvance(G, w){
   const seedOf = (c, id) => pp.seeds[c].indexOf(id);
   if (w === 18) pp.rounds.push(PRO_CONFS.flatMap(c => { const al = last.filter(g => T(G, g.h).conf === c).map(winnerOf).sort((a, b) => seedOf(c, a) - seedOf(c, b)); return [mk(pp.seeds[c][0], al[2], 19, c + " Divisional"), mk(al[0], al[1], 19, c + " Divisional")]; }));
   if (w === 19) pp.rounds.push(PRO_CONFS.map(c => { const al = last.filter(g => T(G, g.h).conf === c).map(winnerOf).sort((a, b) => seedOf(c, a) - seedOf(c, b)); return mk(al[0], al[1], 20, c + " Championship"); }));
-  if (w === 20) { const [a, b] = last.map(winnerOf); pp.rounds.push([mk(a, b, 21, "Pocket Bowl " + ROMAN(G.year - 1965), 1)]); news(G, `Pocket Bowl ${ROMAN(G.year - 1965)}: ${tname(T(G, a))} vs. ${tname(T(G, b))}.`, "pro"); }
+  if (w === 20) { const [a, b] = last.map(winnerOf); pp.rounds.push([mk(a, b, 21, "Fance Bowl " + ROMAN(G.year - 1965), 1)]); news(G, `Fance Bowl ${ROMAN(G.year - 1965)}: ${tname(T(G, a))} vs. ${tname(T(G, b))}.`, "pro"); }
 }
 function finishProSeason(G){
   const fg = gameById(G, G.pp.rounds[3][0]), champ = T(G, winnerOf(fg)), ru = T(G, loserOf(fg));
   G.pp.champ = champ.id; champ.titles++; if (champ.coach) champ.coach.ch++;
-  const mvp = G.players[fg.potg]; if (mvp) { mvp.aw.push([G.year, "Pocket Bowl MVP"]); }
-  news(G, `${tname(champ)} win Pocket Bowl ${ROMAN(G.year - 1965)}, ${Math.max(fg.hs, fg.as)}–${Math.min(fg.hs, fg.as)} over the ${ru.nick}.${mvp ? " MVP: " + pname(mvp) + "." : ""}`, "champ", champ.id);
-  const depth = {}; G.pp.rounds.forEach((r, i) => r.forEach(id => { const g = gameById(G, id); depth[loserOf(g)] = ["Lost Wild Card", "Lost Divisional", "Lost Conf. Championship", "Lost Pocket Bowl"][i]; }));
-  G.pro.forEach(t => t.hist.push({ y: G.year, w: t.w, l: t.l, post: t === champ ? "Won Pocket Bowl" : depth[t.id] || "", coach: t.coach.name, pf: t.pf, pa: t.pa }));
+  const mvp = G.players[fg.potg]; if (mvp) { mvp.aw.push([G.year, "Fance Bowl MVP"]); }
+  news(G, `${tname(champ)} win Fance Bowl ${ROMAN(G.year - 1965)}, ${Math.max(fg.hs, fg.as)}–${Math.min(fg.hs, fg.as)} over the ${ru.nick}.${mvp ? " MVP: " + pname(mvp) + "." : ""}`, "champ", champ.id);
+  const depth = {}; G.pp.rounds.forEach((r, i) => r.forEach(id => { const g = gameById(G, id); depth[loserOf(g)] = ["Lost Wild Card", "Lost Divisional", "Lost Conf. Championship", "Lost Fance Bowl"][i]; }));
+  G.pro.forEach(t => t.hist.push({ y: G.year, w: t.w, l: t.l, post: t === champ ? "Won Fance Bowl" : depth[t.id] || "", coach: t.coach.name, pf: t.pf, pa: t.pa }));
   rosterOf(G, champ.id).forEach(p => { if (!(p.st.g > 0)) (p.rg = p.rg || []).push([G.year, "P", champ.id]); });
   const h = seasonHist(G); h.proChamp = champ.id; h.proRU = ru.id; h.proScore = [Math.max(fg.hs, fg.as), Math.min(fg.hs, fg.as)]; h.pbMvp = mvp ? [mvp.id, pname(mvp), mvp.pos] : null;
   if (G.mode === "pro") { const t = userTeam(G), row = t.hist[t.hist.length - 1]; G.coach.hist.push({ y: G.year, tid: t.id, w: t.w, l: t.l, note: row.post }); G.coach.w += t.w; G.coach.l += t.l; }
@@ -1060,7 +1088,7 @@ function archiveStats(G){
 const OFF_STEPS = ["Season review", "Re-signing", "Free agency", "The Draft", "Portal & Signing Day", "Training camp"];
 const draftValue = p => p.ovr * .68 + p.pot * .32 + ({ QB: 2.5, K: -13, P: -14, C: -2, OG: -1.5, S: -1, RB: -1 }[p.pos] || 0);
 const awardScore = (p, pro) => sum(p.aw, ([, a]) => pro
-  ? (a === "Most Valuable Player" ? 25 : /Player of the Year/.test(a) ? 12 : a === "First-team All-Pro" ? 8 : a === "Second-team All-Pro" ? 4 : a === "Pro Bowl" ? 2.5 : a === "Pocket Bowl MVP" ? 6 : 0)
+  ? (a === "Most Valuable Player" ? 25 : /Player of the Year/.test(a) ? 12 : a === "First-team All-Pro" ? 8 : a === "Second-team All-Pro" ? 4 : a === "Pro Bowl" ? 2.5 : a === "Fance Bowl MVP" ? 6 : 0)
   : (a === "Heisman Trophy" ? 30 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 12 : a === "Second-team All-American" ? 5 : /Award|Trophy$|Golden Arm/.test(a) && !/finalist|Joe Moore/.test(a) ? 10 : /^First-team All-/.test(a) ? 2 : 0));
 const notable = p => p.hof || p.chof || awardScore(p, false) >= 10 || awardScore(p, true) >= 4 || (p.exp || 0) >= 7;
 function retire(G, p, why){
@@ -1097,7 +1125,7 @@ function beginOffseason(G){
   G.openJobs = fired.filter(t => !isUser(G, t.id)).map(t => t.id);
   G.openPro = [];
   G.pro.forEach(t => { if (isUser(G, t.id)) return; const h = t.hist.slice(-2); t.coach.age++; if (h.length === 2 && h.every(r => r.w <= 5) && G.year - t.coach.since >= 1) { const old = t.coach; G.openPro.push(t.id); t.coach = makeCoach(G, 68); t.coach.since = G.year + 1; news(G, `The ${t.nick} fire ${old.name}; ${t.coach.name} takes over.`, "coach", t.id); } });
-  G.fans = clamp((G.fans == null ? 55 : G.fans) * .85 + 8 + (/National Champions|Won Pocket Bowl/.test((userTeam(G).hist[userTeam(G).hist.length - 1] || {}).post || "") ? 14 : 0), 0, 100);
+  G.fans = clamp((G.fans == null ? 55 : G.fans) * .85 + 8 + (/National Champions|Won Fance Bowl/.test((userTeam(G).hist[userTeam(G).hist.length - 1] || {}).post || "") ? 14 : 0), 0, 100);
   jobReview(G); staffOffseason(G); realignment(G); eraShift(G); G.nego = {}; G.dead = {};
   // --- pro: retirements and expiring deals ---
   proPlayers(G).concat(Object.values(G.players).filter(p => p.fa)).forEach(p => {
@@ -1115,7 +1143,7 @@ function beginOffseason(G){
   G._ros = null;
   pool.sort((a, b) => draftValue(b) - draftValue(a));
   pool.slice(420).forEach(p => { p.ret = G.year; if (!notable(p)) dropP(G, p); });
-  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Pocket Bowl" ? 5 : r === "Lost Pocket Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
+  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
   G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
   G.draft.pool.forEach((id, i) => (G.draft.rank[id] = i + 1)); G.ivLeft = 30;
   // --- transfer portal entries ---
@@ -1506,7 +1534,7 @@ const retainCost = p => round((Math.max(0, p.ovr - 60) * 28 + 120) / 10) * 10;
 function retainPlayer(G, p){ const c = retainCost(p), n = G.nil; if (!n || n.left < c || !p.portal) return false; n.left -= c; delete p.portal; p.stay = 1; G.portal = (G.portal || []).filter(id => id !== p.id); p.tx.push([G.year, `Pulled his name from the portal to stay at ${T(G, p.tid).name}`]); news(G, `${p.pos} ${pname(p)} withdraws from the portal and stays.`, "portal", p.tid); return true; }
 
 /* ----------------------------- job security, offers, firing ----------------------------- */
-function coachRep(G){ const c = G.coach, g = c.w + c.l; return (g ? c.w / g : .5) * 60 + Math.min(20, c.hist.length * 1.5) + c.hist.filter(r => /National Champions|Won Pocket Bowl/.test(r.note || "")).length * 8 + c.hist.filter(r => r.cc).length * 2; }
+function coachRep(G){ const c = G.coach, g = c.w + c.l; return (g ? c.w / g : .5) * 60 + Math.min(20, c.hist.length * 1.5) + c.hist.filter(r => /National Champions|Won Fance Bowl/.test(r.note || "")).length * 8 + c.hist.filter(r => r.cc).length * 2; }
 function takeJob(G, tid){
   const old = userTeam(G), nt = T(G, tid); old.coach = makeCoach(G, old.pro ? 68 : 34 + old.prestige * .5); old.coach.since = G.year + 1;
   G.uid = nt.id; G.mode = nt.pro ? "pro" : "college"; nt.coach = { name: G.coach.name, age: 45, ovr: 70, w: 0, l: 0, ch: 0, aw: [], since: G.year + 1 };
@@ -1517,7 +1545,7 @@ function takeJob(G, tid){
 // End of season: the seat warms or cools against what the job expects, then the phone rings (or the AD does).
 function jobReview(G){
   const t = userTeam(G), c = G.coach, row = t.hist[t.hist.length - 1] || {}, wp = (row.w + row.l) ? row.w / (row.w + row.l) : .5, exp = t.pro ? .5 : (t.prestige - 45) / 52 * .62 + .2;
-  const title = /National Champions|Won Pocket Bowl/.test(row.post || ""), bonus = title ? 25 : t.pro ? (row.post ? 8 : 0) : (row.cc ? 8 : 0) + (/Won/.test(row.post || "") ? 3 : 0);
+  const title = /National Champions|Won Fance Bowl/.test(row.post || ""), bonus = title ? 25 : t.pro ? (row.post ? 8 : 0) : (row.cc ? 8 : 0) + (/Won/.test(row.post || "") ? 3 : 0);
   c.sec = clamp(round((c.sec == null ? 62 : c.sec) + (wp - exp) * (t.pro ? 75 : 95) + bonus + ((G.fans == null ? 55 : G.fans) - 50) * .12), 0, 100); c.at = c.at || G.year;
   const years = G.year - c.at + 1, rep = coachRep(G), nm = x => x.pro ? "the " + x.city + " " + x.nick : x.name;
   G.events = G.events.filter(e => e.key !== "job");
@@ -1653,7 +1681,7 @@ function programEras(G, tid){
   const out = []; let i = 0;
   while (i < t.hist.length) { const f = good(t.hist[i]) ? good : bad(t.hist[i]) ? bad : null; if (!f) { i++; continue; }
     let j = i; while (j + 1 < t.hist.length && f(t.hist[j + 1])) j++;
-    if (j - i + 1 >= 3) { const rows = t.hist.slice(i, j + 1), w = sum(rows, r => r.w), l = sum(rows, r => r.l), ti = rows.filter(r => /National Champions|Won Pocket Bowl/.test(r.post || "")).length;
+    if (j - i + 1 >= 3) { const rows = t.hist.slice(i, j + 1), w = sum(rows, r => r.w), l = sum(rows, r => r.l), ti = rows.filter(r => /National Champions|Won Fance Bowl/.test(r.post || "")).length;
       out.push({ kind: f === good ? "dynasty" : "drought", from: rows[0].y, to: rows[rows.length - 1].y, w, l, titles: ti, coaches: [...new Set(rows.map(r => r.coach).filter(Boolean))] }); }
     i = j + 1; }
   return out;
@@ -1661,7 +1689,7 @@ function programEras(G, tid){
 
 /* ----------------------------- greatest teams ----------------------------- */
 function greatestTeams(G, pro, n){
-  const rows = []; (pro ? G.pro : G.col).forEach(t => t.hist.forEach(h => { const g = Math.max(1, h.w + h.l), champ = /National Champions|Won Pocket Bowl/.test(h.post || ""), ru = /runner-up|Lost Pocket Bowl/.test(h.post || "");
+  const rows = []; (pro ? G.pro : G.col).forEach(t => t.hist.forEach(h => { const g = Math.max(1, h.w + h.l), champ = /National Champions|Won Fance Bowl/.test(h.post || ""), ru = /runner-up|Lost Fance Bowl/.test(h.post || "");
     rows.push({ t, h, champ, s: h.w / g * 50 + ((h.pf || 0) - (h.pa || 0)) / g * 1.1 + (champ ? 22 : ru ? 8 : 0) + (h.cc ? 4 : 0) + (h.rk ? (26 - h.rk) * .5 : 0) + (!pro ? (t.prestige - 60) * .05 : 0) }); }));
   return rows.sort((a, b) => b.s - a.s).slice(0, n || 25);
 }
@@ -2208,7 +2236,7 @@ function gainLP(G, n, why){ G.lp = (G.lp || 0) + n; G.lpLog = G.lpLog || []; G.l
 function seasonLP(G){
   const t = userTeam(G), row = t.hist[t.hist.length - 1] || {};
   if (G.mode === "college") { if (row.cc) gainLP(G, 6, "a conference title"); if (/^Won .*Bowl/.test(row.post || "")) gainLP(G, 3, "a bowl win"); if (G.cfp && G.cfp.seeds.includes(t.id)) gainLP(G, 5, "making the playoff"); if (row.post === "National Champions") gainLP(G, 25, "the national championship"); }
-  else { if (row.post) gainLP(G, 4, "making the playoffs"); if (row.post === "Won Pocket Bowl") gainLP(G, 25, "winning the Pocket Bowl"); }
+  else { if (row.post) gainLP(G, 4, "making the playoffs"); if (row.post === "Won Fance Bowl") gainLP(G, 25, "winning the Fance Bowl"); }
   G.riv.forEach(r => { if ((r.a === t.id || r.b === t.id) && r.last[0] && r.last[0][0] === G.year && r.holder === t.id) gainLP(G, 2, "winning the " + r.name); });
 }
 const SHOP = [
@@ -2544,7 +2572,9 @@ function fixRookieDeals(G){
 // schools sat in the 90s and mid-table power-conference schools in the 40s. Pull every program the user
 // doesn't coach halfway back to its historical level; the new drift rule does the rest.
 function fixPrestige(G){ if (G.prFix) return; G.prFix = 1; G.col.forEach(t => { const b = basePrestige(t); if (!isUser(G, t.id) && Math.abs(t.prestige - b) > 8) t.prestige = round((b + (t.prestige - b) * .5) * 10) / 10; }); }
-function migrate(G){ try { realProTeams(G); } catch (e) { console.error("[pocketgm] real-pro-teams rename failed", e); } if (!G.rules) G.rules = Object.assign({}, RULES_DEFAULT); if (G.pendingRules === undefined) G.pendingRules = null; if (G.ruleVotes === undefined) G.ruleVotes = null; if (G.ruleVote === undefined) G.ruleVote = null; if (!G.voteHistory) G.voteHistory = []; G.perks = G.perks || {}; if (G.ivLeft == null) G.ivLeft = 12; G.scouted = G.scouted || {}; G.pickOwn = G.pickOwn || {}; G.dc = G.dc || {}; G.pending = G.pending || []; G.events = G.events || []; G._pbp = {}; G.fac = G.fac || {}; if (G.fans == null) G.fans = 55; G.nego = G.nego || {}; if (G.coach && G.coach.sec == null) G.coach.sec = 62; try { fixRookieDeals(G); } catch (e) {} try { fixPrestige(G); } catch (e) {} try { rerateProLeague(G); } catch (e) {} try { backfillVotes(G); redoRookies(G); ensureStaff(G); if (G.awards && G.awards.pro) allStarGame(G); if (G.mode === "college" && G.phase === "off" && !G.nil) nilReset(G); } catch (e) {} return G; }
+function migrate(G){ try { realProTeams(G); } catch (e) { console.error("[pocketgm] real-pro-teams rename failed", e); }
+  try { fanceBowl(G); } catch (e) { console.error("[pocketgm] Fance Bowl rename failed", e); }
+  if (!G.rules) G.rules = Object.assign({}, RULES_DEFAULT); if (G.pendingRules === undefined) G.pendingRules = null; if (G.ruleVotes === undefined) G.ruleVotes = null; if (G.ruleVote === undefined) G.ruleVote = null; if (!G.voteHistory) G.voteHistory = []; G.perks = G.perks || {}; if (G.ivLeft == null) G.ivLeft = 12; G.scouted = G.scouted || {}; G.pickOwn = G.pickOwn || {}; G.dc = G.dc || {}; G.pending = G.pending || []; G.events = G.events || []; G._pbp = {}; G.fac = G.fac || {}; if (G.fans == null) G.fans = 55; G.nego = G.nego || {}; if (G.coach && G.coach.sec == null) G.coach.sec = 62; try { fixRookieDeals(G); } catch (e) {} try { fixPrestige(G); } catch (e) {} try { rerateProLeague(G); } catch (e) {} try { backfillVotes(G); redoRookies(G); ensureStaff(G); if (G.awards && G.awards.pro) allStarGame(G); if (G.mode === "college" && G.phase === "off" && !G.nil) nilReset(G); } catch (e) {} return G; }
 
 /* ===== 08-ui-base.js ===== */
 
@@ -2776,7 +2806,7 @@ function StatTable({ p, lvl, def, live }){
 // "3× First-team All-SEC" style chips from the raw award list.
 function awardChips(p){
   const m = new Map(); p.aw.forEach(([y, a]) => { const k = a.replace(/ \(\d\w\w\)$/, ""); const e = m.get(k) || { n: 0, ys: [] }; e.n++; if (!e.ys.includes(y)) e.ys.push(y); m.set(k, e); });
-  const w = a => a === "Heisman Trophy" ? 100 : a === "Most Valuable Player" ? 99 : /Pocket Bowl MVP/.test(a) ? 90 : /Unanimous/.test(a) ? 85 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 80 : /All-Pro/.test(a) ? 78 : /(Award|Trophy|Golden Arm)/.test(a) && !/finalist|Joe Moore/.test(a) ? 70 : /of the Year/.test(a) ? 65 : /Heisman Trophy finalist/.test(a) ? 60 : /Pro Bowl/.test(a) ? 55 : /MVP/.test(a) ? 50 : /^First-team All-/.test(a) ? 45 : /Second-team/.test(a) ? 35 : /Freshman/.test(a) ? 30 : /captain/i.test(a) ? 20 : /Week/.test(a) ? 5 : 25;
+  const w = a => a === "Heisman Trophy" ? 100 : a === "Most Valuable Player" ? 99 : /Fance Bowl MVP/.test(a) ? 90 : /Unanimous/.test(a) ? 85 : /All-American$/.test(a) && !/Second|Freshman/.test(a) ? 80 : /All-Pro/.test(a) ? 78 : /(Award|Trophy|Golden Arm)/.test(a) && !/finalist|Joe Moore/.test(a) ? 70 : /of the Year/.test(a) ? 65 : /Heisman Trophy finalist/.test(a) ? 60 : /Pro Bowl/.test(a) ? 55 : /MVP/.test(a) ? 50 : /^First-team All-/.test(a) ? 45 : /Second-team/.test(a) ? 35 : /Freshman/.test(a) ? 30 : /captain/i.test(a) ? 20 : /Week/.test(a) ? 5 : 25;
   return [...m.entries()].map(([a, e]) => ({ a, n: e.n, ys: e.ys, w: w(a) })).sort((x, y) => y.w - x.w);
 }
 
@@ -2801,7 +2831,7 @@ function Modal({ children, onClose, wide, accent }){
 /* ----------------------------- player page ----------------------------- */
 // A championship ring in the winning team's colour: gold band, team-colour stone, the year underneath.
 function ChampRing({ G, r }){
-  const t = T(G, r.tid) || {}, c = t.c1 || "#64748b", pro = r.lvl === "P", what = pro ? "Pocket Bowl champion" : "National champion";
+  const t = T(G, r.tid) || {}, c = t.c1 || "#64748b", pro = r.lvl === "P", what = pro ? "Fance Bowl champion" : "National champion";
   return (<div className="flex flex-col items-center pop" title={`${r.y} ${what} — ${t.pro ? t.city + " " + t.nick : t.name || ""}`}>
     <svg width="34" height="34" viewBox="0 0 34 34" role="img" aria-label={`${r.y} ${what} ring`}>
       <ellipse cx="17" cy="21" rx="10.5" ry="9.5" fill="none" stroke={pro ? "#f5c84b" : "#d9dee6"} strokeWidth="3.6" />
@@ -2810,7 +2840,7 @@ function ChampRing({ G, r }){
       <path d="M12.5 5.5 L17 10.5 L21.5 5.5 M9.5 10.5 H24.5 M17 10.5 V16.5" stroke="#fff" strokeOpacity=".55" strokeWidth=".8" fill="none" />
     </svg>
     <div className="text-[10px] font-bold leading-none mt-0.5" style={{ color: pro ? "#fcd34d" : "#e2e8f0" }}>{r.y}</div>
-    <div className="text-[8px] uppercase tracking-wider text-slate-400 leading-tight">{pro ? "Pocket Bowl" : "Natl title"}</div>
+    <div className="text-[8px] uppercase tracking-wider text-slate-400 leading-tight">{pro ? "Fance Bowl" : "Natl title"}</div>
   </div>);
 }
 function PlayerPage({ pid, onClose }){
@@ -2969,7 +2999,7 @@ function TeamPage({ tid, onClose }){
             <div className="overflow-x-auto"><table className="st tnum"><thead><tr><th className="l">Year</th><th>W</th><th>L</th>{!t.pro && <th>Conf</th>}{!t.pro && <th>Final rank</th>}<th>PF</th><th>PA</th><th className="l">Postseason</th><th className="l">Coach</th></tr></thead>
               <tbody>{t.hist.slice().reverse().map(h => <tr key={h.y}><td className="l font-semibold">{h.y}</td><td>{h.w}</td><td>{h.l}</td>{!t.pro && <td>{h.cw}–{h.cl}{h.cc ? " 🏆" : ""}</td>}{!t.pro && <td>{h.rk || "—"}</td>}<td>{h.pf}</td><td>{h.pa}</td><td className={cx("l", /Champions|Won Pocket/.test(h.post) ? "text-amber-300 font-bold" : "text-slate-300")}>{h.post || "—"}</td><td className="l text-slate-400">{h.coach}</td></tr>)}</tbody></table></div></div> : <Empty>History builds once a season is complete.</Empty>)}
           {tab === "Trophy case" && <div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">{(t.pro ? [["Pocket Bowls", t.titles, "🏆"], ["All-time record", t.allW + "–" + t.allL, "📒"]] : [["National titles", t.titles, "🏆"], ["Conference titles", t.confTitles, "🥇"], ["Heisman winners", t.heismans, "🗿"], ["All-Americans", t.allAm, "⭐"], ["Bowl record", t.bowlW + "–" + t.bowlL, "🏟️"], ["Draft picks", t.picks, "📝"], ["All-time record", t.allW + "–" + t.allL, "📒"]]).map(([l, v, e]) => <div key={l} className="card p-3 text-center"><div className="text-2xl">{e}</div><div className="disp text-2xl mt-1">{v}</div><div className="text-[10px] text-slate-400">{l}</div></div>)}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">{(t.pro ? [["Fance Bowls", t.titles, "🏆"], ["All-time record", t.allW + "–" + t.allL, "📒"]] : [["National titles", t.titles, "🏆"], ["Conference titles", t.confTitles, "🥇"], ["Heisman winners", t.heismans, "🗿"], ["All-Americans", t.allAm, "⭐"], ["Bowl record", t.bowlW + "–" + t.bowlL, "🏟️"], ["Draft picks", t.picks, "📝"], ["All-time record", t.allW + "–" + t.allL, "📒"]]).map(([l, v, e]) => <div key={l} className="card p-3 text-center"><div className="text-2xl">{e}</div><div className="disp text-2xl mt-1">{v}</div><div className="text-[10px] text-slate-400">{l}</div></div>)}</div>
             {rivs.length > 0 && <Card title="Rivalry trophies">{rivs.map(r => { const o = T(G, r.a === t.id ? r.b : r.a), mine = r.a === t.id ? r.aw : r.bw, theirs = r.a === t.id ? r.bw : r.aw; return <div key={r.i} className="flex items-center gap-3 py-1.5 text-sm border-b border-white/5 last:border-0"><span className="text-lg">{r.holder === t.id ? "🏆" : "▫️"}</span><div className="flex-1 min-w-0"><div className="font-semibold truncate">{r.trophy}</div><div className="text-[11px] text-slate-400">{r.name} vs <TeamLink t={o} /></div></div><div className="tnum text-xs text-slate-300">{mine}–{theirs}</div></div>; })}</Card>}
             <RingCard t={t} />
             {legends.length > 0 && <Card title="Program legends" className="mt-3">{legends.map(p => <div key={p.id} className="flex items-center gap-2 py-1 text-sm"><span className="text-[10px] text-slate-500 w-7">{p.pos}</span><PLink p={p} /><span className="text-[11px] text-amber-200/80 truncate">{awardChips(p).filter(c => c.w >= 60).slice(0, 3).map(c => (c.n > 1 ? c.n + "× " : "") + c.a).join(" · ")}</span></div>)}</Card>}
@@ -3274,7 +3304,7 @@ function ProTab(){
       {tab === "Standings" && <div className="grid md:grid-cols-2 gap-3">{PRO_CONFS.map(c => <div key={c} className="space-y-2"><div className="disp text-lg">{c}</div>{PRO_DIVS.map(d => <Card key={d} title={d} pad={false}><table className="st tnum"><thead><tr><th className="l">Team</th><th>W</th><th>L</th><th>Div</th><th>PF</th><th>PA</th><th>Strk</th></tr></thead><tbody>{proStandings(G, c, d).map(t => <tr key={t.id} className={t.id === G.uid ? "bg-white/5" : ""}><td className="l"><span className="inline-flex items-center gap-2"><Badge t={t} size={15} /><TeamLink t={t} full />{pp && pp.seeds[c].includes(t.id) && <span className="text-[9px] text-emerald-400">({pp.seeds[c].indexOf(t.id) + 1})</span>}</span></td><td className="font-semibold">{t.w}</td><td>{t.l}</td><td>{t.dw}–{t.dl}</td><td>{t.pf}</td><td>{t.pa}</td><td className={t.streak > 0 ? "text-emerald-400" : "text-rose-400"}>{t.streak ? (t.streak > 0 ? "W" : "L") + Math.abs(t.streak) : "—"}</td></tr>)}</tbody></table></Card>)}</div>)}</div>}
       {tab === "Scores" && <Scores games={G.ps} maxWeek={Math.max(...G.ps.map(g => g.w))} />}
       {tab === "Leaders" && <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{LEADER_CATS.map(([l, k]) => <Leaderboard key={k} title={l} pool={pool} k={k} />)}</div>}
-      {tab === "Playoffs" && (pp ? <Card title={"Road to Pocket Bowl " + ROMAN(G.year - 1965)} right={pp.champ != null ? "Champion: " + tname(T(G, pp.champ)) : ""}><BracketTree champ={pp.champ} champLabel={"Pocket Bowl " + ROMAN(G.year - 1965)} seedOf={id => { const t = T(G, id); return pp.seeds[t.conf].indexOf(id) + 1; }} rounds={[["Wild card", pp.rounds[0] || []], ["Divisional", pp.rounds[1] || []], ["Conference", pp.rounds[2] || []], ["Pocket Bowl", pp.rounds[3] || []]]} /></Card>
+      {tab === "Playoffs" && (pp ? <Card title={"Road to Fance Bowl " + ROMAN(G.year - 1965)} right={pp.champ != null ? "Champion: " + tname(T(G, pp.champ)) : ""}><BracketTree champ={pp.champ} champLabel={"Fance Bowl " + ROMAN(G.year - 1965)} seedOf={id => { const t = T(G, id); return pp.seeds[t.conf].indexOf(id) + 1; }} rounds={[["Wild card", pp.rounds[0] || []], ["Divisional", pp.rounds[1] || []], ["Conference", pp.rounds[2] || []], ["Fance Bowl", pp.rounds[3] || []]]} /></Card>
         : <Card title="Playoff picture" right="Seven teams per conference"><div className="grid sm:grid-cols-2 gap-4">{PRO_CONFS.map(c => { const win = PRO_DIVS.map(d => proStandings(G, c, d)[0]).sort(proSort), rest = proStandings(G, c).filter(t => !win.includes(t)); return <div key={c}><div className="disp mb-1">{c}</div>{[...win, ...rest.slice(0, 5)].map((t, i) => <div key={t.id} className={cx("flex items-center gap-2 text-sm py-1", i === 6 ? "border-b-2 border-dashed border-rose-400/40" : "border-b border-white/5")}><span className="w-4 text-slate-500 text-xs">{i + 1}</span><Badge t={t} size={15} /><TeamLink t={t} full /><span className="text-slate-500 text-xs">{t.w}–{t.l}</span>{i < 4 && <span className="text-[9px] bg-white/10 px-1 rounded">DIV</span>}</div>)}</div>; })}</div></Card>)}
       {tab === "Awards" && (A ? <div className="space-y-3"><div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">{A.list.map((x, i) => { const t = T(G, x.tid) || { c1: "#334155", abbr: "" }; return <div key={i} className="card p-3 relative overflow-hidden pop" style={{ animationDelay: i * 30 + "ms" }}><div className="absolute inset-y-0 left-0 w-1" style={{ background: t.c1 }} /><div className="text-[10px] uppercase tracking-widest text-amber-300/90">{x.a}</div><div className="font-bold mt-0.5"><PLink pid={x.pid} name={x.n} /></div><div className="text-[11px] text-slate-400 truncate">{x.pos} · {t.abbr} · {x.line}</div></div>; })}<div className="card p-3"><div className="text-[10px] uppercase tracking-widest text-amber-300/90">Coach of the Year</div><div className="font-bold mt-0.5">{A.coy.name}</div><div className="text-[11px] text-slate-400">{tname(T(G, A.coy.tid))} · {A.coy.rec}</div></div></div>
         <AwardVoting A={A} voters={50} />
@@ -3291,8 +3321,8 @@ function ProTab(){
    UI — the bigger visualizations: career arc, poll and Heisman races, bracket
    tree, program timeline, recruiting map, draft night, cap charts, trades
    ========================================================================= */
-const MAJOR_AW = /Heisman Trophy$|Most Valuable|All-American|All-Pro|Pocket Bowl MVP|of the Year|Award$|Trophy$/;
-const TOP_AW = /Heisman Trophy$|Most Valuable|Pocket Bowl MVP/;
+const MAJOR_AW = /Heisman Trophy$|Most Valuable|All-American|All-Pro|Fance Bowl MVP|of the Year|Award$|Trophy$/;
+const TOP_AW = /Heisman Trophy$|Most Valuable|Fance Bowl MVP/;
 
 /* ----------------------------- player: career arc + radar vs. his position ----------------------------- */
 function CareerArc({ p, color }){
@@ -3399,10 +3429,10 @@ function BracketTree({ rounds, seedOf, champ, champLabel }){
 function Timeline({ rows, pro, colorOf, max }){
   const G = useUI().G; if (!rows || !rows.length) return null;
   const BW = 30, BH = 96, top = max || (pro ? 17 : 15), hasPr = rows.some(r => r.pr), Yp = v => 22 + (1 - clamp((v - 40) / 59, 0, 1)) * BH;
-  const icon = r => /National Champions|Won Pocket Bowl/.test(r.post || "") ? "🏆" : r.cc ? "🥇" : /^Won .*Bowl/.test(r.post || "") ? "🏟️" : /runner-up|Lost Pocket Bowl/.test(r.post || "") ? "🥈" : pro && r.post ? "✚" : "";
+  const icon = r => /National Champions|Won Fance Bowl/.test(r.post || "") ? "🏆" : r.cc ? "🥇" : /^Won .*Bowl/.test(r.post || "") ? "🏟️" : /runner-up|Lost Fance Bowl/.test(r.post || "") ? "🥈" : pro && r.post ? "✚" : "";
   return (<div>
     <div className="overflow-x-auto"><div className="relative" style={{ width: Math.max(rows.length * BW + 8, 120), height: BH + 62 }}>
-      {rows.map((r, i) => { const c = colorOf ? colorOf(r) : "var(--acc)", champ = /National Champions|Won Pocket Bowl/.test(r.post || ""), bh = Math.max(3, r.w / top * BH); return (
+      {rows.map((r, i) => { const c = colorOf ? colorOf(r) : "var(--acc)", champ = /National Champions|Won Fance Bowl/.test(r.post || ""), bh = Math.max(3, r.w / top * BH); return (
         <div key={i} className="absolute text-center" style={{ left: 4 + i * BW, width: BW - 4, top: 0, height: BH + 62 }} title={`${r.y}: ${r.w}–${r.l}${r.post ? " · " + r.post : ""}${r.cc ? " · conference champions" : ""}`}>
           <div className="absolute left-0 right-0 text-[11px] leading-none" style={{ top: 22 + BH - bh - 16 }}>{icon(r)}</div>
           <div className="absolute left-0 right-0 rounded-t growY" style={{ top: 22 + BH - bh, height: bh, background: champ ? "linear-gradient(#fde047,#ca8a04)" : c, opacity: champ ? 1 : .85, animationDelay: i * 25 + "ms" }}>{r.rk ? <div className="text-[7.5px] font-black pt-0.5" style={{ color: champ ? "#111" : "#fff", textShadow: champ ? "none" : "0 1px 1px rgba(0,0,0,.7)" }}>#{r.rk}</div> : null}</div>
@@ -3604,7 +3634,7 @@ function StoriesTab(){
         <div className="space-y-3 text-sm">
           <div className="flex items-center justify-between gap-2"><span>National champion <LPChip n={15} /></span><Sel disabled={!predOpen} value={pr.champ} onChange={v => ui.act(() => { pr.champ = v; })}><option value="">—</option>{(G.preTop || []).map((id, i) => <option key={id} value={id}>{i + 1}. {T(G, id).name}</option>)}</Sel></div>
           <div className="flex items-center justify-between gap-2"><span>Heisman winner <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.heis} onChange={v => ui.act(() => { pr.heis = v; })}><option value="">—</option>{(G.heisCands || []).map(id => G.players[id]).filter(Boolean).map(p => <option key={p.id} value={p.id}>{pname(p)} · {p.pos} · {T(G, p.tid).abbr}</option>)}</Sel></div>
-          <div className="flex items-center justify-between gap-2"><span>Pocket Bowl champion <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.proChamp} onChange={v => ui.act(() => { pr.proChamp = v; })}><option value="">—</option>{G.pro.map(t => <option key={t.id} value={t.id}>{tname(t)}</option>)}</Sel></div>
+          <div className="flex items-center justify-between gap-2"><span>Fance Bowl champion <LPChip n={10} /></span><Sel disabled={!predOpen} value={pr.proChamp} onChange={v => ui.act(() => { pr.proChamp = v; })}><option value="">—</option>{G.pro.map(t => <option key={t.id} value={t.id}>{tname(t)}</option>)}</Sel></div>
         </div>
         {pr.result && pr.result.length > 0 && <div className="mt-3 text-xs text-emerald-300">Paid out: {pr.result.join(" · ")}</div>}
       </Card>
@@ -3685,7 +3715,7 @@ function SeasonReview(){
   const earned = (G.lpLog || []).filter(r => r[0] === G.year), tot = sum(earned, r => r[2]);
   return <Card title={G.year + " season review"}>
     <div className="flex items-center gap-4 flex-wrap"><Helmet t={t} size={64} /><div><div className="disp text-3xl">{row.w}–{row.l}{!t.pro && row.rk ? <span className="text-base text-slate-400 ml-2">final rank No. {row.rk}</span> : null}</div><div className="text-sm text-slate-300">{row.post || (t.pro ? "Missed the playoffs" : "No bowl game")}{row.cc ? " · Conference champions" : ""}</div></div>
-      <div className="ml-auto text-right text-xs text-slate-400">{row.y && <div className="mb-1"><SeasonCardBtn row={row} tid={t.id} /></div>}{h.natChamp != null && <div>National champion: <TeamLink t={T(G, h.natChamp)} /></div>}{h.heis && h.heis[0] && <div>Heisman: <PLink pid={h.heis[0].pid} name={h.heis[0].n} /></div>}{h.proChamp != null && <div>Pocket Bowl: <TeamLink t={T(G, h.proChamp)} full /></div>}</div></div>
+      <div className="ml-auto text-right text-xs text-slate-400">{row.y && <div className="mb-1"><SeasonCardBtn row={row} tid={t.id} /></div>}{h.natChamp != null && <div>National champion: <TeamLink t={T(G, h.natChamp)} /></div>}{h.heis && h.heis[0] && <div>Heisman: <PLink pid={h.heis[0].pid} name={h.heis[0].n} /></div>}{h.proChamp != null && <div>Fance Bowl: <TeamLink t={T(G, h.proChamp)} full /></div>}</div></div>
     {honors.length > 0 && <div className="mt-3"><div className="text-[10px] uppercase tracking-widest text-slate-500 mb-1">Your players' honors</div><div className="flex flex-wrap gap-1.5">{honors.map(([p, a], i) => <span key={i} className="px-2 py-1 rounded-full bg-amber-400/10 text-amber-200 text-[11px]"><PLink p={p} /> · {a}</span>)}</div></div>}
     {earned.length > 0 && <div className="mt-3 text-xs text-slate-400">Legacy Points this year: <b className="text-amber-300">+{tot}</b> — {earned.slice(0, 6).map(r => r[3]).join(", ")}{earned.length > 6 ? "…" : ""}</div>}
   </Card>;
@@ -3726,14 +3756,14 @@ function SeasonCard({ h }){
       <div className="flex-1 grid sm:grid-cols-3 gap-2 text-xs">
         <div><div className="text-[9px] uppercase tracking-widest text-slate-400">National champion</div>{nc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={nc} size={22} /><TeamLink t={nc} />{h.natScore && <span className="text-slate-400 font-normal tnum">{h.natScore[0]}–{h.natScore[1]}</span>}</div> : "—"}</div>
         <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Heisman</div>{hw ? <div className="text-sm"><PLink pid={hw.pid} name={hw.n} /> <span className="text-slate-400">{hw.pos}, {(T(G, hw.tid) || {}).abbr}</span></div> : "—"}</div>
-        <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Pocket Bowl</div>{pc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={pc} size={22} /><TeamLink t={pc} full />{h.proScore && <span className="text-slate-400 font-normal tnum">{h.proScore[0]}–{h.proScore[1]}</span>}</div> : "—"}</div>
+        <div><div className="text-[9px] uppercase tracking-widest text-slate-400">Fance Bowl</div>{pc ? <div className="flex items-center gap-1.5 font-bold text-sm"><Helmet t={pc} size={22} /><TeamLink t={pc} full />{h.proScore && <span className="text-slate-400 font-normal tnum">{h.proScore[0]}–{h.proScore[1]}</span>}</div> : "—"}</div>
       </div><span className="text-slate-500">{open ? "▾" : "▸"}</span>
     </div>
     {open && <div className="p-3 border-t border-[#1f2a44] grid md:grid-cols-3 gap-4 text-xs fade-in">
       <div><div className="disp text-sm mb-1">Final Top 25</div>{(h.top25 || []).map((r, i) => <div key={r[0]} className="flex gap-2 py-0.5"><span className="w-5 text-slate-500 tnum">{i + 1}</span><TeamLink t={T(G, r[0])} className="flex-1" /><span className="tnum text-slate-400">{r[1]}–{r[2]}</span></div>)}</div>
       <div><div className="disp text-sm mb-1">Conference champions</div>{Object.keys(h.confChamps || {}).map(cid => <div key={cid} className="flex gap-2 py-0.5"><span className="w-20 text-slate-500">{G.confs[cid].name}</span><TeamLink t={T(G, h.confChamps[cid])} /></div>)}
         <div className="disp text-sm mb-1 mt-3">National awards</div>{(h.colAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}</div>
-      <div><div className="disp text-sm mb-1">Pro honors</div>{(h.proAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}{h.pbMvp && <div className="py-0.5"><span className="text-slate-500">Pocket Bowl MVP: </span><PLink pid={h.pbMvp[0]} name={h.pbMvp[1]} /></div>}
+      <div><div className="disp text-sm mb-1">Pro honors</div>{(h.proAwards || []).map((a, i) => <div key={i} className="py-0.5"><span className="text-slate-500">{a.a}: </span><PLink pid={a.pid} name={a.n} /></div>)}{h.pbMvp && <div className="py-0.5"><span className="text-slate-500">Fance Bowl MVP: </span><PLink pid={h.pbMvp[0]} name={h.pbMvp[1]} /></div>}
         {h.draft && <div><div className="disp text-sm mb-1 mt-3">Draft · top 10</div>{h.draft.slice(0, 10).map(r => <div key={r[0]} className="flex gap-2 py-0.5"><span className="w-5 text-slate-500 tnum">{r[0]}</span><span className="w-9 text-slate-400">{(T(G, r[1]) || {}).abbr}</span><PLink pid={r[2]} name={r[3]} /><span className="text-slate-500">{r[4]}</span></div>)}</div>}
         {h.bowls && <div><div className="disp text-sm mb-1 mt-3">Bowls</div><div style={{ maxHeight: 150 }} className="overflow-y-auto">{h.bowls.map((b, i) => { const w = b[2] > b[4] ? [b[1], b[2], b[3], b[4]] : [b[3], b[4], b[1], b[2]]; return <div key={i} className="py-0.5 truncate"><span className="text-slate-500">{b[0]}: </span>{(T(G, w[0]) || {}).abbr} {w[1]}, {(T(G, w[2]) || {}).abbr} {w[3]}</div>; })}</div></div>}</div>
     </div>}
@@ -3744,7 +3774,7 @@ function RecordBook({ title, rec }){
 }
 function HistoryTab(){
   const ui = useUI(), G = ui.G, [tab, setTab] = useState("Seasons"), c = G.coach, hofs = ids => ids.map(id => G.players[id]).filter(Boolean);
-  const titles = c.hist.filter(r => r.note === "National Champions" || r.note === "Won Pocket Bowl").length;
+  const titles = c.hist.filter(r => r.note === "National Champions" || r.note === "Won Fance Bowl").length;
   return (<div>
     <SubTabs tabs={["Seasons", "Record book", "Halls of Fame", "Greatest teams", "Draft classes", "Program legends", "All-star games", "What if?", "Your career"]} value={tab} onChange={setTab} />
     {tab === "Greatest teams" && <GreatestTeams />}
@@ -4149,7 +4179,7 @@ function drawSeasonCard(cv, G, t, row, honors){
   x.fillStyle = "#fff"; x.font = F(124); const nm = (t.pro ? t.city : t.name).toUpperCase(); let fs = 124; while (x.measureText(nm).width > W - 140 && fs > 60) { fs -= 6; x.font = F(fs); } x.fillText(nm, 70, 240);
   x.fillStyle = ink; x.font = F(84); x.fillText(t.nick.toUpperCase(), 70, 330);
   x.fillStyle = "#fff"; x.font = F(330, 900); x.fillText(`${row.w}–${row.l}`, 60, 660);
-  const champ = /National Champions|Won Pocket Bowl/.test(row.post || ""), finish = [row.post, row.cc ? "Conference champions" : "", row.rk ? "Final rank No. " + row.rk : ""].filter(Boolean);
+  const champ = /National Champions|Won Fance Bowl/.test(row.post || ""), finish = [row.post, row.cc ? "Conference champions" : "", row.rk ? "Final rank No. " + row.rk : ""].filter(Boolean);
   x.font = F(54, 800); x.fillStyle = champ ? "#facc15" : "#e2e8f0"; x.fillText((champ ? "🏆 " : "") + (finish[0] || (t.pro ? "Missed the playoffs" : "No bowl game")).toUpperCase(), 70, 760);
   x.font = F(38, 600, false); x.fillStyle = "rgba(255,255,255,.8)"; x.fillText(finish.slice(1).join("  ·  "), 70, 815);
   x.fillText(`${row.pf} points scored  ·  ${row.pa} allowed${row.cw != null ? `  ·  ${row.cw}–${row.cl} in conference` : ""}`, 70, 870);
@@ -4506,7 +4536,7 @@ const STUBS = (() => {
   PRO_DEFS.forEach((row, di) => row.split(";").forEach(s => { const [city, nick, abbr, c1, c2] = s.split("|"); pro.push({ id: pro.length, pro: true, city, nick, abbr, name: city, conf: PRO_CONFS[di >> 2], div: PRO_DIVS[di % 4], c1, c2 }); }));
   return { col, pro };
 })();
-const WEEK_NAMES = { 15: "Championship Saturday", 16: "Playoff · First round", 17: "Playoff · Quarterfinals", 18: "Playoff · Semifinals", 19: "National Championship", 20: "Pro conference title games", 21: "The Pocket Bowl" };
+const WEEK_NAMES = { 15: "Championship Saturday", 16: "Playoff · First round", 17: "Playoff · Quarterfinals", 18: "Playoff · Semifinals", 19: "National Championship", 20: "Pro conference title games", 21: "The Fance Bowl" };
 const weekName = w => WEEK_NAMES[w] || "Week " + w;
 
 // A broken screen shouldn't take the whole career down: show the error and keep the tabs working.
@@ -4537,7 +4567,7 @@ function MainMenu({ onNew, onLoad }){
             </div>))}
         </div>
         <div className="mt-8 grid grid-cols-3 gap-2 w-full max-w-md text-center text-[11px] text-slate-300 rise" style={{ animationDelay: "320ms" }}>
-          {[["🏆", "Heisman night, 20+ national awards, All-Americans"], ["📖", "A reference page for every player, college and pro"], ["🎟️", "12-team playoff, 30+ bowls, the Pocket Bowl"]].map(([i, t]) => <div key={t} className="rounded-xl p-2.5" style={{ background: "rgba(10,16,30,.6)", border: "1px solid rgba(255,255,255,.08)" }}><div className="text-xl">{i}</div>{t}</div>)}
+          {[["🏆", "Heisman night, 20+ national awards, All-Americans"], ["📖", "A reference page for every player, college and pro"], ["🎟️", "12-team playoff, 30+ bowls, the Fance Bowl"]].map(([i, t]) => <div key={t} className="rounded-xl p-2.5" style={{ background: "rgba(10,16,30,.6)", border: "1px solid rgba(255,255,255,.08)" }}><div className="text-xl">{i}</div>{t}</div>)}
         </div>
       </div>
     </div>

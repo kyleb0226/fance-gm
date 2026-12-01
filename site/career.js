@@ -66,10 +66,14 @@ decompressFromUTF16:function(compressed){if(compressed==null)return"";if(compres
   // championships; `other` are lesser trophies (conference titles, cups).
   const READ = {
     football(G) {
-      const h = (G.coach && G.coach.hist) || [], big = r => /National Champions|Won Pocket Bowl/.test(r.note || "");
+      // The pro title game was the Pocket Bowl until Dec 2026. This panel reads saves without the
+      // game's own upgrade step, so a save not opened since then still says "Pocket Bowl".
+      const proTitle = /Won (Fance|Pocket) Bowl/;
+      const h = (G.coach && G.coach.hist) || [];
+      const big = r => /National Champions/.test(r.note || "") || proTitle.test(r.note || "");
       return { seasons: h.length, titles: h.filter(big).length, other: h.filter(r => r.cc).length, otherName: "conference titles",
         w: h.reduce((a, r) => a + (r.w || 0), 0), l: h.reduce((a, r) => a + (r.l || 0), 0),
-        list: h.filter(big).map(r => ({ y: r.y, what: /Pocket Bowl/.test(r.note) ? "Pocket Bowl" : "National title" })) };
+        list: h.filter(big).map(r => ({ y: r.y, what: proTitle.test(r.note) ? "Fance Bowl" : "National title" })) };
     },
     soccer(G) {
       const c = G.career || {}, ss = c.seasons || [], mine = (G.champions || []).filter(x => x.id === G.userTeamId);

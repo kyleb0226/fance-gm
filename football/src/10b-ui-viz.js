@@ -3,8 +3,8 @@
    UI — the bigger visualizations: career arc, poll and Heisman races, bracket
    tree, program timeline, recruiting map, draft night, cap charts, trades
    ========================================================================= */
-const MAJOR_AW = /Heisman Trophy$|Most Valuable|All-American|All-Pro|Pocket Bowl MVP|of the Year|Award$|Trophy$/;
-const TOP_AW = /Heisman Trophy$|Most Valuable|Pocket Bowl MVP/;
+const MAJOR_AW = /Heisman Trophy$|Most Valuable|All-American|All-Pro|Fance Bowl MVP|of the Year|Award$|Trophy$/;
+const TOP_AW = /Heisman Trophy$|Most Valuable|Fance Bowl MVP/;
 
 /* ----------------------------- player: career arc + radar vs. his position ----------------------------- */
 function CareerArc({ p, color }){
@@ -111,10 +111,10 @@ function BracketTree({ rounds, seedOf, champ, champLabel }){
 function Timeline({ rows, pro, colorOf, max }){
   const G = useUI().G; if (!rows || !rows.length) return null;
   const BW = 30, BH = 96, top = max || (pro ? 17 : 15), hasPr = rows.some(r => r.pr), Yp = v => 22 + (1 - clamp((v - 40) / 59, 0, 1)) * BH;
-  const icon = r => /National Champions|Won Pocket Bowl/.test(r.post || "") ? "🏆" : r.cc ? "🥇" : /^Won .*Bowl/.test(r.post || "") ? "🏟️" : /runner-up|Lost Pocket Bowl/.test(r.post || "") ? "🥈" : pro && r.post ? "✚" : "";
+  const icon = r => /National Champions|Won Fance Bowl/.test(r.post || "") ? "🏆" : r.cc ? "🥇" : /^Won .*Bowl/.test(r.post || "") ? "🏟️" : /runner-up|Lost Fance Bowl/.test(r.post || "") ? "🥈" : pro && r.post ? "✚" : "";
   return (<div>
     <div className="overflow-x-auto"><div className="relative" style={{ width: Math.max(rows.length * BW + 8, 120), height: BH + 62 }}>
-      {rows.map((r, i) => { const c = colorOf ? colorOf(r) : "var(--acc)", champ = /National Champions|Won Pocket Bowl/.test(r.post || ""), bh = Math.max(3, r.w / top * BH); return (
+      {rows.map((r, i) => { const c = colorOf ? colorOf(r) : "var(--acc)", champ = /National Champions|Won Fance Bowl/.test(r.post || ""), bh = Math.max(3, r.w / top * BH); return (
         <div key={i} className="absolute text-center" style={{ left: 4 + i * BW, width: BW - 4, top: 0, height: BH + 62 }} title={`${r.y}: ${r.w}–${r.l}${r.post ? " · " + r.post : ""}${r.cc ? " · conference champions" : ""}`}>
           <div className="absolute left-0 right-0 text-[11px] leading-none" style={{ top: 22 + BH - bh - 16 }}>{icon(r)}</div>
           <div className="absolute left-0 right-0 rounded-t growY" style={{ top: 22 + BH - bh, height: bh, background: champ ? "linear-gradient(#fde047,#ca8a04)" : c, opacity: champ ? 1 : .85, animationDelay: i * 25 + "ms" }}>{r.rk ? <div className="text-[7.5px] font-black pt-0.5" style={{ color: champ ? "#111" : "#fff", textShadow: champ ? "none" : "0 1px 1px rgba(0,0,0,.7)" }}>#{r.rk}</div> : null}</div>

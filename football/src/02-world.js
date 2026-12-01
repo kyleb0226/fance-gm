@@ -137,6 +137,33 @@ function realProTeams(G){
   for (const k of Object.keys(G)) { if (k !== "pro") { const x = G[k]; if (x && typeof x === "object") walk(x); } }
   G.proV = PRO_V;
 }
+
+// ===== FANCE BOWL RENAME (Dec 2026) =====
+// The pro title game was the "Pocket Bowl" until the app became Fance GM. Saves keep that name as
+// text (season rows "Won Pocket Bowl", awards "Pocket Bowl MVP", news, game labels), and title
+// checks across the game match "Won Fance Bowl", so every stored string is rewritten once.
+// Guarded by G.bowlV; newGame stamps it so a new career never walks the whole save.
+const BOWL_V = 1;
+
+// Rewrites every "Pocket Bowl" string in the save to "Fance Bowl". Returns nothing.
+function fanceBowl(G){
+  if (!G || G.bowlV === BOWL_V) return;
+  const seen = new Set();
+  const walk = obj => {
+    if (!obj || typeof obj !== "object" || seen.has(obj)) return;
+    seen.add(obj);
+    for (const k of Object.keys(obj)) {
+      const x = obj[k];
+      if (typeof x === "string") {
+        if (x.includes("Pocket Bowl")) obj[k] = x.replace(/Pocket Bowl/g, "Fance Bowl");
+      } else {
+        walk(x);
+      }
+    }
+  };
+  walk(G);
+  G.bowlV = BOWL_V;
+}
 function salaryFor(p){
   const m = { QB: 2.5, RB: .75, WR: 1.25, TE: .8, OT: 1.15, OG: .85, C: .8, DE: 1.3, DT: 1.05, LB: .95, CB: 1.1, S: .85, K: .28, P: .22 }[p.pos];
   const base = Math.pow(Math.max(0, p.ovr - 62) / 10, 2.4) * m * 1.55, age = p.age >= 32 ? .7 : p.age >= 30 ? .88 : 1;
@@ -175,7 +202,7 @@ function newGame(o = {}){
     coach: { name: o.name || "Coach", hist: [], aw: [], w: 0, l: 0 }, picks: {}, pickRec: { w: 0, l: 0, streak: 0, best: 0 }, preds: {}, events: [], usedEv: [], perks: {},
     scouted: {}, pitches: {}, records: { col: {}, pro: {}, colCareer: {}, proCareer: {} }, hof: [], colHof: [], legends: {}, seed,
     rules: Object.assign({}, RULES_DEFAULT), pendingRules: null, ruleVotes: !!o.ruleVotes, ruleVote: null, voteHistory: [] };   // NewCareer passes ruleVotes: true
-  buildCollege(G); buildPro(G); G.proV = PRO_V;
+  buildCollege(G); buildPro(G); G.proV = PRO_V; G.bowlV = BOWL_V;
   G.col.forEach(t => { buildColRoster(G, t); t.coach = makeCoach(G, 30 + t.prestige * .5); });
   G.pro.forEach(t => { buildProRoster(G, t); t.coach = makeCoach(G, 68); });
   G._ros = null;
