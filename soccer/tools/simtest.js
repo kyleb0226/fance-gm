@@ -38,6 +38,9 @@ const EXPORTS = [
   "runLeaguePlayoffs", "runSpareggi", "leagueFormat", "divZones", "formatNotes", "LEAGUE_FORMATS", "isRelegated", "lgRule", "setRule",
   "targetSizes", "resizeMoves", "relocationOptions", "relocateClub", "realClubs", "REAL_CLUBS", "realSize", "ALL_CLUB_DEFS", "CLUBS_V", "divCount", "initCups",
   "lobbyBallot", "applyRevShare", "startCampaign", "withdrawCampaign", "voteInfluence", "voteOfficeRows", "voteCashPrice", "voteCanPay",
+  // Football Manager layer (Dec 2026)
+  "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxUnread",
+  "inboxRequest", "inboxPresser", "offerById", "generateTransferOffers", "INBOX_MAX",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -827,6 +830,79 @@ const CHECKS = {
     ok(!bad, "no stand-in names left anywhere in the save", bad && js.slice(Math.max(0, bad.index - 60), bad.index + 40));
     const snap = JSON.stringify(G); A.migrate(G);
     ok(JSON.stringify(G) === snap, "migrating again changes nothing");
+  },
+
+  // Football Manager layer: the inbox. Bids, transfer requests and the media file
+  // decisions that hold the Continue buttons; each reply does what it says; anything
+  // settled somewhere else closes; the list stays bounded; a save carries it.
+  inbox(A) {
+    section("Inbox (Football Manager layer)");
+    const G = A.newGame(0, { seed: 21 });
+    const list = A.inboxList(G);
+    ok(list.some(x => x.kind === "welcome" && /targets/.test(x.body)),
+      "a new career opens with the chairman's welcome and the board's targets");
+
+    // A bid lands while the summer window is open (matchdays 1-3).
+    let guard = 0;
+    while (!(G.transferOffers || []).length && guard++ < 60) A.generateTransferOffers(G);
+    const bid = list.find(x => x.kind === "bid" && x.needs);
+    ok(!!bid && A.inboxBlocking(G).includes(bid), "a bid for one of your players waits for a reply and holds the sim");
+    const offer = bid && A.offerById(G, bid.ref.offerId);
+    const res = bid ? A.inboxReply(G, bid.id, "accept") : { ok: false };
+    ok(res.ok && offer && G.players[offer.playerId].teamId === offer.by && !A.offerById(G, offer.id) && !bid.needs,
+      `accepting sells him to the bidder and clears the bid (${res.msg})`);
+
+    // A bid turned down on the Transfers screen closes its inbox item.
+    G.transferOffers = [];
+    guard = 0;
+    while (!G.transferOffers.length && guard++ < 60) A.generateTransferOffers(G);
+    const bid2 = list.find(x => x.kind === "bid" && x.needs);
+    G.transferOffers = [];   // as if handled on the Transfers screen
+    A.inboxSync(G);
+    ok(!!bid2 && !bid2.needs && bid2.closed, "a bid settled elsewhere closes its inbox item");
+
+    // A transfer request: transfer-listing him is a real reply.
+    const p = Object.values(G.players).find(x => x.teamId === G.userTeamId && !x.youth && !x.listed);
+    p.wantsOut = true;
+    A.inboxRequest(G, p);
+    const req = list.find(x => x.kind === "request" && x.needs && x.ref.playerId === p.id);
+    const r2 = req ? A.inboxReply(G, req.id, "list") : { ok: false };
+    ok(r2.ok && p.listed === true && req.answer === "list", "a transfer request can be answered by listing him");
+
+    // The media: answering in the inbox settles the press conference on the Hub too.
+    G.presser = { kind: "badRun" };
+    A.inboxPresser(G);
+    const pr = list.find(x => x.kind === "presser" && x.needs);
+    const r3 = pr ? A.inboxReply(G, pr.id, "0") : { ok: false };
+    ok(r3.ok && G.presser === null, "answering the media in the inbox files the quote");
+
+    // "Stop for decisions" off: decisions still wait, but nothing is held.
+    A.inboxRequest(G, Object.values(G.players).find(x => x.teamId === G.userTeamId && !x.youth && x.id !== p.id));
+    G.settings.inboxStops = false;
+    ok(A.inboxWaiting(G).length > 0 && A.inboxBlocking(G).length === 0, "with Stop for decisions off, nothing holds the sim");
+    G.settings.inboxStops = true;
+
+    // Bounded: old finished items drop off, open decisions never do.
+    const waiting = A.inboxWaiting(G).length;
+    for (let i = 0; i < 400; i++) A.inboxAdd(G, { kind: "board", title: "filler " + i, body: "" });
+    ok(A.inboxList(G).length <= A.INBOX_MAX && A.inboxWaiting(G).length === waiting,
+      `the inbox stays at ${A.INBOX_MAX} or fewer and keeps every open decision`);
+
+    // A save carries the inbox; loading it again changes nothing.
+    const back = JSON.parse(JSON.stringify(G));
+    A.migrate(back);
+    ok(back.inbox.length === G.inbox.length && back.inboxSeq === G.inboxSeq, "the inbox survives a save and load");
+
+    // Half a season of matchdays: staff reports arrive and nothing breaks.
+    const G2 = A.newGame(5, { seed: 22 });
+    let md = 0;
+    while (G2.phase === "regular" && md++ < Math.round(G2.schedule.length * 0.45)) A.simRound(G2);
+    const kinds = new Set(A.inboxList(G2).map(x => x.kind));
+    const contractsDue = Object.values(G2.players).some(x => x.teamId === G2.userTeamId && !x.youth && x.years <= 1);
+    ok(!contractsDue || kinds.has("contract"), "the January window brings the contracts report");
+    const hurt = Object.values(G2.players).filter(x => x.teamId === G2.userTeamId && x.injury && x.injury.told);
+    ok(hurt.every(x => A.inboxList(G2).some(it => it.kind === "injury" && it.title.startsWith(x.name))),
+      `the physio reports every injury he has seen (${hurt.length} still out)`);
   },
 };
 

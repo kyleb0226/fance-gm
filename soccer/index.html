@@ -34,11 +34,29 @@ const PlayerCtx = React.createContext(null);
 
 /* =========================================================================
    FANCE GM — SOCCER   (single-file React)
-   Full football-manager suite: squad, formations (multi-position players!),
-   double round-robin league sim across two divisions with promotion &
-   relegation, a domestic knockout cup, stat leaders, finances/contracts,
-   the transfer market + free agency, a youth academy, season awards, a
-   hall of fame, and a multi-season franchise loop. Fictional clubs/players.
+   Football-manager game: 8 real leagues of 4 divisions with real clubs (players
+   are fictional), formations with multi-position players, an xG match engine,
+   domestic cups, a continental cup, internationals, transfers, loans, finances,
+   a youth academy, awards, a hall of fame and a multi-season career.
+
+   TABLE OF CONTENTS — search for the banner text ("/* ---- name" or "// ===== NAME")
+   Engine
+     RNG / utils · name pools · positions · formations · clubs · player gen
+     league gen · league rules · league formats · league rule votes · difficulty
+     personalities · press conferences · squad shuffle · schedule · traits / morale
+     match sim · injuries & bans · XI selection · set pieces · club development upgrades
+     standings · club honours · knockout core · domestic cups · continental champions cup
+     sim loop · what-if replay · season card · auto-manage / bulk sim · live match
+     offseason · award voting · youth (5v5) · hall of fame · internationals · preseason
+     transfers · loans · owner · job security · manager career / legacy · news
+     FOOTBALL MANAGER LAYER (Dec 2026): INBOX
+     save / load · new game
+   Screens (React)
+     navigation · League Rules screen · menu / splash · hub · squad · tactics / formation
+     league table · players browser · clubs browser · leaders · cup · fixtures · transfers
+     free agents · youth · stadium · finances · awards / hof · nation · records / history
+     INBOX (UI) · news · offseason · box score · what-if (UI) · season card (UI)
+     player modal · compare two players · job offers · settings · error boundary · mount
    ========================================================================= */
 
 /* ----------------------------- RNG / utils ----------------------------- */
@@ -3205,6 +3223,7 @@ function simRoundInner(G){
   // as long), so the AI sweep and deadline day still land inside the actual window.
   const _n = G.schedule.length, _janOpen = Math.round(_n*0.41), _janShut = Math.round(_n*0.48);
   if(G.day===_janOpen) aiSignFreeAgents(G);   // January window: AI clubs sweep the free-agent market once
+  if(G.day===_janOpen) inboxContracts(G);      // …and your director of football lists whose deal runs out
   if([Math.round(G.schedule.length/3), Math.round(G.schedule.length*2/3)].includes(G.day+1)) inSeasonDev(G);   // gradual in-season growth checkpoints
   // youth 5v5 game time (drives prospect development)
   accrueYouth(G);
@@ -3228,6 +3247,7 @@ function simRoundInner(G){
       G.contChampions.unshift({ season:G.season, id:wc.id, abbr:wc.abbr });
     }
   }
+  inboxInjuries(G);   // the physio reports new injuries before the week's healing
   // END OF WEEK: injuries heal a week, suspensions tick down, and everyone
   // recovers a chunk of their fitness deficit (a rested player climbs to ~95, a
   // player who featured twice this week recovers from a lower base).
@@ -3237,15 +3257,20 @@ function simRoundInner(G){
     G.pendingSack = true;
     G.jobOffers = generateJobOffers(G, "sack");
     logNews(G, "job", `❗ The ${G.clubs[G.userTeamId].name} board has sacked you after a poor run.`, G.userTeamId);
+    inboxAdd(G, { key:"sacked:" + G.season, kind:"job", title:"You have been sacked",
+      body:`The ${G.clubs[G.userTeamId].name} board has ended your contract after a poor run. ` +
+        "Other clubs' offers are waiting." });
   }
+  inboxBoardWarning(G);
   // DEADLINE DAY: the final matchday of the January window (day 21) triggers a late
   // flurry of AI business and one last round of bids for the user's players.
   if(G.day===_janShut) deadlineDay(G);
   // the media want a word (never more than one open, and not every week)
   if(G.settings && G.settings.pressers!==false){
     const _pr = pickPresser(G);
-    if(_pr) G.presser = _pr;
+    if(_pr){ G.presser = _pr; inboxPresser(G); }
   }
+  inboxSync(G);   // close any decision that was settled elsewhere this matchday
   G.day++;
   if(G.splitPlan) applySplits(G);   // a split-season league reaches its split
   if(G.day >= G.schedule.length){ G.phase = "offseason"; finalizeSeason(G); }
@@ -3557,6 +3582,7 @@ function simToNextUserMatch(G){
   while(G.phase==="regular" && guard++ < 60){
     simRound(G);
     if(G.phase!=="regular" || G.pendingSack) break;
+    if(inboxBlocking(G).length) break;   // a decision arrived: stop, like FM's Continue
     const next = G.schedule[G.day];
     if(next && next.some(g=>g.home===G.userTeamId || g.away===G.userTeamId)) break;
   }
@@ -4518,6 +4544,10 @@ function youthIntake(G, club){
   if(club.userControlled && !AUTO_MANAGE){
     G.youthIntake = intake.map(p=>({ id:p.id, name:p.name, pos:p.pos, ovr:p.ovr, pot:p.pot }));
     if(intake.length) logNews(G,"youth",`🎓 Youth intake: ${intake.map(p=>p.name+" ("+p.pos+" "+p.ovr+"→"+p.pot+")").join(", ")}`, club.id);
+    if(intake.length) inboxAdd(G, { key:"intake:" + G.season, kind:"youth", tab:"youth",
+      title:`${intake.length} new academy players`,
+      body:"This year's youth intake (position, rating now → potential):\n" +
+        intake.map(p => `• ${p.name} (${p.pos}, ${p.ovr} → ${p.pot})`).join("\n") });
   }
 }
 // Refill a thin squad, targeting positional NEEDS (so every club keeps enough
@@ -5009,6 +5039,7 @@ function generateTransferOffers(G){
       const bump = round(o.fee*(1.12+_rng()*0.28)*10)/10;
       o.by = by2.id; o.fee = bump; o.war = (o.war||1)+1;
       logNews(G,"offer",`🔥 ${by2.name} enter the race for ${p.name} — the bid is up to ${money(bump)} (bidding war!)`, G.userTeamId);
+      inboxBid(G, o, `A bidding war: ${by2.name} have gone over the previous bid.`);
       return;
     }
   }
@@ -5028,6 +5059,8 @@ function generateTransferOffers(G){
   const war = (target.listed||target.wantsOut||target.value>=45) && suitors.length>=2 && chance(0.5);
   G.transferOffers.push({ id:"of"+Date.now()+Math.floor(_rng()*999), playerId:target.id, by:by.id, fee, release:clauseMet, war:war?2:1 });
   logNews(G,"offer",`💬 ${by.name} ${clauseMet?"triggered the release clause for":"bid "+money(fee)+" for"} ${target.name}${war?" — and they're not the only club interested…":""}`, G.userTeamId);
+  const bidNote = clauseMet ? "They have met his release clause." : war ? "They are not the only club interested." : "";
+  inboxBid(G, G.transferOffers[G.transferOffers.length-1], bidNote);
 }
 // AI clubs shop the free-agent market every offseason, so good out-of-contract
 // players actually find clubs instead of rotting in the pool. A player signs
@@ -5267,6 +5300,7 @@ function setOwnerExpectation(G){
   if(inCC) obj.push({ kind:"cont", text:`Get out of the ${CONT_CUP_NAME} group`, target:"ko" });
   obj.push({ kind:"finance", text:"Keep the club's finances in the black" });
   G.objectives = obj;
+  inboxBoardBrief(G);
 }
 
 /* ----------------------------- job security ---------------------------- */
@@ -5326,6 +5360,7 @@ function processTransferRequests(G){
       if((p.morale||60) >= 60){ p.wantsOut=false; logNews(G,"morale",`🙂 ${p.name} has settled and withdrawn his transfer request.`, user.id); }
     } else if(((p.morale==null?60:p.morale) < 32 || (benchedStar && (p.morale||60)<45)) && p.ovr>=64 && chance(0.07)){
       p.wantsOut=true; logNews(G,"morale",`📨 ${p.name} has handed in a transfer request — sell him or win him back with game time.`, user.id);
+      inboxRequest(G, p);
     }
   });
 }
@@ -5371,6 +5406,313 @@ function logNews(G, type, msg, teamId){
   if(!Array.isArray(G.news)) G.news=[];
   G.news.unshift({ season:G.season, day:(G.day||0)+1, phase:G.phase, type, msg, teamId: teamId==null?null:teamId });
   if(G.news.length>250) G.news.length=250;
+}
+
+/* =========================================================================
+   FOOTBALL MANAGER LAYER (Dec 2026)
+   Kyle asked for the soccer game to play more like Football Manager. The
+   sections below add FM's systems on top of the existing engine:
+     INBOX ........ everything that needs the manager, in one list
+   Unless a section says otherwise, nothing here changes how AI clubs play, so the
+   league's calibrated numbers (goals, points, development) stay where they were.
+   Tests: node tools/simtest.js inbox
+   ========================================================================= */
+
+// ===== INBOX =====
+// FM's home screen is an inbox: bids for your players, transfer requests, the media,
+// the board, the physio and the academy all write to one list. An item that needs a
+// decision holds the Continue buttons until it is answered (Settings → "Stop for
+// decisions" turns that off). Items are plain data on G.inbox, so a save carries them;
+// INBOX_KINDS says who sends each kind and what a reply does.
+//
+// Item: { id, key, season, day, phase, kind, title, body, read, needs, options,
+//         answer, result, closed, ref, tab }
+//   key      at most one open item per key (one bid per player, one request per player)
+//   needs    true while it waits for a reply
+//   options  reply buttons: [{ k, label, hint }]
+//   answer   the option chosen; result: what happened, shown under the item
+//   closed   settled somewhere else (the bid was handled on the Transfers screen, …)
+//   ref      ids a reply needs (playerId, offerId); tab: the screen to jump to
+
+const INBOX_MAX = 160;          // finished items past this drop off, oldest first (save size)
+const TALK_ROUND_MORALE = 15;   // a sit-down with an unsettled player: about a winning run of morale
+
+// The list itself, created on first use so older saves need no migration step.
+function inboxList(G){
+  if(!Array.isArray(G.inbox)) G.inbox = [];
+  return G.inbox;
+}
+
+// Adds an item, unless one with the same key is still unsettled (then that one is
+// returned, so the caller can refresh it). Nothing is filed during a bulk auto-sim,
+// because the assistant is running the club. Returns the item, or null.
+function inboxAdd(G, item){
+  if(!G || AUTO_MANAGE) return null;
+  const list = inboxList(G);
+  if(item.key){
+    const open = list.find(x => x.key === item.key && !x.answer && !x.closed);
+    if(open) return open;
+  }
+  G.inboxSeq = (G.inboxSeq || 0) + 1;
+  const base = { id:"ib" + G.inboxSeq, season:G.season, day:(G.day || 0) + 1, phase:G.phase,
+    read:false, needs:false };
+  const full = Object.assign(base, item);
+  list.unshift(full);
+  inboxTrim(G);
+  return full;
+}
+
+// Drops the oldest finished items once the list passes INBOX_MAX. Open decisions stay.
+function inboxTrim(G){
+  const list = inboxList(G);
+  for(let i = list.length - 1; i >= 0 && list.length > INBOX_MAX; i--){
+    if(!list[i].needs) list.splice(i, 1);
+  }
+}
+
+// Decisions still waiting for a reply. Returns an array of items.
+function inboxWaiting(G){
+  return inboxList(G).filter(x => x.needs);
+}
+
+// The decisions that hold the Continue buttons: none during a bulk auto-sim, or when
+// the user turned "Stop for decisions" off. Returns an array of items.
+function inboxBlocking(G){
+  if(AUTO_MANAGE) return [];
+  if(G.settings && G.settings.inboxStops === false) return [];
+  return inboxWaiting(G);
+}
+
+// How many items haven't been opened yet. Returns a number.
+function inboxUnread(G){
+  return inboxList(G).filter(x => !x.read).length;
+}
+
+// Replies to item `id` with option `k` and runs what that reply does.
+// Returns { ok, msg }.
+function inboxReply(G, id, k){
+  const it = inboxList(G).find(x => x.id === id);
+  if(!it || !it.needs) return { ok:false, msg:"That has already been dealt with." };
+  const kind = INBOX_KINDS[it.kind];
+  const res = kind && kind.reply ? kind.reply(G, it, k) : { ok:true };
+  if(!res || !res.ok) return res || { ok:false, msg:"That didn't work." };
+  it.answer = k;
+  it.needs = false;
+  it.read = true;
+  it.result = res.msg || "";
+  return res;
+}
+
+// Closes decisions that were settled somewhere else: a bid accepted on the Transfers
+// screen, a request withdrawn, a press conference answered on the Hub. Safe to call
+// at any time; it only ever closes items. Returns nothing.
+function inboxSync(G){
+  inboxList(G).forEach(it => {
+    if(!it.needs) return;
+    const kind = INBOX_KINDS[it.kind];
+    const why = kind && kind.stale ? kind.stale(G, it) : null;
+    if(why){
+      it.needs = false;
+      it.closed = true;
+      it.result = why;
+    }
+  });
+}
+
+// Who sends each kind of item, its icon, and (for decisions) what a reply does and
+// how to tell that it was settled elsewhere.
+const INBOX_KINDS = {
+  welcome:  { icon:"🤝", from:"Chairman" },
+  board:    { icon:"🏛", from:"The board" },
+  job:      { icon:"📰", from:"The board" },
+  injury:   { icon:"🩹", from:"Physio" },
+  contract: { icon:"📝", from:"Director of football" },
+  youth:    { icon:"🎓", from:"Head of youth development" },
+  bid: {
+    icon:"💬", from:"Director of football",
+    reply:(G, it, k) => k === "accept" ? acceptTransferOffer(G, it.ref.offerId)
+                                       : rejectTransferOffer(G, it.ref.offerId),
+    stale:(G, it) => offerById(G, it.ref.offerId) ? null : "The bid was settled on the Transfers screen.",
+  },
+  request: {
+    icon:"📨", from:"Player",
+    reply:(G, it, k) => answerTransferRequest(G, it.ref.playerId, k),
+    stale:(G, it) => {
+      const p = G.players[it.ref.playerId];
+      if(!p || p.teamId !== G.userTeamId) return "He has left the club.";
+      return p.wantsOut ? null : "He has withdrawn the request.";
+    },
+  },
+  presser: {
+    icon:"🎤", from:"Media",
+    reply:(G, it, k) => {
+      if(!G.presser) return { ok:false, msg:"The press conference is over." };
+      answerPresser(G, Number(k));
+      return { ok:true, msg:"Quote filed." };
+    },
+    stale:(G, it) => (G.presser && G.presser._ib === it.id) ? null : "Answered at the press conference.",
+  },
+};
+
+// ----- bids for your players -----
+
+// The live bid with this id, or null.
+function offerById(G, id){
+  return (G.transferOffers || []).find(o => o.id === id) || null;
+}
+
+// Sells the player to the bidding club at the bid. Shared by the Transfers screen and
+// the inbox. Returns { ok, msg }.
+function acceptTransferOffer(G, offerId){
+  const o = offerById(G, offerId);
+  if(!o) return { ok:false, msg:"That bid is no longer on the table." };
+  G.transferOffers = G.transferOffers.filter(x => x.id !== offerId);
+  const p = G.players[o.playerId];
+  if(!p || p.teamId !== G.userTeamId) return { ok:false, msg:"He is no longer at the club." };
+  sellPlayer(G, p, o.fee, o.by);
+  return { ok:true, msg:`Accepted ${money(o.fee)}. ${p.name} joins ${G.clubs[o.by].name}.` };
+}
+
+// Turns a bid down. Returns { ok, msg }.
+function rejectTransferOffer(G, offerId){
+  const o = offerById(G, offerId);
+  G.transferOffers = (G.transferOffers || []).filter(x => x.id !== offerId);
+  const p = o && G.players[o.playerId];
+  return { ok:true, msg: p ? `Bid for ${p.name} turned down.` : "Bid turned down." };
+}
+
+// Files (or refreshes, in a bidding war) the inbox item for a bid on one of your
+// players. `note` adds the release-clause or bidding-war line. Returns nothing.
+function inboxBid(G, o, note){
+  const p = G.players[o.playerId], club = G.clubs[o.by];
+  if(!p || !club) return;
+  const it = inboxAdd(G, { key:"bid:" + p.id, kind:"bid", needs:true, tab:"transfers" });
+  if(!it) return;
+  it.ref = { offerId:o.id, playerId:p.id };
+  it.title = `${club.name} bid ${money(o.fee)} for ${p.name}`;
+  it.body = `${p.name} (${p.pos}, ${p.age}, rated ${p.ovr}) is valued at ${money(p.value)}.` +
+    (note ? "\n" + note : "") +
+    "\nAccept and he leaves today; reject and the bid is off the table.";
+  it.options = [
+    { k:"accept", label:"Accept", hint:`Sell for ${money(o.fee)}` },
+    { k:"reject", label:"Reject", hint:"Keep him" },
+  ];
+  it.read = false;
+}
+
+// ----- transfer requests -----
+
+// The manager's answer to a transfer request. "talk" spends a sit-down to win him round
+// (he withdraws once his morale is back to 60), "list" puts him on the transfer list so
+// bids come in, "refuse" keeps him and costs morale. Returns { ok, msg }.
+function answerTransferRequest(G, pid, k){
+  const p = G.players[pid];
+  if(!p || p.teamId !== G.userTeamId) return { ok:false, msg:"He is no longer at the club." };
+  const m = p.morale == null ? 60 : p.morale;
+  if(k === "talk"){
+    p.morale = clamp(m + TALK_ROUND_MORALE, 0, 100);
+    if(p.morale < 60) return { ok:true, msg:`${p.name} listened, but he still wants to go.` };
+    p.wantsOut = false;
+    logNews(G, "morale", `🙂 ${p.name} has settled and withdrawn his transfer request.`, G.userTeamId);
+    return { ok:true, msg:`${p.name} has withdrawn his request.` };
+  }
+  if(k === "list"){
+    p.listed = true;
+    return { ok:true, msg:`${p.name} is on the transfer list. Bids should follow.` };
+  }
+  p.morale = clamp(m - 6, 0, 100);
+  return { ok:true, msg:`Request refused. ${p.name} is not happy about it.` };
+}
+
+// Files a transfer request as a decision. Returns nothing.
+function inboxRequest(G, p){
+  inboxAdd(G, { key:"req:" + p.id, kind:"request", needs:true, tab:"squad",
+    ref:{ playerId:p.id },
+    title:`${p.name} has handed in a transfer request`,
+    body:`${p.name} (${p.pos}, ${p.age}, rated ${p.ovr}) wants to leave. His morale is ` +
+      `${p.morale == null ? 60 : p.morale}/100.\nYou can talk him round, put him on the ` +
+      "transfer list, or refuse and keep him unhappy.",
+    options:[
+      { k:"talk", label:"Talk him round", hint:`Morale +${TALK_ROUND_MORALE}` },
+      { k:"list", label:"Transfer-list him", hint:"Invites bids" },
+      { k:"refuse", label:"Refuse", hint:"Morale −6" },
+    ] });
+}
+
+// ----- the media -----
+
+// The squad/fans/board effects of a press-conference answer, as a short hint.
+function presserHint(o){
+  const sign = n => (n > 0 ? "+" : "") + n;
+  const parts = [`squad ${sign(o.morale || 0)}`, `fans ${sign(o.fans || 0)}`];
+  if(o.board) parts.push(`board ${sign(o.board)}`);
+  return parts.join(" · ");
+}
+
+// Files the waiting press conference (G.presser) as a decision. The Hub shows the same
+// question; answering either one settles both. Returns nothing.
+function inboxPresser(G){
+  const pr = G.presser, spec = pr && PRESSERS[pr.kind];
+  if(!spec) return;
+  const user = G.clubs[G.userTeamId];
+  const subject = pr.pid != null ? G.players[pr.pid] : null;
+  const q = typeof spec.q === "function" ? spec.q(user, subject) : spec.q;
+  const it = inboxAdd(G, { kind:"presser", needs:true, tab:"hub",
+    title:"The media want a word", body:q,
+    options:spec.options.map((o, i) => ({ k:String(i), label:o.label, hint:presserHint(o) })) });
+  if(it) pr._ib = it.id;
+}
+
+// ----- staff reports (no reply needed) -----
+
+// The physio reports each new injury in your squad once. Returns nothing.
+function inboxInjuries(G){
+  Object.values(G.players).forEach(p => {
+    if(p.teamId !== G.userTeamId || !isInjured(p) || p.injury.told) return;
+    p.injury.told = true;
+    const w = p.injury.weeks;
+    inboxAdd(G, { kind:"injury", tab:"squad", title:`${p.name} is injured`,
+      body:`${p.name} (${p.pos}) has a ${p.injury.type} and will miss about ${w} week${w === 1 ? "" : "s"}.` });
+  });
+}
+
+// Once a season, when the January window opens: whose contract runs out in the summer.
+// Returns nothing.
+function inboxContracts(G){
+  const mine = Object.values(G.players)
+    .filter(p => p.teamId === G.userTeamId && !p.youth && p.years <= 1)
+    .sort((a, b) => b.ovr - a.ovr);
+  if(!mine.length) return;
+  const lines = mine.slice(0, 12).map(p => `• ${p.name} (${p.pos}, ${p.age}, rated ${p.ovr})`);
+  inboxAdd(G, { key:"contracts:" + G.season, kind:"contract", tab:"squad",
+    title:`${mine.length} contract${mine.length === 1 ? "" : "s"} run out this summer`,
+    body:"These players are in the last year of their deals. Offer new terms before the " +
+      "summer or they can leave for nothing:\n" + lines.join("\n") });
+}
+
+// The board's targets for the season (a welcome from the chairman in a new career).
+// Called whenever setOwnerExpectation sets them. Returns nothing.
+function inboxBoardBrief(G){
+  const c = G.clubs[G.userTeamId];
+  if(!c || !Array.isArray(G.objectives)) return;
+  const first = inboxList(G).length === 0;
+  const targets = G.objectives.map(o => "• " + o.text).join("\n");
+  inboxAdd(G, { key:"brief:" + G.season + ":" + c.id, kind:first ? "welcome" : "board", tab:"hub",
+    title:first ? `Welcome to ${c.name}` : `The board's targets for ${G.season}`,
+    body:(first ? `The chairman welcomes you to ${c.name}. ` : "") +
+      "The board has set this season's targets:\n" + targets });
+}
+
+// A warning from the board when its confidence drops to 25 or less (once a season).
+// Returns nothing.
+function inboxBoardWarning(G){
+  if(!jobSecurityOn(G) || G.pendingSack) return;
+  const conf = G.boardConfidence;
+  if(conf == null || conf > 25) return;
+  inboxAdd(G, { key:"boardwarn:" + G.season, kind:"board", tab:"hub",
+    title:"The board is losing patience",
+    body:`Board confidence is down to ${conf}/100. Results need to improve quickly, ` +
+      "or the board will look for a new manager." });
 }
 
 /* ----------------------------- save / load ----------------------------- */
@@ -5575,7 +5917,7 @@ function migrate(G){
     if(!G.records || typeof G.records!=="object") G.records = { players:{}, biggestWin:null };
     if(!G.records.players) G.records.players = {};
     G.settings = G.settings || {};
-    const defs = { injuries:true, jobSecurity:true, morale:true, internationals:true, watchMatches:false, pressers:true };
+    const defs = { injuries:true, jobSecurity:true, morale:true, internationals:true, watchMatches:false, pressers:true, inboxStops:true };
     for(const k in defs){ if(G.settings[k]==null) G.settings[k]=defs[k]; }
     // League rules: an existing save adopts the classic defaults, but its ACTUAL
     // fixture count wins over the preset so a season in progress is never reshaped.
@@ -5728,7 +6070,7 @@ function newGame(userTeamId, opts={}){
     boardConfidence: 60, fanConfidence: 65, pendingSack: false, jobOffers: null,
     career: { seasonsManaged:0, transferSpend:0, transferIncome:0, academyGraduates:0,
       clubsManaged: [{ id:userTeamId, name:clubs[userTeamId].name, abbr:clubs[userTeamId].abbr, from:2026, to:null }] },
-    settings: { injuries:true, jobSecurity:true, morale:true, internationals:true, watchMatches:false },
+    settings: { injuries:true, jobSecurity:true, morale:true, internationals:true, watchMatches:false, inboxStops:true },
     rules: Object.assign({}, RULES_DEFAULT, (opts && opts.rules) || {}), pendingRules: null,
     ruleVotes: !!(opts && opts.ruleVotes), ruleVote: null, voteHistory: [],   // the UI passes ruleVotes:true for a new career
     difficulty: (opts && opts.difficulty) || "normal",
@@ -5813,6 +6155,7 @@ function App(){
           <Badge>{COUNTRIES[user.country||0].flag} {divName(user.country||0, user.div)}</Badge>
           <Badge>{G.phase==="regular"?`MD ${G.day+1}/${G.schedule.length}`:G.phase.toUpperCase()}</Badge>
           <Badge>{user.w}-{user.d}-{user.l}</Badge>
+          <InboxBadge G={G} onOpen={()=>setTab("inbox")} />
           <button onClick={()=>{ if(exportSave(G)) tShow("💾 Save file downloaded"); }}
             className="px-2 py-1 rounded bg-[#16213a] hover:bg-[#1c2c4a] text-slate-200 text-xs">Save File</button>
           <label className="px-2 py-1 rounded bg-[#16213a] hover:bg-[#1c2c4a] text-slate-200 text-xs cursor-pointer">
@@ -5851,6 +6194,7 @@ function App(){
 
       <main className="p-4 max-w-6xl mx-auto">
         {tab==="hub" && <Hub G={G} commit={commit} tShow={tShow} setTab={setTab} />}
+        {tab==="inbox" && <InboxView G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="squad" && <Squad G={G} commit={commit} tShow={tShow} />}
         {tab==="tactics" && <Tactics G={G} commit={commit} tShow={tShow} />}
         {tab==="table" && <LeagueTable G={G} />}
@@ -5889,7 +6233,7 @@ function App(){
 // Tabs grouped into sections. Phase-only and optional tabs (Offseason, Nation) fold
 // into the section they belong to rather than being appended to one long strip.
 function navGroups(G){
-  const club = [["hub","Hub"],["squad","Squad"],["tactics","Tactics"],["youth","Youth"],["finances","Finances"]];
+  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["youth","Youth"],["finances","Finances"]];
   const comp = [["table","Table"],["fixtures","Fixtures"],["cup","Cup"],["contcup","Champions Cup"],["stats","Leaders"]];
   if(intlOn(G)) comp.push(["nation","Nation"]);
   const market = [["transfers","Transfers"],["fa","Free Agents"],["players","Players"],["clubs","Clubs"]];
@@ -6715,6 +7059,15 @@ function Hub({G, commit, tShow, setTab}){
   const doSim = fn => { fn(G); commit(G); };
   const [live, setLive] = useState(false);
   const playMatchday = () => { if(watchOn(G) && userGame && !userGame.played){ setLive(true); } else doSim(simToNextUserMatch); };
+  // FM's Continue: a decision in the inbox (a bid, a transfer request, the media) has to
+  // be answered before the next match. Settings → "Stop for decisions" turns this off.
+  const held = inboxBlocking(G).length > 0;
+  const skipWeeks = () => {
+    for(let i = 0; i < 7 && G.phase === "regular" && !G.pendingSack && !inboxBlocking(G).length; i++){
+      simToNextUserMatch(G);
+    }
+    commit(G);
+  };
   const offseason = G.phase==="offseason";
   return (
     <div className="space-y-4">
@@ -6747,6 +7100,8 @@ function Hub({G, commit, tShow, setTab}){
           </div>
         </div>
       </Card>
+
+      <InboxPeek G={G} setTab={setTab} />
 
       {/* The media are waiting. Every answer trades the dressing room against the stands. */}
       {G.presser && (()=>{
@@ -6826,12 +7181,20 @@ function Hub({G, commit, tShow, setTab}){
               <div className="text-sm text-slate-400">{userGame.home===G.userTeamId?G.clubs[userGame.away].name:G.clubs[userGame.home].name}</div>
             </div>
           ) : <div className="text-slate-400">No fixture this matchday (bye).</div>}
+          {held && (
+            <div className="mt-3 text-sm text-amber-200">
+              📥 {inboxBlocking(G).length} decision{inboxBlocking(G).length === 1 ? "" : "s"} waiting.
+              Answer {inboxBlocking(G).length === 1 ? "it" : "them"} in your inbox before the next match.
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 mt-3">
-            <button onClick={playMatchday} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold">
-              {watchOn(G)&&userGame?"▶ Watch Match":userGame?"▶ Play My Match":"▶ Next Match"}
-            </button>
-            <button onClick={()=>doSim(simRound)} className="px-4 py-2 rounded-lg bg-[#16213a] text-slate-200 text-sm">Play whole matchday</button>
-            <button onClick={()=>{ for(let i=0;i<7 && G.phase==="regular" && !G.pendingSack;i++) simToNextUserMatch(G); commit(G); }} className="px-4 py-2 rounded-lg bg-[#16213a] text-slate-200 text-sm">Skip 7 weeks</button>
+            {held
+              ? <button onClick={()=>setTab("inbox")} className="px-4 py-2 rounded-lg bg-amber-500 text-slate-900 font-semibold">📥 Open inbox</button>
+              : <button onClick={playMatchday} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold">
+                  {watchOn(G)&&userGame?"▶ Watch Match":userGame?"▶ Play My Match":"▶ Next Match"}
+                </button>}
+            <button disabled={held} onClick={()=>doSim(simRound)} className="px-4 py-2 rounded-lg bg-[#16213a] text-slate-200 text-sm disabled:opacity-40">Play whole matchday</button>
+            <button disabled={held} onClick={skipWeeks} className="px-4 py-2 rounded-lg bg-[#16213a] text-slate-200 text-sm disabled:opacity-40">Skip 7 weeks</button>
             <button onClick={()=>{ generateTransferOffers(G); commit(G); tShow("Checked the market"); }} className="px-4 py-2 rounded-lg bg-[#16213a] text-slate-200 text-sm">Check Market</button>
             <SimYears G={G} commit={commit} tShow={tShow} />
           </div>
@@ -8021,8 +8384,19 @@ function Transfers({G, commit, tShow}){
     if(!buyer){ tShow("No club can afford that player right now."); return; }
     sellPlayer(G,p,fee,buyer.id); commit(G); tShow(`Sold ${p.name} to ${buyer.name} for ${money(fee)}`);
   };
-  const acceptOffer = o => { const p=G.players[o.playerId]; if(!p){ G.transferOffers=offers.filter(x=>x.id!==o.id); commit(G); return; } sellPlayer(G,p,o.fee,o.by); G.transferOffers=offers.filter(x=>x.id!==o.id); commit(G); tShow(`Accepted ${money(o.fee)} for ${p.name}`); };
-  const rejectOffer = o => { G.transferOffers=offers.filter(x=>x.id!==o.id); commit(G); };
+  // Shared with the inbox (acceptTransferOffer / rejectTransferOffer); inboxSync closes
+  // the matching inbox item.
+  const acceptOffer = o => {
+    const r = acceptTransferOffer(G, o.id);
+    inboxSync(G);
+    commit(G);
+    tShow(r.msg);
+  };
+  const rejectOffer = o => {
+    rejectTransferOffer(G, o.id);
+    inboxSync(G);
+    commit(G);
+  };
   const doLoanOut = p => { const r=loanOutAuto(G,p); if(r.ok){ commit(G); tShow(`${p.name} out on loan`); } else tShow(r.msg); };
   const doLoanIn = p => { const r=loanIn(G,p); if(r.ok){ commit(G); tShow(`${p.name} in on loan`); } else tShow(r.msg); };
   const doLoanBuy = p => { const r=loanToBuy(G,p); if(r.ok){ commit(G); tShow(`${p.name} loaned with an obligation to buy (${money(r.fee)})`); } else tShow(r.msg); };
@@ -10171,6 +10545,158 @@ function RecordsView({G}){
 }
 
 /* ----------------------------- news ------------------------------------ */
+// ===== INBOX (UI) =====
+// FM-style inbox: the list on the left, the open item on the right (stacked on a phone).
+// Opening an item marks it read. Reply buttons call inboxReply, and the result stays under
+// the item, so the inbox doubles as a record of the decisions you made.
+
+const INBOX_FILTERS = [["all","All"], ["needs","Needs reply"], ["unread","Unread"]];
+const INBOX_TAB_NAMES = { hub:"the Hub", squad:"Squad", transfers:"Transfers", youth:"Youth" };
+
+// Does an item belong under this filter? Returns a boolean.
+function inboxFilterMatch(it, f){
+  if(f === "needs") return it.needs;
+  if(f === "unread") return !it.read;
+  return true;
+}
+
+// When an item arrived: "MD 12, 2026" or "Offseason, 2026". Returns a string.
+function inboxWhen(it){
+  const when = it.phase === "offseason" ? "Offseason" : "MD " + it.day;
+  return `${when}, ${it.season}`;
+}
+
+// The nav label: "Inbox" plus the unread count. Returns a string.
+function inboxTabLabel(G){
+  const n = inboxUnread(G);
+  return n ? `Inbox (${n})` : "Inbox";
+}
+
+// Header button shown while decisions are waiting. Returns an element or null.
+function InboxBadge({G, onOpen}){
+  const n = inboxWaiting(G).length;
+  if(!n) return null;
+  return (
+    <button onClick={onOpen} title="Decisions waiting in your inbox"
+      className="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-xs font-semibold">
+      📥 {n}
+    </button>
+  );
+}
+
+// Hub card: what is waiting (up to three) and a link to the inbox. Returns an element or null.
+function InboxPeek({G, setTab}){
+  const waiting = inboxWaiting(G);
+  const unread = inboxUnread(G);
+  if(!waiting.length && !unread) return null;
+  const summary = waiting.length ? `${waiting.length} waiting for a reply` : `${unread} unread`;
+  return (
+    <Card className={waiting.length ? "border-amber-600/50" : ""}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-semibold">📥 Inbox <span className="text-xs text-slate-400 font-normal">{summary}</span></div>
+        <button onClick={()=>setTab("inbox")} className="text-xs text-emerald-300 hover:underline">Open inbox →</button>
+      </div>
+      {waiting.slice(0, 3).map(it => (
+        <div key={it.id} className="text-sm text-slate-300 mt-1 truncate">{(INBOX_KINDS[it.kind] || {}).icon} {it.title}</div>
+      ))}
+    </Card>
+  );
+}
+
+// One row in the list. Returns an element.
+function InboxRow({it, active, onOpen}){
+  const kind = INBOX_KINDS[it.kind] || {};
+  const tone = active ? "bg-[#1c2c4a] border-emerald-500/50" : "bg-[#101a30] border-[#1d2940] hover:bg-[#16213a]";
+  const titleTone = it.read ? "text-slate-300" : "font-semibold text-slate-100";
+  return (
+    <button onClick={onOpen} className={"w-full text-left px-3 py-2 rounded-lg border " + tone}>
+      <div className="flex items-center gap-2">
+        <span>{kind.icon || "✉️"}</span>
+        <span className={"text-sm truncate " + titleTone}>{it.title}</span>
+        {!it.read && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>}
+      </div>
+      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500">
+        <span>{kind.from || "Club"} · {inboxWhen(it)}</span>
+        {it.needs && <span className="ml-auto px-1.5 rounded bg-amber-500/20 text-amber-300">Reply needed</span>}
+      </div>
+    </button>
+  );
+}
+
+// The open item: its message, what happened, reply buttons and a jump to the right screen.
+function InboxDetail({G, it, commit, tShow, setTab}){
+  if(!it) return <Card><div className="text-slate-400 text-sm">Nothing here yet.</div></Card>;
+  const kind = INBOX_KINDS[it.kind] || {};
+  const reply = k => {
+    const r = inboxReply(G, it.id, k);
+    commit(G);
+    tShow(r.msg || (r.ok ? "Done" : "That didn't work."));
+  };
+  return (
+    <Card>
+      <div className="text-xs text-slate-500">{kind.icon} {kind.from || "Club"} · {inboxWhen(it)}</div>
+      <div className="text-lg font-bold mt-1">{it.title}</div>
+      <div className="text-sm text-slate-300 mt-2 whitespace-pre-line">{it.body}</div>
+      {it.result && <div className="text-sm mt-3 text-emerald-300">✔ {it.result}</div>}
+      {it.needs && (it.options || []).length > 0 && (
+        <div className="grid sm:grid-cols-3 gap-2 mt-3">
+          {it.options.map(o => (
+            <button key={o.k} onClick={()=>reply(o.k)}
+              className="text-left px-3 py-2 rounded-lg bg-[#16213a] hover:bg-[#1c2c4a] border border-[#243152]">
+              <div className="text-sm font-semibold">{o.label}</div>
+              {o.hint && <div className="text-[11px] text-slate-400 mt-0.5">{o.hint}</div>}
+            </button>
+          ))}
+        </div>
+      )}
+      {it.tab && (
+        <button onClick={()=>setTab(it.tab)} className="mt-3 text-xs text-emerald-300 hover:underline">
+          Open {INBOX_TAB_NAMES[it.tab] || it.tab} →
+        </button>
+      )}
+    </Card>
+  );
+}
+
+// The Inbox tab. Returns an element.
+function InboxView({G, commit, tShow, setTab}){
+  inboxSync(G);
+  const [filter, setFilter] = useState("all");
+  const [openId, setOpenId] = useState(null);
+  const list = inboxList(G);
+  const shown = list.filter(it => inboxFilterMatch(it, filter));
+  const open = list.find(it => it.id === openId) || shown[0] || null;
+  const openItem = it => {
+    setOpenId(it.id);
+    if(!it.read){ it.read = true; commit(G); }
+  };
+  const markAllRead = () => { list.forEach(it => { it.read = true; }); commit(G); };
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="text-xl font-bold mr-2">📥 Inbox</div>
+        {INBOX_FILTERS.map(([k, label]) => (
+          <button key={k} onClick={()=>setFilter(k)}
+            className={"px-3 py-1 rounded-md text-sm " + (filter === k ? "bg-emerald-500 text-slate-900 font-semibold" : "text-slate-300 hover:bg-[#16213a]")}>
+            {label}
+          </button>
+        ))}
+        <button onClick={markAllRead} className="ml-auto text-xs text-slate-400 hover:text-slate-200">Mark all read</button>
+      </div>
+      <div className="grid md:grid-cols-5 gap-3">
+        <div className="md:col-span-2 space-y-1.5 max-h-[70vh] overflow-y-auto">
+          {shown.length
+            ? shown.map(it => <InboxRow key={it.id} it={it} active={!!open && open.id === it.id} onOpen={()=>openItem(it)} />)
+            : <div className="text-sm text-slate-500 p-3">Nothing here.</div>}
+        </div>
+        <div className="md:col-span-3">
+          <InboxDetail G={G} it={open} commit={commit} tShow={tShow} setTab={setTab} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function NewsFeed({G}){
   const news = G.news||[];
   return (
@@ -11035,6 +11561,7 @@ function SettingsModal({G, commit, tShow, onClose}){
           <Toggle k="morale" label="Player morale & form" desc="Form streaks and happiness affect performance." />
           <Toggle k="internationals" label="International management" desc="Manage your nation between club seasons." />
           <Toggle k="watchMatches" label="Watch my matches" desc="Live match view with halftime subs (off = instant sim)." def={false} />
+          <Toggle k="inboxStops" label="Stop for decisions" desc="Bids, transfer requests and the media hold the Continue buttons until you answer them in the Inbox." />
           <div className="text-xs text-slate-500 border-t border-[#1d2940] pt-3">Historical records are always saved regardless of these toggles. Save version {SAVE_VERSION}. Use Save File for backups.</div>
         </div>
       </div>
