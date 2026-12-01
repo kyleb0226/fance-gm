@@ -49,10 +49,12 @@ const PlayerCtx = React.createContext(null);
      sim loop · what-if replay · season card · auto-manage / bulk sim · live match
      offseason · award voting · youth (5v5) · hall of fame · internationals · preseason
      transfers · loans · owner · job security · manager career / legacy · news
-     FOOTBALL MANAGER LAYER (Dec 2026): INBOX
+     FOOTBALL MANAGER LAYER (Dec 2026): INBOX · FM HELPERS · FM MODIFIERS
+       · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS
      save / load · new game
    Screens (React)
-     navigation · League Rules screen · menu / splash · hub · squad · tactics / formation
+     navigation · League Rules screen · menu / splash · hub · LIVE MATCH (UI) · 2D HIGHLIGHTS
+     squad · OPPOSITION INSTRUCTIONS (UI) · tactics / formation
      league table · players browser · clubs browser · leaders · cup · fixtures · transfers
      free agents · youth · stadium · finances · awards / hof · nation · records / history
      INBOX (UI) · news · offseason · box score · what-if (UI) · season card (UI)
@@ -2161,17 +2163,20 @@ const TACTIC_MOD = {
 const PRESS_MOD = { high:{xgFor:1.06,xgAgainst:1.08,drain:1.15}, mid:{xgFor:1,xgAgainst:1,drain:1}, low:{xgFor:0.95,xgAgainst:0.92,drain:0.9} };
 const TEMPO_MOD = { fast:{xgFor:1.05,xgAgainst:1.04,drain:1.08}, normal:{xgFor:1,xgAgainst:1,drain:1}, slow:{xgFor:0.96,xgAgainst:0.97,drain:0.93} };
 const WIDTH_MOD = { wide:{xgFor:1.05,xgAgainst:1.03}, normal:{xgFor:1,xgAgainst:1}, narrow:{xgFor:0.95,xgAgainst:0.95} };
-function tacticMods(club){
+// `opp` and `players` are optional: with them, the FM layer's opposition instructions
+// (fmMods) apply. AI clubs never have any, so for them this is unchanged.
+function tacticMods(club, opp, players){
   const m = TACTIC_MOD[club.tactic||"balanced"], instr = club.instr||{};
   const pr=PRESS_MOD[instr.press||"mid"], te=TEMPO_MOD[instr.tempo||"normal"], wi=WIDTH_MOD[instr.width||"normal"];
   const fam = club.formFam!=null?clamp(club.formFam,0,100):100;
   const famFor = 0.92 + 0.08*(fam/100);   // an unsettled shape creates fewer clear chances
   // specialist coaches: small permanent edges for the club paying their wages
   const attC = COACH_ATT_MULT[coachLvl(club,"att")], defC = COACH_DEF_MULT[coachLvl(club,"def")], fitC = COACH_FIT_MULT[coachLvl(club,"fit")];
+  const fm = fmMods(club, opp, players);   // FM layer: 1 for AI clubs
   return {
-    xgFor: m.xgFor*pr.xgFor*te.xgFor*wi.xgFor*famFor*attC,
-    xgAgainst: m.xgAgainst*pr.xgAgainst*te.xgAgainst*wi.xgAgainst*defC,
-    drain: (pr.drain||1)*(te.drain||1)*fitC,
+    xgFor: m.xgFor*pr.xgFor*te.xgFor*wi.xgFor*famFor*attC*fm.xgFor,
+    xgAgainst: m.xgAgainst*pr.xgAgainst*te.xgAgainst*wi.xgAgainst*defC*fm.xgAgainst,
+    drain: (pr.drain||1)*(te.drain||1)*fitC*fm.drain,
   };
 }
 // Rebuild formation familiarity a little each matchday (played clubs settle into
@@ -2207,7 +2212,7 @@ function simMatch(home, away, players, opts={}){
   const hDef = (0.55*n01(uH.DEF) + 0.30*n01(uH.MID) + 0.15*n01(uH.ATT));
   const aAtt = (0.55*n01(uA.ATT) + 0.30*n01(uA.MID) + 0.15*n01(uA.DEF));
   const aDef = (0.55*n01(uA.DEF) + 0.30*n01(uA.MID) + 0.15*n01(uA.ATT));
-  const tH = tacticMods(home), tA = tacticMods(away);
+  const tH = tacticMods(home, away, players), tA = tacticMods(away, home, players);
   const homeAdv = neutral ? 1 : 1.12 * pitchTierOf(home).xg, awayAdv = neutral ? 1 : 0.92;
   // each league has its own goals environment (Germany end-to-end, Italy tactical)
   const styleG = !opts.cup ? (((COUNTRIES[home.country||0]||{}).styleG) || 1) : 1;
@@ -2362,7 +2367,7 @@ function applyMatch(home, away, hs, as, players, box, opts){
   // minutes reduced accordingly. Events are recorded for the box score.
   function credit(side, club, sideKey){
     const matchEnd = box.extraTime ? 120 : 90;
-    const drain = tacticMods(club).drain;   // high press / fast tempo tires players faster
+    const drain = tacticMods(club, club===home?away:home, players).drain;   // high press / fast tempo tires players faster
     const maxSubs = (rules(G).subs||3) + (box.extraTime ? 2 : 0);
     const xiIds = new Set(side.map(({p})=>p.id));
     const bench = (club.bench||[]).map(id=>players[id]).filter(p=>p && isAvailable(p) && !xiIds.has(p.id) && p.pos!=="GK" && !(p.positions||[]).includes("GK"));
@@ -3274,6 +3279,7 @@ function simRoundInner(G){
   G.day++;
   if(G.splitPlan) applySplits(G);   // a split-season league reaches its split
   if(G.day >= G.schedule.length){ G.phase = "offseason"; finalizeSeason(G); }
+  inboxOppReport(G);   // FM layer: the assistant's report on the next league opponent
 }
 // A compact in-season transfer flurry on deadline day: solvent AI clubs make a few
 // quick upgrade signings, plus an extra wave of offers for the user's squad.
@@ -3654,31 +3660,39 @@ function addCompL(p, k, n=1){
   if(!p.compStats.L) p.compStats.L=emptyStats();
   p.compStats.L[k] = (p.compStats.L[k]||0) + n;
 }
-function livePlayHalf(G, M){
-  M.half++;
+// Plays the next `mins` minutes of the watched match. FM layer (Dec 2026): the match
+// pauses every 15 minutes (LIVE_STOPS) instead of only at half time, so every rate below
+// scales with the span's length; six 15-minute spans add up to the same match as the
+// old two halves. Team talks and touchline shouts come in through liveBoosts.
+function livePlaySpan(G, M, mins){
+  const start = M.minute || 0;
+  M.minute = start + mins;
+  M.half = M.minute <= 45 ? 1 : 2;
+  const per45 = mins / 45;   // the event rates below were written per half
   const players=G.players, home=G.clubs[M.homeId], away=G.clubs[M.awayId];
   ensureXI(home, players); ensureXI(away, players);
   ensureSetPieces(home, players); ensureSetPieces(away, players);
   const H=fieldedXI(home, players), A=fieldedXI(away, players);
   MORALE_ON = !G.settings || G.settings.morale!==false;
   const uH=unitRatings(home, players), uA=unitRatings(away, players);
-  const note=(lineup,side)=>lineup.forEach(({p,slot})=>{ M.appeared[p.id]=true; if(M.half===1) M.started[p.id]=true; M.minutes[p.id]=(M.minutes[p.id]||0)+45; M.sideOf[p.id]=side; M.slotOf[p.id]=slot; });
+  const note=(lineup,side)=>lineup.forEach(({p,slot})=>{ M.appeared[p.id]=true; if(start===0) M.started[p.id]=true; M.minutes[p.id]=(M.minutes[p.id]||0)+mins; M.sideOf[p.id]=side; M.slotOf[p.id]=slot; });
   note(H,"H"); note(A,"A");
   const hAtt=(0.55*n01(uH.ATT)+0.30*n01(uH.MID)+0.15*n01(uH.DEF));
   const hDef=(0.55*n01(uH.DEF)+0.30*n01(uH.MID)+0.15*n01(uH.ATT));
   const aAtt=(0.55*n01(uA.ATT)+0.30*n01(uA.MID)+0.15*n01(uA.DEF));
   const aDef=(0.55*n01(uA.DEF)+0.30*n01(uA.MID)+0.15*n01(uA.ATT));
-  const tH=tacticMods(home), tA=tacticMods(away);
+  const tH=tacticMods(home, away, players), tA=tacticMods(away, home, players);
   const styleG=((COUNTRIES[home.country||0]||{}).styleG)||1;   // watched games are always league fixtures
-  let xgH=clamp(1.32*Math.exp(1.7*(hAtt-aDef))*tH.xgFor*tA.xgAgainst*1.12*pitchTierOf(home).xg*styleG,0.15,5.5)/2;
-  let xgA=clamp(1.32*Math.exp(1.7*(aAtt-hDef))*tA.xgFor*tH.xgAgainst*0.92*styleG,0.15,5.5)/2;
+  let xgH=clamp(1.32*Math.exp(1.7*(hAtt-aDef))*tH.xgFor*tA.xgAgainst*1.12*pitchTierOf(home).xg*styleG,0.15,5.5)*mins/90;
+  let xgA=clamp(1.32*Math.exp(1.7*(aAtt-hDef))*tA.xgFor*tH.xgAgainst*0.92*styleG,0.15,5.5)*mins/90;
   // Clinical finishers/creators genuinely create a few extra goals for the team, on
   // top of getting disproportionate credit when a goal happens (SCORE_W/CREATE_W below).
   if(MORALE_ON){
     const traitBoost = lineup => { let pk=0, pm=0; lineup.forEach(({p})=>{ if(hasTrait(p,"poacher")) pk++; if(hasTrait(p,"playmaker")) pm++; }); return 1+Math.min(pk,2)*0.04+Math.min(pm,2)*0.04; };
     xgH = clamp(xgH*traitBoost(H), 0.15, 6); xgA = clamp(xgA*traitBoost(A), 0.15, 6);
   }
-  const gh=poisson(xgH), ga=poisson(xgA), base=(M.half-1)*45;
+  { const lb = liveBoosts(G, M); xgH *= lb.H; xgA *= lb.A; }   // team talk + touchline shout
+  const gh=poisson(xgH), ga=poisson(xgA), base=start;
   M.xgHTot=(M.xgHTot||0)+xgH; M.xgATot=(M.xgATot||0)+xgA;
   const scoreSide=(lineup,n,key,club)=>{ for(let i=0;i<n;i++){
     let sc=wpick(lineup,o=>(SCORE_W[o.slot]||0)*(0.5+n01(o.p.sho))*(hasTrait(o.p,"poacher")?1.6:1));
@@ -3689,15 +3703,16 @@ function livePlayHalf(G, M){
     if(penT&&chance(0.09)){ sc=penT; tag="PK"; } else if(fkT&&chance(0.05)){ sc=fkT; tag="FK"; }
     sc.p.stats.G++; addCompL(sc.p,"G"); M.gBy[sc.p.id]=(M.gBy[sc.p.id]||0)+1;
     if(tag){ sc.p.stats[tag]++; addCompL(sc.p,tag); }
-    const min=base+rint(1,45); let assist=null;
+    const min=base+rint(1,mins); let assist=null;
     if(!tag && chance(0.72)){ const a2=wpick(lineup.filter(o=>o!==sc),o=>(CREATE_W[o.slot]||0)*(0.5+n01(o.p.pas*0.6+o.p.dri*0.4))*(hasTrait(o.p,"playmaker")?1.6:1)); if(a2){ a2.p.stats.A++; a2.p.stats.KP++; addCompL(a2.p,"A"); addCompL(a2.p,"KP"); M.aBy[a2.p.id]=(M.aBy[a2.p.id]||0)+1; assist=a2.p.name; } }
     M.events.push({min,side:key,name:sc.p.name,assist,pk:tag==="PK",fk:tag==="FK"}); if(key==="H")M.hs++; else M.as++; } };
   scoreSide(H,gh,"H",home); scoreSide(A,ga,"A",away);
   [[H,home],[A,away]].forEach(([lineup,club])=>{
     const taker=club.setPieces&&club.setPieces.pen?lineup.find(o=>o.p.id===club.setPieces.pen):null;
-    if(taker&&chance(0.025)){ taker.p.stats.PKM++; addCompL(taker.p,"PKM"); }   // halved per-half vs full-match rate
+    if(taker&&chance(0.025*per45)){ taker.p.stats.PKM++; addCompL(taker.p,"PKM"); }   // halved per-half vs full-match rate
   });
-  const shH=clamp(round(xgH/0.11+gauss(0,1)),gh,18), shA=clamp(round(xgA/0.11+gauss(0,1)),ga,18);
+  const shCap=Math.max(3, round(18*per45));
+  const shH=clamp(round(xgH/0.11+gauss(0,1)),gh,shCap), shA=clamp(round(xgA/0.11+gauss(0,1)),ga,shCap);
   const sotH=clamp(round(shH*(0.30+0.12*n01(uH.ATT))),gh,shH), sotA=clamp(round(shA*(0.30+0.12*n01(uA.ATT))),ga,shA);
   M.shH+=shH; M.shA+=shA; M.sotH+=sotH; M.sotA+=sotA;
   const spread=(lineup,shots,sot,xg)=>{ for(let i=0;i<shots;i++){ const o=wpick(lineup,q=>(SCORE_W[q.slot]||0)*(0.5+n01(q.p.sho))); if(!o)continue; o.p.stats.SH++; addCompL(o.p,"SH"); if(i<sot){ o.p.stats.SOT++; addCompL(o.p,"SOT"); } const xgAdd=+(xg/Math.max(1,shots)).toFixed(2); o.p.stats.xG+=xgAdd; addCompL(o.p,"xG",xgAdd);} const kp=Math.max(0,round(shots*0.55)); for(let i=0;i<kp;i++){ const o=wpick(lineup,q=>(CREATE_W[q.slot]||0)*(0.5+n01(q.p.pas))*(hasTrait(q.p,"playmaker")?1.5:1)); if(o){ o.p.stats.KP++; addCompL(o.p,"KP"); } } };
@@ -3709,17 +3724,20 @@ function livePlayHalf(G, M){
   const pushM = (min,key,type,text)=>M.moments.push({min,side:key,type,text});
   [["H",H,A,shH,sotH,gh],["A",A,H,shA,sotA,ga]].forEach(([key,side,opp,sh,sot,goals])=>{
     const saved=Math.max(0,sot-goals), off=Math.max(0,sh-sot), gk=gkOf(opp);
-    for(let i=0;i<Math.min(saved,2);i++){ if(chance(0.55)){ const a=attk(side); if(a&&gk) pushM(base+rint(1,45),key,"save",`🧤 ${gk.p.name} denies ${a.p.name} with a fine save`); } }
-    if(off>0 && chance(0.5)){ const a=attk(side); if(a) pushM(base+rint(1,45),key,"miss",`😮 ${a.p.name} ${pick(["fires just wide","blazes over","drags it wide"])}`); }
-    if(chance(0.06)){ const a=attk(side); if(a) pushM(base+rint(1,45),key,"post",`💥 ${a.p.name} rattles the ${pick(["post","crossbar"])}!`); }
-    if(chance(0.33)){ const b=pick(side); if(b && b.slot!=="GK") pushM(base+rint(1,45),key,"card",`🟨 ${b.p.name} is booked`); }
+    for(let i=0;i<Math.min(saved,2);i++){ if(chance(0.55)){ const a=attk(side); if(a&&gk) pushM(base+rint(1,mins),key,"save",`🧤 ${gk.p.name} denies ${a.p.name} with a fine save`); } }
+    if(off>0 && chance(0.5)){ const a=attk(side); if(a) pushM(base+rint(1,mins),key,"miss",`😮 ${a.p.name} ${pick(["fires just wide","blazes over","drags it wide"])}`); }
+    if(chance(0.06*per45)){ const a=attk(side); if(a) pushM(base+rint(1,mins),key,"post",`💥 ${a.p.name} rattles the ${pick(["post","crossbar"])}!`); }
+    if(chance(0.33*per45)){ const b=pick(side); if(b && b.slot!=="GK") pushM(base+rint(1,mins),key,"card",`🟨 ${b.p.name} is booked`); }
   });
-  if(M.half>=2) M.done=true;
+  if(M.minute>=90) M.done=true;
 }
+// The old two-halves call, kept for anything that still plays a half at a time.
+function livePlayHalf(G, M){ livePlaySpan(G, M, 45); }
+
 function liveFinish(G, M){
   const players=G.players, home=G.clubs[M.homeId], away=G.clubs[M.awayId];
   const ids=Object.keys(M.appeared);
-  const drainOf={[home.id]:tacticMods(home).drain, [away.id]:tacticMods(away).drain};
+  const drainOf={[home.id]:tacticMods(home, away, players).drain, [away.id]:tacticMods(away, home, players).drain};
   ids.forEach(id=>{ const p=players[id]; if(!p)return; p.stats.App++; addCompL(p,"App"); if(M.started[id]){ p.stats.Start=(p.stats.Start||0)+1; addCompL(p,"Start"); } const mins=M.minutes[id]||90; p.stats.Min+=mins; addCompL(p,"Min",mins); const dr=drainOf[p.teamId]||1; const loss=Math.round(mins/90*rint(18,26)*dr*(hasTrait(p,"engine")?0.6:1)); p.fitness=clamp((p.fitness!=null?p.fitness:100)-loss,0,100); });
   const gkOf=side=>ids.find(id=>M.sideOf[id]===side && M.slotOf[id]==="GK");
   const gh=gkOf("H"), ga=gkOf("A");
@@ -3753,7 +3771,7 @@ function liveFinish(G, M){
   G.lastMatch={ season:G.season, day:G.day+1, comp:"League", home:home.abbr, away:away.abbr, homeName:home.name, awayName:away.name, hs:M.hs, as:M.as, neutral:false, cup:false,
     hScorers:M.events.filter(e=>e.side==="H").map(e=>({name:e.name,min:e.min,assist:e.assist,pk:e.pk,fk:e.fk})),
     aScorers:M.events.filter(e=>e.side==="A").map(e=>({name:e.name,min:e.min,assist:e.assist,pk:e.pk,fk:e.fk})),
-    motm:motm?motm.name:null, stat:{possH:poss,possA:100-poss,shH:M.shH,shA:M.shA,sotH:M.sotH,sotA:M.sotA,xgH:0,xgA:0}, timeline:tl,
+    motm:motm?motm.name:null, stat:{possH:poss,possA:100-poss,shH:M.shH,shA:M.shA,sotH:M.sotH,sotA:M.sotA,xgH:+(M.xgHTot||0).toFixed(2),xgA:+(M.xgATot||0).toFixed(2)}, timeline:tl,
     wi: whatIfCtx(home, away, players, {}) };
   G.lastMatches=[G.lastMatch]; G._lmDay=G.day;   // seed this week's results with the watched game; cups append below
   logNews(G,"match",`${home.abbr} ${M.hs}-${M.as} ${away.abbr}`,G.userTeamId);
@@ -5412,10 +5430,14 @@ function logNews(G, type, msg, teamId){
    FOOTBALL MANAGER LAYER (Dec 2026)
    Kyle asked for the soccer game to play more like Football Manager. The
    sections below add FM's systems on top of the existing engine:
-     INBOX ........ everything that needs the manager, in one list
+     INBOX ........................ everything that needs the manager, in one list
+     FM HELPERS ................... fmHash / fmNoise (repeatable flavour, no RNG draws)
+     FM MODIFIERS ................. fmMods: the one hook into tacticMods for your club
+     OPPOSITION REPORT & INSTRUCTIONS
+     TEAM TALKS & TOUCHLINE SHOUTS  (the watched match; see also LIVE MATCH (UI))
    Unless a section says otherwise, nothing here changes how AI clubs play, so the
    league's calibrated numbers (goals, points, development) stay where they were.
-   Tests: node tools/simtest.js inbox
+   Tests: node tools/simtest.js inbox | matchday
    ========================================================================= */
 
 // ===== INBOX =====
@@ -5713,6 +5735,256 @@ function inboxBoardWarning(G){
     title:"The board is losing patience",
     body:`Board confidence is down to ${conf}/100. Results need to improve quickly, ` +
       "or the board will look for a new manager." });
+}
+
+// ===== FM HELPERS =====
+
+// A stable 32-bit hash of any values (FNV-1a over their text). Returns a number.
+function fmHash(...parts){
+  const s = parts.join("|");
+  let h = 2166136261;
+  for(let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// A repeatable 0..1 number for these values. FM flavour (player reactions, highlight
+// paths) uses this instead of the game's RNG, so turning a feature on never shifts the
+// seeded sequence the rest of the simulation and the harness depend on.
+function fmNoise(...parts){
+  return mulberry32(fmHash(...parts))();
+}
+
+// ===== FM MODIFIERS =====
+// The single hook through which FM systems change how YOUR club plays: tacticMods()
+// multiplies these in, in both the quick sim and the watched match. Every term is
+// exactly 1 for AI clubs (they never set opposition instructions), so the league's
+// calibration is untouched. Returns { xgFor, xgAgainst, drain }.
+function fmMods(club, opp, players){
+  const m = { xgFor:1, xgAgainst:1, drain:1 };
+  const oi = club && club.oppInstr;
+  if(!oi || !opp || oi.vs !== opp.id) return m;
+  if(oi.mark != null && players){
+    m.xgAgainst *= 1 - OPP_MARK_CUT * markedShare(opp, players, oi.mark);
+    m.xgFor *= OPP_MARK_COST;
+  }
+  ["press", "deep"].forEach(k => {
+    if(!oi[k]) return;
+    const e = OPP_INSTR[k];
+    m.xgFor *= e.xgFor || 1;
+    m.xgAgainst *= e.xgAgainst || 1;
+    m.drain *= e.drain || 1;
+  });
+  return m;
+}
+
+// ===== OPPOSITION REPORT & INSTRUCTIONS =====
+// Before each league match the assistant manager files a report on the opponent: shape,
+// form, danger man and where they look weak. On the Tactics screen you then set
+// opposition instructions for that one fixture (user.oppInstr = { vs, mark, press, deep }).
+// They act only through fmMods, so only your club's numbers move.
+
+const OPP_MARK_CUT = 0.30;    // tight marking takes ~30% off the marked man's share of their threat
+const OPP_MARK_COST = 0.98;   // …and costs you ~2% of your own chances (a man tied up marking)
+const OPP_INSTR = {
+  press: { label:"Press their build-up", desc:"Fewer chances for them, but your players tire faster.",
+           xgAgainst:0.96, drain:1.10 },
+  deep:  { label:"Sit deep against them", desc:"Fewer chances for them, and fewer for you.",
+           xgAgainst:0.93, xgFor:0.92 },
+};
+
+// The user's next unplayed league fixture, looking past any byes:
+// { game, opp, home, day } or null.
+function nextUserFixture(G){
+  if(G.phase !== "regular") return null;
+  for(let d = G.day; d < G.schedule.length; d++){
+    const g = (G.schedule[d] || []).find(x => !x.played && (x.home === G.userTeamId || x.away === G.userTeamId));
+    if(!g) continue;
+    const home = g.home === G.userTeamId;
+    return { game:g, opp:G.clubs[home ? g.away : g.home], home, day:d };
+  }
+  return null;
+}
+
+// How much of a side's scoring threat one fielded player carries (0..1), by the same
+// weights the engine uses to pick a scorer. Returns 0 if he isn't playing.
+function markedShare(club, players, pid){
+  const xi = fieldedXI(club, players);
+  const w = o => (SCORE_W[o.slot] || 0) * (0.5 + n01(o.p.sho));
+  const total = xi.reduce((s, o) => s + w(o), 0);
+  const him = xi.find(o => o.p.id === pid);
+  return total && him ? w(him) / total : 0;
+}
+
+// The opponent's most dangerous fielded player. Returns { p, share } or null.
+function dangerMan(club, players){
+  ensureXI(club, players);
+  const xi = fieldedXI(club, players);
+  if(!xi.length) return null;
+  const best = xi.slice().sort((a, b) => markedShare(club, players, b.p.id) - markedShare(club, players, a.p.id))[0];
+  return { p:best.p, share:markedShare(club, players, best.p.id) };
+}
+
+// The assistant's report on an opponent, as plain lines. Returns { title, lines, danger }.
+function oppReport(G, opp, home){
+  const user = G.clubs[G.userTeamId];
+  ensureXI(user, G.players);
+  ensureXI(opp, G.players);
+  const us = unitRatings(user, G.players), them = unitRatings(opp, G.players);
+  const dm = dangerMan(opp, G.players);
+  const form = (opp.form5 || []).join("") || "no games yet";
+  const lines = [
+    `They line up ${opp.formation || "4-3-3"}, ${opp.tactic || "balanced"}. Form: ${form}.`,
+    `Units (ours v theirs): attack ${Math.round(us.ATT)} v ${Math.round(them.ATT)}, ` +
+      `midfield ${Math.round(us.MID)} v ${Math.round(them.MID)}, defence ${Math.round(us.DEF)} v ${Math.round(them.DEF)}.`,
+  ];
+  if(dm) lines.push(`Danger man: ${dm.p.name} (${dm.p.pos}, rated ${dm.p.ovr}, ${dm.p.stats.G || 0} goals). ` +
+    `He carries about ${Math.round(dm.share * 100)}% of their threat.`);
+  if(us.ATT - them.DEF >= 4) lines.push("Their defence looks weaker than our attack: we can go at them.");
+  if(them.ATT - us.DEF >= 4) lines.push("Their attack is stronger than our back line: consider sitting deeper.");
+  if(dm && dm.share >= 0.22) lines.push(`Tight-marking ${dm.p.name} would take a real slice out of their threat.`);
+  if((opp.tactic || "") === "attacking") lines.push("They push men forward and leave space behind them.");
+  return { title:`Opposition report: ${opp.name} (${home ? "home" : "away"})`, lines, danger:dm };
+}
+
+// Files the report on the next league opponent once per fixture. Idempotent, so it is
+// safe to call after every matchday and when the Hub opens. Returns nothing.
+function inboxOppReport(G){
+  const fx = nextUserFixture(G);
+  if(!fx || !fx.opp) return;
+  const key = "opp:" + G.season + ":" + fx.day;
+  if(inboxList(G).some(x => x.key === key)) return;
+  const r = oppReport(G, fx.opp, fx.home);
+  inboxAdd(G, { key, kind:"scout", tab:"tactics", title:r.title,
+    body:r.lines.join("\n") + "\nSet opposition instructions on the Tactics screen." });
+}
+
+// Sets (or clears, with v = null/false) one opposition instruction for the next fixture.
+// Returns nothing.
+function setOppInstr(G, k, v){
+  const fx = nextUserFixture(G);
+  const user = G.clubs[G.userTeamId];
+  if(!fx) return;
+  if(!user.oppInstr || user.oppInstr.vs !== fx.opp.id) user.oppInstr = { vs:fx.opp.id, mark:null, press:false, deep:false };
+  user.oppInstr[k] = v;
+}
+
+// ===== TEAM TALKS & TOUCHLINE SHOUTS (live match) =====
+// FM's two ways to talk to the team during a watched match. A team talk (before kick-off,
+// at half time, at full time) lands well or badly depending on the situation and on each
+// player's personality: it moves morale, and before a half it shades the team's chances
+// for that half. A shout is a standing instruction from the touchline until you change it.
+// Both exist only in the watched match; the quick sim is unchanged.
+
+const TALK_XG_SWING = 0.05;   // a perfect team talk is worth about +5% chances for the next half
+const TALK_MORALE = 6;        // and up to about ±6 morale for each player
+
+// What each talk suits. `fit` (-1..1) is how well it lands in each situation.
+const TEAM_TALKS = {
+  pre: [
+    { k:"calm",   label:"No pressure, enjoy it", fit:{ favourite:-0.3, even:0.3, underdog:0.8 } },
+    { k:"expect", label:"I expect a win",        fit:{ favourite:0.8, even:0.3, underdog:-0.6 } },
+    { k:"fight",  label:"I want to see a fight", fit:{ favourite:0.2, even:0.6, underdog:0.5 } },
+    { k:"none",   label:"Say nothing",           fit:{ favourite:0, even:0, underdog:0 } },
+  ],
+  ht: [
+    { k:"praise", label:"Keep this up",           fit:{ winning:0.8, drawing:0.2, losing:-0.6 } },
+    { k:"demand", label:"Not good enough",        fit:{ winning:-0.5, drawing:0.5, losing:0.8 } },
+    { k:"calm",   label:"Settle down, stay calm", fit:{ winning:0.3, drawing:0.3, losing:0.2 } },
+    { k:"none",   label:"Say nothing",            fit:{ winning:0, drawing:0, losing:0 } },
+  ],
+  ft: [
+    { k:"praise", label:"Well done today",        fit:{ won:0.8, drew:0.3, lost:-0.4 } },
+    { k:"critic", label:"That wasn't acceptable", fit:{ won:-0.6, drew:0.2, lost:0.5 } },
+    { k:"none",   label:"Say nothing",            fit:{ won:0, drew:0, lost:0 } },
+  ],
+};
+
+// Standing touchline instructions. Multipliers on your chances (xgFor) and theirs (xgAgainst).
+const SHOUTS = {
+  none:      { label:"No shout",    desc:"Let them play.",                                   xgFor:1.00, xgAgainst:1.00 },
+  demand:    { label:"Demand more", desc:"Take more risks: more chances at both ends.",      xgFor:1.08, xgAgainst:1.05 },
+  tighten:   { label:"Tighten up",  desc:"Protect what you have: fewer chances at both ends.", xgFor:0.92, xgAgainst:0.90 },
+  encourage: { label:"Encourage",   desc:"Lift heads after a setback.",                      xgFor:1.03, xgAgainst:1.00 },
+  focus:     { label:"Concentrate", desc:"Cut out the mistakes at the back.",                xgFor:0.98, xgAgainst:0.95 },
+};
+
+// Which side ("H"/"A") the user is in the watched match.
+function liveUserSide(G, M){
+  return M.homeId === G.userTeamId ? "H" : "A";
+}
+
+// The situation a talk is judged against. Before kick-off: favourite / even / underdog
+// (squad strength, with home advantage worth about 1.5). Half time: winning / drawing /
+// losing. Full time: won / drew / lost. Returns a string.
+function talkContext(G, M, when){
+  const side = liveUserSide(G, M);
+  const mine = side === "H" ? M.hs : M.as, theirs = side === "H" ? M.as : M.hs;
+  if(when === "ht") return mine > theirs ? "winning" : mine < theirs ? "losing" : "drawing";
+  if(when === "ft") return mine > theirs ? "won" : mine < theirs ? "lost" : "drew";
+  const user = G.clubs[G.userTeamId], opp = G.clubs[side === "H" ? M.awayId : M.homeId];
+  const gap = clubStrength(user, G.players) - clubStrength(opp, G.players) + (side === "H" ? 1.5 : -1.5);
+  return gap >= 3 ? "favourite" : gap <= -3 ? "underdog" : "even";
+}
+
+// How one player took a talk (s is his reaction, -1..1). Returns { emoji, label }.
+function talkReaction(s, ctx){
+  if(s >= 0.45) return { emoji:"🔥", label:"Fired up" };
+  if(s >= 0.15) return { emoji:"🙂", label:"Motivated" };
+  if(s > -0.15) return { emoji:"😐", label:"Unmoved" };
+  const ahead = ctx === "favourite" || ctx === "winning" || ctx === "won";
+  if(s > -0.45) return ahead ? { emoji:"😏", label:"Complacent" } : { emoji:"😟", label:"Nervous" };
+  return { emoji:"😠", label:"Annoyed" };
+}
+
+// Gives the team talk `k` at `when` ("pre" | "ht" | "ft"): each player's reaction moves his
+// morale, and (before a half) the average reaction sets M.talkBoost for that half.
+// Returns the record kept on M.talks[when], or null.
+function applyTeamTalk(G, M, when, k){
+  const talk = (TEAM_TALKS[when] || []).find(t => t.k === k);
+  if(!talk) return null;
+  const ctx = talkContext(G, M, when);
+  const fit = talk.fit[ctx] || 0;
+  const side = liveUserSide(G, M);
+  const user = G.clubs[G.userTeamId];
+  const ids = when === "ft"
+    ? Object.keys(M.appeared).filter(id => M.sideOf[id] === side)
+    : (user.xi || []).map(String);
+  const moraleOn = !G.settings || G.settings.morale !== false;
+  let total = 0;
+  const reactions = [];
+  ids.forEach(id => {
+    const p = G.players[id];
+    if(!p) return;
+    // Personality decides how hard a talk lands; a repeatable per-player wobble keeps
+    // the room from reacting as one.
+    const wobble = (fmNoise("talk", G.season, G.day, when, k, id) - 0.5) * 0.6;
+    const s = clamp(fit * personalityOf(p).moraleSwing + wobble, -1, 1);
+    total += s;
+    if(moraleOn) p.morale = clamp(Math.round((p.morale == null ? 70 : p.morale) + s * TALK_MORALE), 0, 100);
+    reactions.push(Object.assign({ id:p.id, name:p.name }, talkReaction(s, ctx)));
+  });
+  const avg = reactions.length ? total / reactions.length : 0;
+  if(when !== "ft") M.talkBoost = 1 + clamp(avg, -1, 1) * TALK_XG_SWING;
+  M.talks = M.talks || {};
+  M.talks[when] = { k, label:talk.label, ctx, avg, reactions };
+  return M.talks[when];
+}
+
+// The FM multipliers on each side's chances for the next span of the watched match: the
+// team talk and the shout move the user's side; the shout also moves the opponent's.
+// Returns { H, A }.
+function liveBoosts(G, M){
+  const shout = SHOUTS[M.shout || "none"] || SHOUTS.none;
+  const mine = (M.talkBoost || 1) * shout.xgFor, theirs = shout.xgAgainst;
+  return liveUserSide(G, M) === "H" ? { H:mine, A:theirs } : { H:theirs, A:mine };
+}
+
+// The live possession estimate (the same formula the full-time report uses). Returns a
+// percentage for the home side.
+function livePossession(G, M){
+  const home = G.clubs[M.homeId], away = G.clubs[M.awayId];
+  const mid = c => n01(unitRatings(c, G.players).MID);
+  return clamp(round(50 + (mid(home) - mid(away)) * 45 + 2), 28, 72);
 }
 
 /* ----------------------------- save / load ----------------------------- */
@@ -6860,114 +7132,447 @@ function Splash({onStart, onBack}){
 function hashStr(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
 
 /* ----------------------------- hub ------------------------------------- */
+// ===== LIVE MATCH (UI) =====
+// The watched match, FM style: a pre-match team talk (with the assistant's report on the
+// opponent), the match in 15-minute spans with a 2D replay of each span's big moments,
+// touchline shouts, tactic changes and substitutions at every pause, a half-time talk and
+// a full-time talk. The engine side is livePlaySpan / applyTeamTalk / liveBoosts.
+
+const LIVE_STOPS = [15, 30, 45, 60, 75, 90];   // the match pauses at each of these minutes
+const LIVE_STOP_NAMES = { 45:"half time", 90:"full time" };
+const TALK_TITLES = { pre:"Pre-match team talk", ht:"Half-time team talk", ft:"Full-time team talk" };
+const TALK_SITUATION = {
+  favourite:"You go in as favourites", even:"An even contest", underdog:"You go in as underdogs",
+  winning:"You're ahead", drawing:"It's level", losing:"You're behind",
+  won:"You won", drew:"You drew", lost:"You lost",
+};
+
+// Goals, saves, misses and woodwork between two minutes (cards are left out), oldest
+// first. Returns [{ min, side, type, text }].
+function liveMomentsBetween(M, from, to){
+  const goals = (M.events || []).map(e => ({ min:e.min, side:e.side, type:"goal",
+    text:`⚽ GOAL — ${e.name}${e.assist ? ` (assist ${e.assist})` : e.pk ? " (pen)" : e.fk ? " (free kick)" : ""}` }));
+  const others = (M.moments || []).filter(m => m.type !== "card");
+  return goals.concat(others)
+    .filter(m => m.min > from && m.min <= to)
+    .sort((a, b) => a.min - b.min);
+}
+
+// Shown when there is no fixture to watch. Returns an element.
+function LiveNoMatch({onClose}){
+  return (
+    <div className="fixed inset-0 bg-black/70 z-[55] flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-[#101a30] border border-[#1d2940] rounded-xl p-6" onClick={e=>e.stopPropagation()}>
+        No match to watch. <button onClick={onClose} className="ml-2 text-emerald-300">Close</button>
+      </div>
+    </div>
+  );
+}
+
+// xG, shots, shots on target and possession so far. Returns an element.
+function LiveStats({G, M}){
+  const poss = livePossession(G, M);
+  const rows = [
+    ["xG", (M.xgHTot || 0).toFixed(2), (M.xgATot || 0).toFixed(2)],
+    ["Shots", M.shH || 0, M.shA || 0],
+    ["On target", M.sotH || 0, M.sotA || 0],
+    ["Possession", poss + "%", (100 - poss) + "%"],
+  ];
+  return (
+    <div className="grid grid-cols-3 gap-y-0.5 text-xs bg-[#0d1526] rounded-lg p-2">
+      {rows.map(([label, h, a]) => (
+        <React.Fragment key={label}>
+          <div className="text-right tnum font-semibold">{h}</div>
+          <div className="text-center text-slate-500">{label}</div>
+          <div className="tnum font-semibold">{a}</div>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+// Team talk buttons; once given, how the players took it. Returns an element.
+function TalkPicker({G, M, when, onTalk}){
+  const done = M.talks && M.talks[when];
+  if(done) return <TalkResult t={done} title={TALK_TITLES[when]} />;
+  const ctx = talkContext(G, M, when);
+  return (
+    <div>
+      <div className="text-xs text-slate-400 mb-1">{TALK_TITLES[when]} · {TALK_SITUATION[ctx]}</div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {TEAM_TALKS[when].map(t => (
+          <button key={t.k} onClick={()=>onTalk(t.k)}
+            className="px-2 py-1.5 rounded-lg bg-[#16213a] hover:bg-[#1c2c4a] border border-[#243152] text-xs text-left">
+            {t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// How the room took a team talk: a one-line summary and each player's reaction.
+// Returns an element.
+function TalkResult({t, title}){
+  const counts = {};
+  t.reactions.forEach(r => { counts[r.label] = (counts[r.label] || 0) + 1; });
+  const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${n} ${l.toLowerCase()}`).join(", ");
+  const tone = t.avg >= 0.15 ? "text-emerald-300" : t.avg <= -0.15 ? "text-rose-300" : "text-slate-300";
+  return (
+    <div className="bg-[#0d1526] rounded-lg p-2">
+      <div className="text-xs text-slate-400">{title}: “{t.label}”</div>
+      <div className={"text-sm mt-0.5 " + tone}>{summary}</div>
+      <div className="flex flex-wrap gap-1 mt-1">
+        {t.reactions.map(r => (
+          <span key={r.id} title={r.label} className="text-[11px] px-1.5 py-0.5 rounded bg-[#16213a] text-slate-300">{r.emoji} {r.name}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Touchline shouts and the mentality buttons. Returns an element.
+function LiveTouchline({M, user, onShout, onTactic}){
+  const cur = M.shout || "none";
+  return (
+    <div className="space-y-2">
+      <div>
+        <div className="text-xs text-slate-400 mb-1">Touchline shout · {SHOUTS[cur].desc}</div>
+        <div className="flex flex-wrap gap-1.5">
+          {Object.entries(SHOUTS).map(([k, s]) => (
+            <button key={k} onClick={()=>onShout(k)}
+              className={"px-2 py-1 rounded text-xs " + (cur === k ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-300")}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-slate-400">Mentality:</span>
+        {["attacking","balanced","defensive"].map(t => (
+          <button key={t} onClick={()=>onTactic(t)}
+            className={"px-2 py-1 rounded " + ((user.tactic || "balanced") === t ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-300")}>
+            {t}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Substitutions: tap a starter, then a bench player. Returns an element.
+function LiveSubs({G, user, subs, maxSubs, selOut, setSelOut, onSub}){
+  const xiIds = user.xi || [], bench = user.bench || [];
+  const hint = selOut != null ? " — pick a bench player to bring on" : " — tap a starter to take off";
+  return (
+    <div>
+      <div className="text-xs text-slate-400 mb-1">Substitutions ({subs}/{maxSubs}){hint}</div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <div className="text-[11px] text-slate-500 mb-1">On pitch</div>
+          <div className="space-y-1">
+            {xiIds.map(id => { const p = G.players[id]; if(!p) return null; return (
+              <button key={id} onClick={()=>setSelOut(selOut === id ? null : id)}
+                className={"w-full text-left text-xs px-2 py-1 rounded " + (selOut === id ? "bg-emerald-600 text-white" : "bg-[#16213a] text-slate-300")}>
+                {p.pos} {p.name} <span className="text-slate-500">{p.ovr}</span>
+              </button>
+            ); })}
+          </div>
+        </div>
+        <div>
+          <div className="text-[11px] text-slate-500 mb-1">Bench</div>
+          <div className="space-y-1">
+            {bench.map(id => { const p = G.players[id]; if(!p) return null;
+              const off = selOut == null || isInjured(p) || isSuspended(p);
+              return (
+                <button key={id} disabled={off} onClick={()=>onSub(id)}
+                  className={"w-full text-left text-xs px-2 py-1 rounded " + (off ? "bg-[#0d1526] text-slate-600" : "bg-[#16213a] text-slate-200 hover:bg-[#1d2940]")}>
+                  {p.pos} {p.name} <span className="text-slate-500">{p.ovr}</span>
+                </button>
+              ); })}
+            {!bench.length && <div className="text-[11px] text-slate-600">No bench available.</div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The assistant's report on today's opponent, folded up. Returns an element or null.
+function LiveOppReport({G, M}){
+  const side = liveUserSide(G, M);
+  const opp = G.clubs[side === "H" ? M.awayId : M.homeId];
+  if(!opp) return null;
+  const r = oppReport(G, opp, side === "H");
+  const oi = G.clubs[G.userTeamId].oppInstr;
+  const active = oi && oi.vs === opp.id;
+  const marked = active && oi.mark != null && G.players[oi.mark];
+  return (
+    <details className="bg-[#0d1526] rounded-lg p-2 text-xs">
+      <summary className="cursor-pointer text-slate-300">🧑‍💼 Assistant's report on {opp.name}</summary>
+      <div className="mt-1 space-y-0.5 text-slate-400">
+        {r.lines.map((l, i) => <div key={i}>{l}</div>)}
+        <div className="text-slate-300">
+          Your instructions: {active ? [marked ? `tight-mark ${marked.name}` : null, oi.press ? "press their build-up" : null,
+            oi.deep ? "sit deep" : null].filter(Boolean).join(", ") || "none" : "none"} (set them on the Tactics screen).
+        </div>
+      </div>
+    </details>
+  );
+}
+
 function LiveMatch({G, commit, tShow, onClose}){
   const Mref = useRef(null);
   if(!Mref.current) Mref.current = liveInit(G);
   const M = Mref.current;
-  const [phase, setPhase] = useState("pre");
+  const [phase, setPhase] = useState("pre");      // pre | pause | ht | ft
   const [selOut, setSelOut] = useState(null);
   const [subs, setSubs] = useState(0);
+  const [spanFrom, setSpanFrom] = useState(0);   // the minute the last span started at
   const [, force] = useState(0);
-  if(!M){ return (<div className="fixed inset-0 bg-black/70 z-[55] flex items-center justify-center p-4" onClick={onClose}><div className="bg-[#101a30] border border-[#1d2940] rounded-xl p-6" onClick={e=>e.stopPropagation()}>No match to watch. <button onClick={onClose} className="ml-2 text-emerald-300">Close</button></div></div>); }
+  if(!M) return <LiveNoMatch onClose={onClose} />;
   const user = G.clubs[G.userTeamId];
   const home = G.clubs[M.homeId], away = G.clubs[M.awayId];
-  const kickoff = () => { livePlayHalf(G, M); setPhase("ht"); force(x=>x+1); };
-  const secondHalf = () => { livePlayHalf(G, M); liveFinish(G, M); commit(G); setPhase("ft"); force(x=>x+1); };
-  // Watched games are league fixtures (no extra time), so the allowance is the league's normal-time
-  // number: 3 or 5 under Rules → Match. This was hard-coded to 3 while simulated games used 5.
+  // Watched games are league fixtures (no extra time), so the allowance is the league's
+  // normal-time number: 3 or 5 under Rules → Match.
   const maxSubs = rules(G).subs || 3;
+  const refresh = () => force(x => x + 1);
+
+  // Plays on to the next stop (15', 30', half time …) and works out where that leaves us.
+  const playOn = () => {
+    const from = M.minute || 0;
+    const to = LIVE_STOPS.find(s => s > from) || 90;
+    livePlaySpan(G, M, to - from);
+    setSpanFrom(from);
+    if(M.done){ liveFinish(G, M); commit(G); setPhase("ft"); }
+    else setPhase(M.minute === 45 ? "ht" : "pause");
+    refresh();
+  };
   const doSub = inId => {
-    if(selOut==null) return;
-    if(subs>=maxSubs){ tShow(`Max ${maxSubs} substitutions.`); return; }
+    if(selOut == null) return;
+    if(subs >= maxSubs){ tShow(`Max ${maxSubs} substitutions.`); return; }
     if(liveSub(user, G.players, selOut, inId)){
-      setSubs(subs+1);
+      setSubs(subs + 1);
       setSelOut(null);
-      force(x=>x+1);
+      refresh();
     }
   };
-  const setTactic = t => { user.tactic=t; force(x=>x+1); };
-  const xiIds = (user.xi||[]);
-  const bench = (user.bench||[]);
+  const giveTalk = when => k => {
+    applyTeamTalk(G, M, when, k);
+    if(when === "ft") commit(G);   // morale after the final whistle is saved with the result
+    refresh();
+  };
+  const setShout = k => { M.shout = k; refresh(); };
+  const setTactic = t => { user.tactic = t; refresh(); };
+  const label = phase === "pre" ? "Kick-off" : phase === "ht" ? "Half time" : phase === "ft" ? "Full time" : `${M.minute}'`;
+  const nextStop = LIVE_STOPS.find(s => s > (M.minute || 0)) || 90;
+  const moments = liveMomentsBetween(M, spanFrom, M.minute || 0);
+  const feed = liveMomentsBetween(M, 0, 90).concat((M.moments || []).filter(m => m.type === "card"))
+    .sort((a, b) => a.min - b.min);
+
   return (
     <div className="fixed inset-0 bg-black/70 z-[55] flex items-end sm:items-center justify-center p-3">
-      <div className="bg-[#101a30] border border-[#1d2940] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
-        <div className="p-4 border-b border-[#1d2940] sticky top-0 bg-[#101a30]">
+      <div className="bg-[#101a30] border border-[#1d2940] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
+        <div className="p-4 border-b border-[#1d2940] sticky top-0 bg-[#101a30] z-10">
           <div className="flex items-center justify-center gap-4">
             <div className="flex-1 text-right font-bold">{home.abbr}</div>
             <div className="text-3xl font-black tnum">{M.hs} - {M.as}</div>
             <div className="flex-1 font-bold">{away.abbr}</div>
           </div>
-          <div className="text-center text-xs text-slate-500 mt-1">{phase==="pre"?"Kick-off":phase==="ht"?"Half time":"Full time"} · {home.name} v {away.name}</div>
+          <div className="text-center text-xs text-slate-500 mt-1">{label} · {home.name} v {away.name}</div>
         </div>
         <div className="p-4 space-y-3">
-          {(() => {
-            // key-moments feed: goals (⚽, highlighted) merged with flavour moments
-            const goals = (M.events||[]).map(e=>({ min:e.min, side:e.side, goal:true, text:`⚽ GOAL — ${e.name}${e.assist?` (assist ${e.assist})`:e.pk?" (pen)":e.fk?" (free kick)":""}` }));
-            const feed = goals.concat(M.moments||[]).sort((a,b)=>a.min-b.min || (a.goal?1:0)-(b.goal?1:0));
-            if(!feed.length) return null;
-            return (
-              <div className="bg-[#0d1526] rounded-lg p-2">
-                <div className="text-[11px] text-slate-500 mb-1 text-center">Key moments</div>
-                <div className="space-y-0.5 text-xs max-h-52 overflow-y-auto">
-                  {feed.map((e,i)=>(
-                    <div key={i} className={"flex gap-2 "+(e.side==="H"?"":"justify-end text-right")}>
-                      <span className="text-slate-500 w-8 shrink-0">{e.min}'</span>
-                      <span className={e.goal?"text-emerald-300 font-semibold":"text-slate-300"}>{e.text}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
-
-          {phase==="pre" && (
-            <div className="text-center">
-              <div className="text-sm text-slate-400 mb-3">Your XI and tactic are set from the Tactics tab. Kick off when ready.</div>
-              <button onClick={kickoff} className="px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-900 font-bold">Kick Off ▶</button>
-            </div>
+          {phase !== "pre" && <LiveStats G={G} M={M} />}
+          {phase !== "pre" && moments.length > 0 && (
+            <HighlightPitch key={spanFrom} G={G} M={M} moments={moments} />
           )}
-
-          {phase==="ht" && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-400">Tactic:</span>
-                {["attacking","balanced","defensive"].map(t=>(
-                  <button key={t} onClick={()=>setTactic(t)} className={"px-2 py-1 rounded "+((user.tactic||"balanced")===t?"bg-emerald-500 text-slate-900 font-semibold":"bg-[#16213a] text-slate-300")}>{t}</button>
+          {feed.length > 0 && (
+            <div className="bg-[#0d1526] rounded-lg p-2">
+              <div className="text-[11px] text-slate-500 mb-1 text-center">Key moments</div>
+              <div className="space-y-0.5 text-xs max-h-40 overflow-y-auto">
+                {feed.map((e, i) => (
+                  <div key={i} className={"flex gap-2 " + (e.side === "H" ? "" : "justify-end text-right")}>
+                    <span className="text-slate-500 w-8 shrink-0">{e.min}'</span>
+                    <span className={e.type === "goal" ? "text-emerald-300 font-semibold" : "text-slate-300"}>{e.text}</span>
+                  </div>
                 ))}
               </div>
-              <div>
-                <div className="text-xs text-slate-400 mb-1">Substitutions ({subs}/{maxSubs}){selOut!=null?" — pick a bench player to bring on":" — tap a starter to take off"}</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="text-[11px] text-slate-500 mb-1">On pitch</div>
-                    <div className="space-y-1">
-                      {xiIds.map(id=>{ const p=G.players[id]; if(!p)return null; return (
-                        <button key={id} onClick={()=>setSelOut(selOut===id?null:id)} className={"w-full text-left text-xs px-2 py-1 rounded "+(selOut===id?"bg-emerald-600 text-white":"bg-[#16213a] text-slate-300")}>{p.pos} {p.name} <span className="text-slate-500">{p.ovr}</span></button>
-                      ); })}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500 mb-1">Bench</div>
-                    <div className="space-y-1">
-                      {bench.map(id=>{ const p=G.players[id]; if(!p)return null; const dis=selOut==null||isInjured(p)||isSuspended(p); return (
-                        <button key={id} disabled={dis} onClick={()=>doSub(id)} className={"w-full text-left text-xs px-2 py-1 rounded "+(dis?"bg-[#0d1526] text-slate-600":"bg-[#16213a] text-slate-200 hover:bg-[#1d2940]")}>{p.pos} {p.name} <span className="text-slate-500">{p.ovr}</span></button>
-                      ); })}
-                      {!bench.length && <div className="text-[11px] text-slate-600">No bench available.</div>}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <button onClick={secondHalf} className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 text-slate-900 font-bold">Play Second Half ▶</button>
             </div>
           )}
 
-          {phase==="ft" && (
+          {phase === "pre" && (
             <div className="space-y-3">
+              <LiveOppReport G={G} M={M} />
+              <TalkPicker G={G} M={M} when="pre" onTalk={giveTalk("pre")} />
+              <LiveTouchline M={M} user={user} onShout={setShout} onTactic={setTactic} />
+              <button onClick={playOn} className="w-full px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-900 font-bold">Kick Off ▶</button>
+            </div>
+          )}
+
+          {(phase === "pause" || phase === "ht") && (
+            <div className="space-y-3">
+              {phase === "ht" && <TalkPicker G={G} M={M} when="ht" onTalk={giveTalk("ht")} />}
+              <LiveTouchline M={M} user={user} onShout={setShout} onTactic={setTactic} />
+              <LiveSubs G={G} user={user} subs={subs} maxSubs={maxSubs} selOut={selOut} setSelOut={setSelOut} onSub={doSub} />
+              <button onClick={playOn} className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 text-slate-900 font-bold">
+                {phase === "ht" ? "Second half ▶" : `Play on to ${LIVE_STOP_NAMES[nextStop] || nextStop + "'"} ▶`}
+              </button>
+            </div>
+          )}
+
+          {phase === "ft" && (
+            <div className="space-y-3">
+              <TalkPicker G={G} M={M} when="ft" onTalk={giveTalk("ft")} />
               <BoxScore m={G.lastMatch} G={G} />
               <button onClick={onClose} className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 text-slate-900 font-bold">Continue</button>
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ===== 2D HIGHLIGHTS =====
+// A top-down pitch that replays the big moments of the span just played: two passes of
+// build-up, then the shot and what became of it (goal, save, wide, woodwork). Each side's
+// men stand where its formation puts them (pitchCoords); the paths are repeatable per
+// moment (fmNoise), so Replay shows the same move. Drawn on a canvas, frame by frame.
+
+const HL_W = 600, HL_H = 380;                               // canvas pixels (CSS scales it)
+const HL_PASS_MS = 450, HL_SHOT_MS = 550, HL_HOLD_MS = 1100; // timing of one moment
+const HL_MOMENT_MS = HL_PASS_MS * 2 + HL_SHOT_MS + HL_HOLD_MS;
+
+// One side's men in pitch units (x 0..100 left to right, y 0..100 top to bottom).
+// Home attacks to the right. Returns [{ slot, x, y }].
+function hlDots(club, side){
+  const slots = FORMATIONS[club.formation] || FORMATIONS["4-3-3"];
+  return pitchCoords(slots).map((c, i) => ({
+    slot: slots[i],
+    x: side === "H" ? 100 - c.y : c.y,   // pitchCoords: y 90 is the own goal, 16 the attack
+    y: side === "H" ? c.x : 100 - c.x,
+  }));
+}
+
+// The ball's path for one moment: build-up from a midfielder, a pass to a forward, the
+// shot, and where it ends. Returns four points in pitch units.
+function hlPath(dots, m){
+  const r = i => fmNoise("hl", m.min, m.side, m.text, i);
+  const dir = m.side === "H" ? 1 : -1;          // +1 = attacking toward x = 100
+  const goalX = dir > 0 ? 100 : 0;
+  const pickFrom = (list, i) => list[Math.floor(r(i) * list.length)];
+  const mids = dots.filter(d => BAND[d.slot] === 2 || BAND[d.slot] === 3);
+  const fwds = dots.filter(d => BAND[d.slot] >= 4);
+  const start = pickFrom(mids.length ? mids : dots, 1);
+  const via = pickFrom(fwds.length ? fwds : dots, 2);
+  const shot = { x: goalX - dir * (8 + r(3) * 12), y: 32 + r(4) * 36 };
+  const s = r(5) < 0.5 ? -1 : 1;
+  const end = m.type === "goal" ? { x: goalX + dir * 1.5, y: 50 + s * r(6) * 5 }
+    : m.type === "save" ? { x: goalX - dir * 2.5, y: 50 + s * r(6) * 4 }
+    : m.type === "post" ? { x: goalX, y: 50 + s * 6.5 }
+    : { x: goalX + dir * 1, y: 50 + s * (12 + r(6) * 8) };   // wide or over
+  return [ { x:start.x, y:start.y }, { x:via.x, y:via.y }, shot, end ];
+}
+
+// Where the ball is `t` ms into a moment, eased along its path. Returns { x, y }.
+function hlBallAt(path, m, t){
+  const ease = u => u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+  const lerp = (a, b, u) => ({ x: a.x + (b.x - a.x) * ease(u), y: a.y + (b.y - a.y) * ease(u) });
+  if(t < HL_PASS_MS) return lerp(path[0], path[1], t / HL_PASS_MS);
+  if(t < HL_PASS_MS * 2) return lerp(path[1], path[2], (t - HL_PASS_MS) / HL_PASS_MS);
+  const shotT = t - HL_PASS_MS * 2;
+  if(shotT < HL_SHOT_MS) return lerp(path[2], path[3], shotT / HL_SHOT_MS);
+  if(m.type !== "post") return path[3];
+  // off the woodwork: it bounces back out
+  const back = Math.min(1, (shotT - HL_SHOT_MS) / 400);
+  const dir = m.side === "H" ? -1 : 1;
+  return { x: path[3].x + dir * 6 * back, y: path[3].y + (path[3].y > 50 ? 4 : -4) * back };
+}
+
+// Draws the pitch markings. Returns nothing.
+function hlDrawPitch(ctx, W, H){
+  ctx.fillStyle = "#14532d"; ctx.fillRect(0, 0, W, H);
+  for(let i = 0; i < 10; i++){ if(i % 2){ ctx.fillStyle = "#166534"; ctx.fillRect(i * W / 10, 0, W / 10, H); } }
+  ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 2;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+  ctx.beginPath(); ctx.moveTo(W / 2, 4); ctx.lineTo(W / 2, H - 4); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, H * 0.13, 0, Math.PI * 2); ctx.stroke();
+  [0, 1].forEach(end => {
+    const x = end ? W - 4 : 4, dir = end ? -1 : 1;
+    ctx.strokeRect(Math.min(x, x + dir * W * 0.16), H * 0.22, W * 0.16, H * 0.56);   // penalty box
+    ctx.strokeRect(Math.min(x, x + dir * W * 0.06), H * 0.38, W * 0.06, H * 0.24);   // six-yard box
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.fillRect(end ? W - 4 : 0, H * 0.43, 4, H * 0.14);                           // the goal
+  });
+}
+
+// One frame: pitch, both teams, the ball and the caption. Returns nothing.
+function hlDrawFrame(ctx, scene, idx, t){
+  const W = HL_W, H = HL_H, px = p => ({ x: p.x / 100 * W, y: p.y / 100 * H });
+  const m = scene.moments[idx], path = scene.paths[idx];
+  const ball = hlBallAt(path, m, t);
+  hlDrawPitch(ctx, W, H);
+  [["H", scene.home], ["A", scene.away]].forEach(([side, team]) => {
+    team.dots.forEach(d => {
+      // the attacking side drifts a few units toward the ball, the defenders shuffle across
+      const pull = side === m.side ? 0.12 : 0.06;
+      const p = px({ x: d.x + (ball.x - d.x) * pull, y: d.y + (ball.y - d.y) * pull });
+      ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = team.colors[0]; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = team.colors[1] || "#fff"; ctx.stroke();
+    });
+  });
+  const b = px(ball);
+  ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = "#111"; ctx.stroke();
+  const finished = t >= HL_PASS_MS * 2 + HL_SHOT_MS;
+  if(finished && m.type === "goal"){
+    ctx.fillStyle = "rgba(250,204,21,0.95)"; ctx.font = "bold 46px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("GOAL!", W / 2, H * 0.2);
+  }
+  ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, H - 34, W, 34);
+  ctx.fillStyle = "#fff"; ctx.font = "15px sans-serif"; ctx.textAlign = "left";
+  ctx.fillText(`${m.min}'  ${m.text}`, 12, H - 12);
+}
+
+// The highlight player. Plays every moment once, then offers Replay. Returns an element.
+function HighlightPitch({G, M, moments}){
+  const ref = useRef(null);
+  const [run, setRun] = useState(0);      // bumping this replays from the start
+  const [playing, setPlaying] = useState(true);
+  useEffect(() => {
+    const canvas = ref.current;
+    if(!canvas || !moments.length) return;
+    const ctx = canvas.getContext("2d");
+    const home = G.clubs[M.homeId], away = G.clubs[M.awayId];
+    const scene = {
+      moments,
+      home: { dots: hlDots(home, "H"), colors: clubColors(home) },
+      away: { dots: hlDots(away, "A"), colors: clubColors(away) },
+    };
+    scene.paths = moments.map(m => hlPath(m.side === "H" ? scene.home.dots : scene.away.dots, m));
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = now => {
+      const t = now - t0, idx = Math.floor(t / HL_MOMENT_MS);
+      if(idx >= moments.length){
+        hlDrawFrame(ctx, scene, moments.length - 1, HL_MOMENT_MS - 1);
+        setPlaying(false);
+        return;
+      }
+      hlDrawFrame(ctx, scene, idx, t - idx * HL_MOMENT_MS);
+      raf = requestAnimationFrame(tick);
+    };
+    setPlaying(true);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [run]);
+  return (
+    <div className="rounded-lg overflow-hidden border border-[#1d2940]">
+      <canvas ref={ref} width={HL_W} height={HL_H} className="w-full block" />
+      <div className="flex items-center justify-between px-2 py-1 bg-[#0d1526] text-[11px] text-slate-400">
+        <span>🎥 Highlights · {moments.length} moment{moments.length === 1 ? "" : "s"}</span>
+        <button disabled={playing} onClick={()=>setRun(r => r + 1)} className="text-emerald-300 disabled:text-slate-600">↺ Replay</button>
       </div>
     </div>
   );
@@ -7051,6 +7656,7 @@ function SimYears({G, commit, tShow}){
   );
 }
 function Hub({G, commit, tShow, setTab}){
+  inboxOppReport(G);   // FM layer: the assistant's report on the next opponent (once per fixture)
   const user = G.clubs[G.userTeamId];
   const round = G.schedule[G.day] || [];
   const userGame = round.find(g=>g.home===G.userTeamId||g.away===G.userTeamId);
@@ -7427,6 +8033,49 @@ function RenewModal({G, p, commit, tShow, onClose}){
 }
 
 /* ----------------------------- tactics / formation --------------------- */
+// ===== OPPOSITION INSTRUCTIONS (UI) =====
+// FM's opposition instructions for the next league fixture: tight-mark one of their
+// players, press their build-up, or sit deep. They last for that fixture only and act
+// through fmMods. Returns an element or null.
+function OppInstructions({G, commit}){
+  const fx = nextUserFixture(G);
+  if(!fx || !fx.opp) return null;
+  const user = G.clubs[G.userTeamId];
+  ensureXI(fx.opp, G.players);
+  const oi = user.oppInstr && user.oppInstr.vs === fx.opp.id ? user.oppInstr : { mark:null, press:false, deep:false };
+  const dm = dangerMan(fx.opp, G.players);
+  const attackers = fieldedXI(fx.opp, G.players)
+    .filter(o => BAND[o.slot] >= 3)
+    .sort((a, b) => markedShare(fx.opp, G.players, b.p.id) - markedShare(fx.opp, G.players, a.p.id));
+  const set = (k, v) => { setOppInstr(G, k, v); commit(G); };
+  const pct = pid => Math.round(markedShare(fx.opp, G.players, pid) * 100);
+  return (
+    <Card>
+      <div className="font-semibold">🎯 Opposition instructions <span className="text-xs text-slate-400 font-normal">
+        — next: {fx.opp.name} ({fx.home ? "home" : "away"}), {fx.opp.formation || "4-3-3"} {fx.opp.tactic || "balanced"}</span></div>
+      {dm && <div className="text-xs text-slate-400 mt-1">Assistant: their danger man is {dm.p.name} ({dm.p.pos}, {dm.p.ovr}), about {pct(dm.p.id)}% of their threat.</div>}
+      <div className="mt-2 text-xs text-slate-400">Tight-mark (cuts about {Math.round(OPP_MARK_CUT * 100)}% of his threat; costs a little of yours):</div>
+      <div className="flex flex-wrap gap-1.5 mt-1">
+        <button onClick={()=>set("mark", null)} className={"px-2 py-1 rounded text-xs " + (oi.mark == null ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-300")}>Nobody</button>
+        {attackers.slice(0, 6).map(o => (
+          <button key={o.p.id} onClick={()=>set("mark", o.p.id)}
+            className={"px-2 py-1 rounded text-xs " + (oi.mark === o.p.id ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-300")}>
+            {o.slot} {o.p.name} · {pct(o.p.id)}%
+          </button>
+        ))}
+      </div>
+      <div className="grid sm:grid-cols-2 gap-2 mt-2">
+        {Object.entries(OPP_INSTR).map(([k, e]) => (
+          <label key={k} className="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1" checked={!!oi[k]} onChange={ev=>set(k, ev.target.checked)} />
+            <span><span className="block">{e.label}</span><span className="block text-xs text-slate-500">{e.desc}</span></span>
+          </label>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function Tactics({G, commit, tShow}){
   const user = G.clubs[G.userTeamId];
   const slots = FORMATIONS[user.formation] || FORMATIONS["4-3-3"];
@@ -7447,6 +8096,7 @@ function Tactics({G, commit, tShow}){
   const u = unitRatings(user, G.players);
   return (
     <div className="space-y-3">
+      <OppInstructions G={G} commit={commit} />
       <Card>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-400">Formation</span>

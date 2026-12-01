@@ -41,6 +41,9 @@ const EXPORTS = [
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxUnread",
   "inboxRequest", "inboxPresser", "offerById", "generateTransferOffers", "INBOX_MAX",
+  "fmMods", "tacticMods", "fmNoise", "liveInit", "livePlaySpan", "liveFinish", "applyTeamTalk", "liveBoosts",
+  "talkContext", "setOppInstr", "nextUserFixture", "dangerMan", "markedShare", "oppReport", "inboxOppReport",
+  "SHOUTS", "TEAM_TALKS", "LIVE_STOPS", "ensureXI", "liveMomentsBetween",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -903,6 +906,72 @@ const CHECKS = {
     const hurt = Object.values(G2.players).filter(x => x.teamId === G2.userTeamId && x.injury && x.injury.told);
     ok(hurt.every(x => A.inboxList(G2).some(it => it.kind === "injury" && it.title.startsWith(x.name))),
       `the physio reports every injury he has seen (${hurt.length} still out)`);
+  },
+
+  // Football Manager layer: match day. Opposition instructions move only your club's
+  // numbers; the watched match now runs in 15-minute spans that add up to a full match;
+  // team talks and shouts land as designed; AI clubs are untouched.
+  matchday(A) {
+    section("Match day (Football Manager layer)");
+    const G = A.newGame(0, { seed: 31 });
+    // move to the first matchday on which the user actually plays
+    let guard = 0;
+    while (!(A.nextUserFixture(G) && A.nextUserFixture(G).day === G.day) && guard++ < 10) A.simRound(G);
+    const fx = A.nextUserFixture(G), user = G.clubs[G.userTeamId], opp = fx.opp;
+    A.ensureXI(user, G.players); A.ensureXI(opp, G.players);
+
+    // AI clubs: the FM hook is exactly neutral.
+    const ai = G.clubs.find(c => c.id !== G.userTeamId && !c.out);
+    const m0 = A.fmMods(ai, user, G.players);
+    ok(m0.xgFor === 1 && m0.xgAgainst === 1 && m0.drain === 1, "the FM hook is exactly 1 for AI clubs");
+    const t0 = A.tacticMods(ai), t1 = A.tacticMods(ai, user, G.players);
+    ok(t0.xgFor === t1.xgFor && t0.xgAgainst === t1.xgAgainst && t0.drain === t1.drain,
+      "an AI club's tactic numbers are the same with or without the opponent passed in");
+
+    // Opposition instructions: marking their danger man cuts their chances; pressing tires you.
+    const base = A.tacticMods(user, opp, G.players);
+    const dm = A.dangerMan(opp, G.players);
+    A.setOppInstr(G, "mark", dm.p.id);
+    const marked = A.tacticMods(user, opp, G.players);
+    ok(marked.xgAgainst < base.xgAgainst && marked.xgFor < base.xgFor,
+      `tight-marking ${dm.p.name} (${Math.round(dm.share * 100)}% of their threat) cuts their chances and costs a little of ours`);
+    A.setOppInstr(G, "press", true);
+    ok(A.tacticMods(user, opp, G.players).drain > base.drain, "pressing their build-up tires your players faster");
+    const other = G.clubs.find(c => c.id !== opp.id && c.id !== user.id && !c.out);
+    ok(A.tacticMods(user, other, G.players).xgAgainst === A.tacticMods(user, other).xgAgainst,
+      "instructions only apply against the opponent they were set for");
+    const rep = A.oppReport(G, opp, fx.home);
+    ok(rep.lines.length >= 3 && rep.danger && rep.danger.p.id === dm.p.id, "the assistant's report names their formation, form and danger man");
+    A.inboxOppReport(G);
+    ok(A.inboxList(G).some(x => x.kind === "scout" && x.title.includes(opp.name)), "the report is filed in the inbox before the match");
+
+    // Team talks: the right talk in the right situation lands; reactions are repeatable.
+    const M = A.liveInit(G);
+    const ctx = A.talkContext(G, M, "pre");
+    const best = A.TEAM_TALKS.pre.slice().sort((a, b) => (b.fit[ctx] || 0) - (a.fit[ctx] || 0))[0];
+    const talk = A.applyTeamTalk(G, M, "pre", best.k);
+    ok(talk && talk.reactions.length === (user.xi || []).length && M.talkBoost >= 1 && M.talkBoost <= 1.05,
+      `"${best.label}" as ${ctx}: ${talk.reactions.length} reactions, chances ×${M.talkBoost.toFixed(3)}`);
+    ok(A.fmNoise("talk", 1, 2, 3) === A.fmNoise("talk", 1, 2, 3) && A.fmNoise("talk", 1, 2, 3) !== A.fmNoise("talk", 1, 2, 4),
+      "player reactions are repeatable and differ per player");
+    M.shout = "demand";
+    const lb = A.liveBoosts(G, M), side = M.homeId === G.userTeamId ? "H" : "A";
+    ok(Math.abs(lb[side] - M.talkBoost * A.SHOUTS.demand.xgFor) < 1e-9 && Math.abs(lb[side === "H" ? "A" : "H"] - A.SHOUTS.demand.xgAgainst) < 1e-9,
+      "a touchline shout moves both sides' chances as described");
+
+    // The watched match in 15-minute spans adds up to one full match.
+    let from = 0;
+    A.LIVE_STOPS.forEach(stop => { A.livePlaySpan(G, M, stop - from); from = stop; });
+    const starters = (user.xi || []).filter(id => M.started[id]);
+    ok(M.done && M.minute === 90 && starters.length >= 10 && starters.every(id => M.minutes[id] === 90),
+      `six spans make 90 minutes (${starters.length} starters on 90)`);
+    ok(M.events.every(e => e.min >= 1 && e.min <= 90) && A.liveMomentsBetween(M, 0, 90).every(m => m.min >= 1 && m.min <= 90),
+      `goals and moments sit inside the match (${M.hs}-${M.as}, ${M.shH}+${M.shA} shots)`);
+    const day = G.day, pld = user.pld;
+    A.liveFinish(G, M);
+    ok(G.day === day + 1 && user.pld === pld + 1 && fx.game.played, "the full-time whistle records the result and plays the rest of the matchday");
+    const ft = A.applyTeamTalk(G, M, "ft", "praise");
+    ok(ft && ft.reactions.length >= 11, "a full-time talk reaches everyone who played");
   },
 };
 
