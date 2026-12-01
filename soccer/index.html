@@ -53,13 +53,14 @@ const PlayerCtx = React.createContext(null);
        · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS · SQUAD STATUS & PROMISES
        · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING · ROLES & DUTIES · PLAYER PROFILE · STAFF
        · SCOUTING NETWORK & SHORTLIST · MANAGER: REPUTATION & COACHING BADGES · NATIONAL TEAM JOB
-       · CLUB VISION & BOARD REQUESTS · JOB INTERVIEW · TRANSFER & CONTRACT TALKS
+       · CLUB VISION & BOARD REQUESTS · JOB INTERVIEW · TRANSFER & CONTRACT TALKS · MONTHLY AWARDS
+       · MEDIA: MIND GAMES · YOUTH INTAKE PREVIEW, RESERVES & LOAN REPORTS · MATCH LOG
      save / load · new game
    Screens (React)
      navigation · League Rules screen · menu / splash · hub · LIVE MATCH (UI) · 2D HIGHLIGHTS
      squad · TRAINING (UI) · DRESSING ROOM (UI) · ROLES & DUTIES (UI) · PLAYER PROFILE (UI)
      STAFF (UI) · SCOUTING (UI) · MANAGER & BOARD (UI) · JOB INTERVIEW (UI) · TRANSFER TALKS (UI)
-     NATIONAL SQUAD (UI)
+     NATIONAL SQUAD (UI) · DATA HUB (UI) · MONTHLY AWARDS (UI)
      OPPOSITION INSTRUCTIONS (UI) · tactics / formation
      league table · players browser · clubs browser · leaders · cup · fixtures · transfers
      free agents · youth · stadium · finances · awards / hof · nation · records / history
@@ -3364,6 +3365,7 @@ function recordUserBox(G, box, comp){
   if(G._lmDay !== G.day){ G.lastMatches = []; G._lmDay = G.day; }
   G.lastMatches.push(m);
   G.lastMatch = m;
+  logUserMatch(G, m, comp);   // FM layer: the Data hub's match log
 }
 /* ----------------------------- what-if replay -------------------------- */
 // The match engine draws from the ambient RNG and the players' state on the day
@@ -3789,6 +3791,7 @@ function liveFinish(G, M){
     motm:motm?motm.name:null, stat:{possH:poss,possA:100-poss,shH:M.shH,shA:M.shA,sotH:M.sotH,sotA:M.sotA,xgH:+(M.xgHTot||0).toFixed(2),xgA:+(M.xgATot||0).toFixed(2)}, timeline:tl,
     wi: whatIfCtx(home, away, players, {}) };
   G.lastMatches=[G.lastMatch]; G._lmDay=G.day;   // seed this week's results with the watched game; cups append below
+  logUserMatch(G, G.lastMatch, "League");   // FM layer: the Data hub's match log
   logNews(G,"match",`${home.abbr} ${M.hs}-${M.as} ${away.abbr}`,G.userTeamId);
   { const pinj=pitchTierOf(home).inj*diff(G).injury; maybeInjure(home,players,G.settings,pinj); maybeInjure(away,players,G.settings,pinj); }
   simRound(G);   // plays the rest of the round (skips the already-played user game) + upkeep
@@ -4074,7 +4077,7 @@ function computeAwards(G){
 // Roll the franchise into the next season: archive stats, age & develop players, expire
 // contracts, promotion/relegation, youth intake, finances, fresh fixtures + cup.
 function startNextSeason(G){
-  settleTransferDebts(G);   // FM layer: last season's instalments and earned add-ons
+  fmSeasonStart(G);   // FM layer: last season's instalments and add-ons; reset monthly/reserve counts
   resolveRuleVote(G);    // an unanswered rule ballot is decided without you; passes stage into pendingRules
   ensureCareer(G); G.career.seasonsManaged++;
   // finish the World Cup if the user never pressed play on the knockout stage
@@ -4435,7 +4438,8 @@ function startNextSeason(G){
 // Offseason growth is reduced (×0.55) to compensate — development is spread out, not piled on.
 function inSeasonDev(G){
   Object.values(G.players).forEach(p=>{
-    if(p.teamId==null || (p.stats.App||0)<3) return;   // needs game time
+    if(p.teamId==null) return;
+    if((p.stats.App||0)<3){ reserveGrowth(G, p); return; }   // needs game time (FM: reserve games count a little for your youngsters)
     const r = avgRating(p.stats), room = (p.pot||p.ovr) - p.ovr;
     let center;
     if(p.age<=21)      center = 0.07 + Math.max(0,room)*0.010;
@@ -4570,11 +4574,13 @@ function youthIntake(G, club){
   const n = 3 + (chance(0.4+lvl*0.1)?1:0) + (lvl>=3&&chance(0.5)?1:0) + (lvl>=4&&chance(0.5)?1:0);
   const intake = [];
   for(let i=0;i<n;i++){
-    const pos = pick(ALL_POS);
+    const drawn = pick(ALL_POS);   // always drawn, so the RNG stream is the same for everyone
+    const pos = (club.userControlled && i === 0) ? intakeStandout(G, club) : drawn;   // FM: the previewed standout
     const p = makePlayer(pos, [16,18], -10 + lvl*1.5, club.country||0);
     // give academy prospects real headroom (better academies -> higher ceilings)
     p.pot = clamp(Math.max(p.pot, p.ovr + rint(8, 14+lvl*3)), p.ovr, 99);
     if(club.userControlled && staffRating(club, "youth")) p.pot = clamp(p.pot + Math.round((staffRating(club, "youth") - 10) / 2), p.ovr, 99);   // FM: head of youth development
+    if(club.userControlled) p.pot = clamp(p.pot + intakeQuality(G, club).pot + (i === 0 ? 4 : 0), p.ovr, 99);   // FM: the previewed crop
     p.teamId = club.id; p.salary = Math.min(p.salary, 0.4); p.years = rint(2,4); p.youth = true;
     G.players[p.id] = p; intake.push(p);
     if(TEAM_IDX) (TEAM_IDX[club.id]=TEAM_IDX[club.id]||[]).push(p);
@@ -5467,10 +5473,11 @@ function logNews(G, type, msg, teamId){
      SQUAD STATUS & PROMISES · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING
      ROLES & DUTIES · PLAYER PROFILE (FM attributes) · STAFF · SCOUTING NETWORK & SHORTLIST
      MANAGER: REPUTATION & COACHING BADGES · NATIONAL TEAM JOB · CLUB VISION & BOARD REQUESTS
-     JOB INTERVIEW · TRANSFER & CONTRACT TALKS
+     JOB INTERVIEW · TRANSFER & CONTRACT TALKS · MONTHLY AWARDS · MEDIA: MIND GAMES
+     YOUTH INTAKE PREVIEW, RESERVES & LOAN REPORTS · MATCH LOG (data hub)
    Unless a section says otherwise, nothing here changes how AI clubs play, so the
    league's calibrated numbers (goals, points, development) stay where they were.
-   Tests: node tools/simtest.js inbox | matchday | squad | staff | career
+   Tests: node tools/simtest.js inbox | matchday | squad | staff | career | extras
    ========================================================================= */
 
 // ===== INBOX =====
@@ -5588,6 +5595,12 @@ const INBOX_KINDS = {
   room:     { icon:"🫂", from:"Assistant manager" },
   training: { icon:"🏋️", from:"First-team coach" },
   report:   { icon:"🔭", from:"Chief scout" },
+  awards:   { icon:"📅", from:"League" },
+  loans:    { icon:"✈️", from:"Loan manager" },
+  media: {
+    icon:"📰", from:"Media",
+    reply:(G, it, k) => answerMindGame(G, it, k),
+  },
   career: {
     icon:"🏅", from:"Career",
     reply:(G, it, k) => {
@@ -5832,6 +5845,8 @@ function fmMods(club, opp, players){
       m.drain *= e.drain || 1;
     });
   }
+  // mind games: praise them in the press and they go in a little complacent
+  if(club.mindGame && opp && club.mindGame.vs === opp.id) m.xgAgainst *= club.mindGame.xgAgainst;
   // the week's training focus
   const f = TRAINING_FOCUS[trainingOf(club).focus];
   m.xgFor *= f.xgFor || 1;
@@ -5931,6 +5946,7 @@ function inboxOppReport(G){
   const r = oppReport(G, fx.opp, fx.home);
   inboxAdd(G, { key, kind:"scout", tab:"tactics", title:r.title,
     body:r.lines.join("\n") + "\nSet opposition instructions on the Tactics screen." });
+  inboxMindGames(G, fx);   // sometimes the other manager has something to say first
 }
 
 // Sets (or clears, with v = null/false) one opposition instruction for the next fixture.
@@ -6438,6 +6454,8 @@ function fmWeekly(G){
   staffWeek(G);
   scoutingWeek(G);
   courseWeek(G);
+  youthWeek(G);
+  monthlyAwards(G);
   if(G.day % STATUS_CHECK_EVERY === STATUS_CHECK_EVERY - 1){
     statusCheck(G);
     dressingRoomWeek(G);
@@ -7176,6 +7194,221 @@ function deadlineJustPassed(G){
   return G.day - 1 === Math.round(n * 0.48) || G.day - 1 === 2;
 }
 
+// ===== MONTHLY AWARDS =====
+// FM's Manager, Player and Young Player of the Month, for your league. A "month" is four
+// matchdays: at the end of each one, the club that took the most points earns its
+// manager the award, and the best average match rating (3+ games) wins the player
+// awards. Only your league is judged (the other 31 leagues stay as cheap as before).
+// Winning lifts your reputation or your player's morale.
+
+const MONTH_MDS = 4;       // matchdays in an award "month"
+const MONTHLY_KEEP = 40;   // past winners kept in the save
+
+// The clubs in your league. Returns an array.
+function leagueClubsOf(G, club){
+  return G.clubs.filter(c => !c.out && c.div === club.div && (c.country || 0) === (club.country || 0));
+}
+
+// A snapshot of points and ratings in your league, to measure the next month against.
+function monthSnapshot(G){
+  const user = G.clubs[G.userTeamId], clubs = leagueClubsOf(G, user);
+  const ids = new Set(clubs.map(c => c.id));
+  const pts = {}, rat = {};
+  clubs.forEach(c => { pts[c.id] = { pts:c.pts, gd:c.gf - c.ga }; });
+  Object.values(G.players).forEach(p => {
+    if(ids.has(p.teamId) && p.stats) rat[p.id] = [p.stats.ratingSum || 0, p.stats.ratingN || 0];
+  });
+  return { season:G.season, day:G.day, pts, rat };
+}
+
+// Judges the month just finished (if one was being tracked) and starts the next.
+// Returns the awards record, or null.
+function monthlyAwards(G){
+  if((G.day + 1) % MONTH_MDS !== 0) return null;
+  const snap = G.monthSnap;
+  G.monthSnap = monthSnapshot(G);
+  if(!snap || snap.season !== G.season) return null;
+  const user = G.clubs[G.userTeamId];
+  // manager: most points gained, then goal difference
+  const clubs = leagueClubsOf(G, user).filter(c => snap.pts[c.id]);
+  const gain = c => [c.pts - snap.pts[c.id].pts, (c.gf - c.ga) - snap.pts[c.id].gd];
+  const mgr = clubs.slice().sort((a, b) => gain(b)[0] - gain(a)[0] || gain(b)[1] - gain(a)[1])[0];
+  // players: best average rating over the month, three games or more
+  const month = Object.values(G.players).map(p => {
+    const was = snap.rat[p.id];
+    if(!was || !p.stats) return null;
+    const n = (p.stats.ratingN || 0) - was[1];
+    return n >= 3 ? { p, n, r:((p.stats.ratingSum || 0) - was[0]) / n } : null;
+  }).filter(Boolean).sort((a, b) => b.r - a.r);
+  const pom = month[0], ypom = month.find(x => x.p.age <= 21);
+  if(!mgr || !pom) return null;
+  const rec = { season:G.season, md:G.day + 1, mgr:{ id:mgr.id, pts:gain(mgr)[0] },
+    pom:{ id:pom.p.id, name:pom.p.name, r:+pom.r.toFixed(2) }, ypom:ypom ? { id:ypom.p.id, name:ypom.p.name, r:+ypom.r.toFixed(2) } : null };
+  G.monthly = [rec].concat(G.monthly || []).slice(0, MONTHLY_KEEP);
+  const lines = [`Manager of the Month: ${mgr.manager ? mgr.manager.name + " (" + mgr.name + ")" : mgr.name}, ${rec.mgr.pts} points`,
+    `Player of the Month: ${pom.p.name} (${G.clubs[pom.p.teamId].abbr}), average rating ${rec.pom.r}`];
+  if(ypom) lines.push(`Young Player of the Month: ${ypom.p.name} (${G.clubs[ypom.p.teamId].abbr}), ${rec.ypom.r}`);
+  const mine = mgr.id === user.id;
+  if(mine) managerOf(G).rep = clamp(managerOf(G).rep + 1, 1, 100);
+  [pom, ypom].forEach(x => { if(x && x.p.teamId === user.id) x.p.morale = clamp((x.p.morale == null ? 60 : x.p.morale) + 5, 0, 100); });
+  const ours = mine || pom.p.teamId === user.id || (ypom && ypom.p.teamId === user.id);
+  inboxAdd(G, { kind:"awards", tab:"awards", title:ours ? "🏅 Monthly award for your club!" : `Monthly awards: matchdays ${G.day - MONTH_MDS + 2}–${G.day + 1}`,
+    body:lines.join("\n") });
+  return rec;
+}
+
+// ===== MEDIA: MIND GAMES =====
+// Before a derby, or a game between two top-four sides, the other manager may say
+// something about you in the press. Ignore it, fire back (your squad is lifted, the board
+// less so), or praise them (they go in a little complacent: their chances −3% in that
+// game, through fmMods).
+
+const MIND_GAME_QUOTES = [
+  "They spend a lot of money for a team that still hasn't learned how to win.",
+  "Their manager talks a good game. Saturday we'll see who's ready.",
+  "I don't lose sleep over them. They should worry about us.",
+  "Pressure? That's for clubs who think they should win the league.",
+];
+
+// Files the other manager's comments as a decision, now and then. Called when the
+// opposition report for a fixture is filed. Returns nothing.
+function inboxMindGames(G, fx){
+  const user = G.clubs[G.userTeamId], opp = fx.opp;
+  const table = tableFor(G, user.div, user.country || 0).slice(0, 4).map(c => c.id);
+  const big = user.rivalId === opp.id || (G.day >= 6 && table.includes(opp.id) && table.includes(user.id));
+  if(!big || fmNoise("mind", G.season, fx.day, opp.id) > 0.6) return;
+  const who = opp.manager ? opp.manager.name : `The ${opp.name} manager`;
+  const quote = MIND_GAME_QUOTES[Math.floor(fmNoise("quote", G.season, fx.day) * MIND_GAME_QUOTES.length)];
+  inboxAdd(G, { key:"mind:" + G.season + ":" + fx.day, kind:"media", needs:true, tab:"hub", ref:{ opp:opp.id },
+    title:`${who} has been talking about you`,
+    body:`Ahead of ${opp.name} v your side, ${who} told reporters: “${quote}” How do you respond?`,
+    options:[
+      { k:"ignore", label:"Rise above it", hint:"No effect" },
+      { k:"fire", label:"Fire back", hint:"Squad morale +3, fans +2, board −1" },
+      { k:"praise", label:"Praise them", hint:"They go in complacent: their chances −3%" },
+    ] });
+}
+
+// The reply to the other manager. Returns { ok, msg }.
+function answerMindGame(G, it, k){
+  const user = G.clubs[G.userTeamId];
+  if(k === "fire"){
+    userSeniors(G).forEach(p => { p.morale = clamp((p.morale == null ? 60 : p.morale) + 3, 0, 100); });
+    G.fanConfidence = clamp((G.fanConfidence == null ? 65 : G.fanConfidence) + 2, 0, 100);
+    G.boardConfidence = clamp((G.boardConfidence == null ? 60 : G.boardConfidence) - 1, 0, 100);
+    return { ok:true, msg:"You fired back. The players loved it; the board winced." };
+  }
+  if(k === "praise"){
+    user.mindGame = { vs:it.ref.opp, xgAgainst:0.97 };
+    return { ok:true, msg:"All smiles in public. Let them get comfortable." };
+  }
+  return { ok:true, msg:"You let it go." };
+}
+
+// ===== YOUTH INTAKE PREVIEW, RESERVES & LOAN REPORTS =====
+// The head of youth previews the summer's intake late in the season (its quality is
+// decided ahead of time from the club and season, nudged by his rating, so the preview
+// is the truth). Your senior players who don't play get reserve games, and a young
+// player (23 or under) with enough of them keeps developing a little even without
+// first-team football. Every month the loan manager reports on your players out on loan.
+
+const INTAKE_QUALITY = [
+  { k:"poor",    label:"a poor crop",          pot:-3 },
+  { k:"average", label:"an average crop",      pot:0 },
+  { k:"good",    label:"a promising crop",     pot:3 },
+  { k:"golden",  label:"a golden generation",  pot:6 },
+];
+const INTAKE_PREVIEW_AT = 0.7;   // the preview lands 70% of the way through the season
+const RESERVE_DEV_GAMES = 6;     // reserve games a youngster needs before they count
+
+// This season's intake quality for a club (the head of youth tilts it up). Returns an entry of INTAKE_QUALITY.
+function intakeQuality(G, club){
+  const r = fmNoise("intake", club.id, G.season) + staffRating(club, "youth") / 60;
+  return INTAKE_QUALITY[r < 0.3 ? 0 : r < 0.7 ? 1 : r < 0.95 ? 2 : 3];
+}
+
+// The position of this season's standout prospect. Returns a position key.
+function intakeStandout(G, club){
+  return ALL_POS[Math.floor(fmNoise("intakePos", club.id, G.season) * ALL_POS.length)];
+}
+
+// The weekly youth/loans pass: the preview (once a season), reserve games for your
+// players who didn't play, and the monthly loan report. Returns nothing.
+function youthWeek(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  if(G.day === Math.round(G.schedule.length * INTAKE_PREVIEW_AT)){
+    const q = intakeQuality(G, club);
+    inboxAdd(G, { key:"intakePreview:" + G.season, kind:"youth", tab:"youth", title:"Youth intake preview",
+      body:`The head of youth development expects ${q.label} this summer, with a standout ${intakeStandout(G, club)}.` });
+  }
+  userSeniors(G).forEach(p => {
+    const apps = (p.stats && p.stats.App) || 0;
+    if(p._appSeen === apps && !isInjured(p)) p.resApps = (p.resApps || 0) + 1;   // no first-team game: a reserve game
+    p._appSeen = apps;
+  });
+  if((G.day + 1) % MONTH_MDS !== 0) return;
+  const out = Object.values(G.players).filter(p => p.loanOwner === club.id && p.teamId !== club.id);
+  if(!out.length) return;
+  const lines = out.map(p => {
+    const s = p.stats || {}, at = G.clubs[p.teamId];
+    const r = s.ratingN ? (s.ratingSum / s.ratingN).toFixed(2) : "—";
+    return `• ${p.name} at ${at ? at.name : "?"}: ${s.App || 0} games, ${s.G || 0} goals, average rating ${r}`;
+  });
+  inboxAdd(G, { kind:"loans", tab:"transfers", title:"Loan report", body:lines.join("\n") });
+}
+
+// A reserve-team step at an in-season development checkpoint, for one of your young
+// players who hasn't played 3 first-team games but has played enough reserve games.
+// Smaller than the first-team step. Repeatable (fmNoise). Returns nothing.
+function reserveGrowth(G, p){
+  if(p.teamId !== G.userTeamId || p.age > 23 || (p.resApps || 0) < RESERVE_DEV_GAMES) return;
+  if((p.pot || p.ovr) <= p.ovr || fmNoise("reserve", p.id, G.season, G.day) < 0.5) return;
+  const keys = Object.keys(POS_W[p.pos] || {}).filter(k => p[k] != null && (POS_W[p.pos][k] || 0) > 0.1);
+  const k = keys[Math.floor(fmNoise("reserveKey", p.id, G.season, G.day) * keys.length)];
+  if(!k) return;
+  p[k] = clamp(p[k] + 1, 20, 99);
+  computeOvr(p);
+}
+
+// Season turnover for the FM layer (top of startNextSeason): debts, reserve counts and
+// the monthly snapshot reset. Returns nothing.
+function fmSeasonStart(G){
+  settleTransferDebts(G);
+  G.monthSnap = null;
+  userSeniors(G).forEach(p => { p.resApps = 0; p._appSeen = 0; });
+}
+
+// ===== MATCH LOG (data hub) =====
+// A compact record of every match your club plays, for the Data hub's charts: xG, shots
+// and possession for and against. Capped so the save stays small.
+
+const MATCH_LOG_MAX = 120;
+
+// Records one of your matches from its stored box score. Returns nothing.
+function logUserMatch(G, m, comp){
+  const user = G.clubs[G.userTeamId];
+  if(!m || !user) return;
+  const home = m.home === user.abbr, st = m.stat || {};
+  const pick = (h, a) => home ? h : a;
+  (G.matchLog = G.matchLog || []).push({ s:m.season, d:m.day, comp, opp:pick(m.away, m.home), h:home,
+    gf:pick(m.hs, m.as), ga:pick(m.as, m.hs), xf:pick(st.xgH, st.xgA) || 0, xa:pick(st.xgA, st.xgH) || 0,
+    sf:pick(st.shH, st.shA) || 0, sa:pick(st.shA, st.shH) || 0, pos:pick(st.possH, st.possA) || 50 });
+  if(G.matchLog.length > MATCH_LOG_MAX) G.matchLog = G.matchLog.slice(-MATCH_LOG_MAX);
+}
+
+// The league average of each attribute for one position (your league). Returns { key: avg }.
+function positionAverages(G, pos){
+  const user = G.clubs[G.userTeamId];
+  const ids = new Set(leagueClubsOf(G, user).map(c => c.id));
+  const pool = Object.values(G.players).filter(p => ids.has(p.teamId) && p.pos === pos && !p.youth);
+  const out = {};
+  ["pac", "sho", "pas", "dri", "def", "phy", "gk"].forEach(k => {
+    out[k] = pool.length ? pool.reduce((s, p) => s + (p[k] || 0), 0) / pool.length : 0;
+  });
+  return out;
+}
+
 /* ----------------------------- save / load ----------------------------- */
 const SAVE_VERSION = 4;   // 4 = 8-nation / 4-division world
 const SLOT_INDEX = "pgsoccer_slots";
@@ -7661,6 +7894,7 @@ function App(){
         {tab==="tactics" && <Tactics G={G} commit={commit} tShow={tShow} />}
         {tab==="training" && <TrainingView G={G} commit={commit} tShow={tShow} />}
         {tab==="staff" && <StaffView G={G} commit={commit} tShow={tShow} />}
+        {tab==="data" && <DataHub G={G} />}
         {tab==="scouting" && <ScoutingView G={G} commit={commit} tShow={tShow} />}
         {tab==="table" && <LeagueTable G={G} />}
         {tab==="players" && <PlayersBrowser G={G} />}
@@ -7698,7 +7932,7 @@ function App(){
 // Tabs grouped into sections. Phase-only and optional tabs (Offseason, Nation) fold
 // into the section they belong to rather than being appended to one long strip.
 function navGroups(G){
-  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["training","Training"],["staff","Staff"],["youth","Youth"],["finances","Finances"]];
+  const club = [["hub","Hub"],["inbox",inboxTabLabel(G)],["squad","Squad"],["tactics","Tactics"],["training","Training"],["staff","Staff"],["data","Data hub"],["youth","Youth"],["finances","Finances"]];
   const comp = [["table","Table"],["fixtures","Fixtures"],["cup","Cup"],["contcup","Champions Cup"],["stats","Leaders"]];
   if(intlOn(G)) comp.push(["nation","Nation"]);
   const market = [["transfers","Transfers"],["scouting","Scouting"],["fa","Free Agents"],["players","Players"],["clubs","Clubs"]];
@@ -9768,6 +10002,136 @@ function NatSquadPicker({G, commit, tShow}){
           </label>
         ))}
       </div>
+    </Card>
+  );
+}
+
+// ===== DATA HUB (UI) =====
+// FM's data hub for your club: this season's numbers per game, xG for and against in
+// every recent match, and a player's attributes against the league average for his
+// position.
+
+const RADAR_AXES = {
+  outfield: [["pac", "Pace"], ["sho", "Shooting"], ["pas", "Passing"], ["dri", "Dribbling"], ["def", "Defending"], ["phy", "Physical"]],
+  keeper:   [["gk", "Keeping"], ["pas", "Passing"], ["phy", "Physical"], ["pac", "Pace"]],
+};
+
+// A summary tile. Returns an element.
+function DataTile({label, value, sub}){
+  return (
+    <div className="bg-[#0d1526] rounded-lg p-2 text-center">
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className="text-lg font-bold tnum">{value}</div>
+      {sub && <div className="text-[10px] text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+// xG for (green, up) and against (red, down) in each of the last matches, with the
+// result under each pair. Returns an SVG element.
+function XgBars({matches}){
+  const W = 600, H = 170, mid = 80, scale = 26;   // 26 px per 1.0 xG
+  const slot = matches.length ? W / matches.length : W;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
+      <line x1="0" y1={mid} x2={W} y2={mid} stroke="#334155" />
+      {matches.map((m, i) => {
+        const x = i * slot + slot * 0.15, w = slot * 0.7;
+        const res = m.gf > m.ga ? "W" : m.gf < m.ga ? "L" : "D";
+        const col = res === "W" ? "#34d399" : res === "L" ? "#f87171" : "#94a3b8";
+        return (
+          <g key={i}>
+            <title>{`${m.h ? "v" : "@"} ${m.opp} ${m.gf}-${m.ga} · xG ${m.xf.toFixed(2)}-${m.xa.toFixed(2)} (${m.comp})`}</title>
+            <rect x={x} y={mid - Math.min(mid - 4, m.xf * scale)} width={w} height={Math.min(mid - 4, m.xf * scale)} fill="#10b981" opacity="0.8" />
+            <rect x={x} y={mid} width={w} height={Math.min(mid - 14, m.xa * scale)} fill="#f43f5e" opacity="0.7" />
+            <text x={x + w / 2} y={H - 2} textAnchor="middle" fontSize="11" fill={col}>{res}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// A player's attributes against the league average for his position, as a radar.
+// Returns an element.
+function PlayerRadar({G}){
+  const squad = userSeniors(G);
+  const [pid, setPid] = useState(squad[0] ? squad[0].id : null);
+  const p = G.players[pid] || squad[0];
+  if(!p) return null;
+  const axes = p.pos === "GK" ? RADAR_AXES.keeper : RADAR_AXES.outfield;
+  const avg = positionAverages(G, p.pos);
+  const S = 240, c = S / 2, R = 90;
+  const point = (k, i, v) => {
+    const a = -Math.PI / 2 + (i / axes.length) * Math.PI * 2, r = R * clamp((v - 20) / 79, 0, 1);
+    return [c + Math.cos(a) * r, c + Math.sin(a) * r];
+  };
+  const poly = vals => axes.map(([k], i) => point(k, i, vals[k] || 20).join(",")).join(" ");
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="font-semibold text-sm">🕸 Player vs position average</div>
+        <select value={p.id} onChange={e=>setPid(e.target.value)} className="bg-[#16213a] border border-[#243152] rounded px-2 py-1 text-xs">
+          {squad.map(q => <option key={q.id} value={q.id}>{q.pos} {q.name}</option>)}
+        </select>
+      </div>
+      <svg viewBox={`0 0 ${S} ${S}`} className="w-full max-w-xs mx-auto block mt-2">
+        {[0.25, 0.5, 0.75, 1].map(f => (
+          <polygon key={f} points={axes.map((_, i) => { const a = -Math.PI / 2 + (i / axes.length) * Math.PI * 2; return [c + Math.cos(a) * R * f, c + Math.sin(a) * R * f].join(","); }).join(" ")}
+            fill="none" stroke="#1e293b" />
+        ))}
+        <polygon points={poly(avg)} fill="rgba(148,163,184,0.15)" stroke="#94a3b8" strokeDasharray="4 3" />
+        <polygon points={poly(p)} fill="rgba(16,185,129,0.25)" stroke="#10b981" strokeWidth="2" />
+        {axes.map(([k, label], i) => { const [x, y] = point(k, i, 104); return <text key={k} x={x} y={y} fontSize="10" fill="#cbd5e1" textAnchor="middle">{label} {p[k]}</text>; })}
+      </svg>
+      <div className="text-[11px] text-slate-500 text-center">Green: {p.name}. Dashed: average {p.pos} in your league.</div>
+    </Card>
+  );
+}
+
+function DataHub({G}){
+  const all = (G.matchLog || []).filter(m => m.s === G.season);
+  const league = all.filter(m => m.comp === "League");
+  const avg = (arr, k) => arr.length ? arr.reduce((s, m) => s + (m[k] || 0), 0) / arr.length : 0;
+  const finishing = league.reduce((s, m) => s + m.gf - m.xf, 0);
+  const keeping = league.reduce((s, m) => s + m.xa - m.ga, 0);
+  return (
+    <div className="space-y-3">
+      <Card>
+        <div className="font-semibold">📊 Data hub <span className="text-xs text-slate-400 font-normal">— {G.season}, league games</span></div>
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-2">
+          <DataTile label="Games" value={league.length} />
+          <DataTile label="xG for" value={avg(league, "xf").toFixed(2)} sub="per game" />
+          <DataTile label="xG against" value={avg(league, "xa").toFixed(2)} sub="per game" />
+          <DataTile label="Possession" value={Math.round(avg(league, "pos")) + "%"} />
+          <DataTile label="Finishing" value={(finishing >= 0 ? "+" : "") + finishing.toFixed(1)} sub="goals vs xG" />
+          <DataTile label="Keeping" value={(keeping >= 0 ? "+" : "") + keeping.toFixed(1)} sub="xG vs conceded" />
+        </div>
+      </Card>
+      <Card>
+        <div className="font-semibold text-sm">xG for and against, last {Math.min(20, all.length)} matches (all competitions)</div>
+        {all.length ? <XgBars matches={all.slice(-20)} /> : <div className="text-xs text-slate-500 mt-1">No matches yet this season.</div>}
+      </Card>
+      <PlayerRadar G={G} />
+    </div>
+  );
+}
+
+// ===== MONTHLY AWARDS (UI) =====
+// The latest Manager, Player and Young Player of the Month in your league.
+function MonthlyAwardsCard({G}){
+  const list = (G.monthly || []).filter(x => x.season === G.season);
+  if(!list.length) return null;
+  const club = id => G.clubs[id] ? G.clubs[id].name : "?";
+  return (
+    <Card>
+      <div className="font-semibold mb-1">📅 Monthly awards <span className="text-xs text-slate-400 font-normal">— your league, {G.season}</span></div>
+      {list.map((x, i) => (
+        <div key={i} className="text-xs text-slate-300 py-0.5 border-b border-[#1d2940] last:border-0">
+          <span className="text-slate-500">MD {x.md}:</span> manager {club(x.mgr.id)} ({x.mgr.pts} pts) · player {x.pom.name} ({x.pom.r})
+          {x.ypom ? ` · young ${x.ypom.name} (${x.ypom.r})` : ""}
+        </div>
+      ))}
     </Card>
   );
 }
@@ -12363,6 +12727,7 @@ function AwardsView({G}){
   };
   return (
     <div className="space-y-3">
+      <MonthlyAwardsCard G={G} />
       <div className="flex gap-2 flex-wrap">
         {COUNTRIES.map((C,ci)=>(
           <button key={ci} onClick={()=>setCountry(ci)} className={"px-3 py-1.5 rounded text-sm "+(country===ci?"bg-indigo-500 text-white font-semibold":"bg-[#16213a] text-slate-300")}>{leagueLabel(ci)}</button>

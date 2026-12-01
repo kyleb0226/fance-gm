@@ -54,6 +54,8 @@ const EXPORTS = [
   "managerOf", "repLabel", "startCourse", "courseWeek", "badgeRespect", "repSeasonEnd", "natPicked", "toggleNatPick",
   "eligibleNationals", "visionOf", "visionCheck", "visionSeasonEnd", "askBoard", "interviewAndTakeJob", "clubAsk",
   "bidWorth", "answerBid", "termsDemand", "completeSigning", "settleTransferDebts", "deadlineJustPassed", "clubStrength",
+  "monthlyAwards", "inboxMindGames", "answerMindGame", "intakeQuality", "intakeStandout", "youthWeek", "reserveGrowth",
+  "logUserMatch", "positionAverages", "MONTH_MDS",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -1199,6 +1201,57 @@ const CHECKS = {
     // Deadline day is recognised the matchday after the window shuts.
     const n = G.schedule.length; G.phase = "regular"; G.day = Math.round(n * 0.48) + 1;
     ok(A.deadlineJustPassed(G), "the Hub knows the window has just shut");
+  },
+
+  // Football Manager layer: monthly awards, media mind games, the youth intake preview,
+  // reserves, loan reports and the Data hub's match log.
+  extras(A) {
+    section("Monthly awards, media, youth and the data hub (Football Manager layer)");
+    const G = A.newGame(0, { seed: 71 });
+    const user = G.clubs[G.userTeamId];
+    let md = 0;
+    while (G.phase === "regular" && md++ < 9) A.simRound(G);
+    const rec = (G.monthly || [])[0];
+    ok(rec && rec.mgr && rec.pom && G.clubs[rec.mgr.id], `monthly awards after two months: manager ${G.clubs[rec.mgr.id].name}, player ${rec.pom.name} (${rec.pom.r})`);
+    ok((G.matchLog || []).length > 0 && G.matchLog.every(m => typeof m.xf === "number" && typeof m.xa === "number"),
+      `the data hub's match log has ${G.matchLog.length} of your matches with xG`);
+    const avg = A.positionAverages(G, "ST");
+    ok(avg.sho > avg.def, "the striker average shoots better than it defends (radar baseline)");
+
+    // Mind games: the other manager speaks before a big game; praising them makes them complacent.
+    const rival = G.clubs[user.rivalId] || G.clubs.find(c => c.id !== user.id && c.div === user.div && !c.out);
+    user.rivalId = rival.id;
+    for (let d = 0; d < 12; d++) A.inboxMindGames(G, { opp: rival, day: 100 + d });
+    const mg = A.inboxList(G).find(x => x.kind === "media" && x.needs);
+    ok(!!mg, "the rival manager's comments arrive as a decision");
+    A.inboxReply(G, mg.id, "praise");
+    A.ensureXI(user, G.players); A.ensureXI(rival, G.players);
+    ok(A.fmMods(user, rival, G.players).xgAgainst < A.fmMods(user, G.clubs.find(c => c.id !== rival.id && c.id !== user.id && !c.out), G.players).xgAgainst,
+      "praising them leaves them complacent in that game only");
+
+    // Youth intake preview: the standout's position is what was promised.
+    const q = A.intakeQuality(G, user), pos = A.intakeStandout(G, user);
+    const before = new Set(Object.keys(G.players));
+    A.youthIntake(G, user);
+    const fresh = Object.values(G.players).filter(p => !before.has(String(p.id)) && p.teamId === user.id);
+    ok(fresh.length > 0 && fresh[0].pos === pos, `the intake's standout is the previewed ${pos} (${q.label})`);
+
+    // Reserves: a youngster without first-team games still develops a little.
+    const kid = Object.values(G.players).find(p => p.teamId === user.id && !p.youth && p.age <= 23 && (p.pot || p.ovr) > p.ovr + 3);
+    if (kid) {
+      kid.resApps = 8; const sum0 = ["pac", "sho", "pas", "dri", "def", "phy"].reduce((s, k) => s + (kid[k] || 0), 0);
+      for (let d = 0; d < 12; d++) { G.day = 40 + d; A.reserveGrowth(G, kid); }
+      const sum1 = ["pac", "sho", "pas", "dri", "def", "phy"].reduce((s, k) => s + (kid[k] || 0), 0);
+      ok(sum1 > sum0, `reserve games still develop ${kid.name} (+${sum1 - sum0} attribute points over 12 checks)`);
+    } else ok(true, "no young player with headroom to test reserves on (skipped)");
+
+    // Loan reports: a player out on loan is reported on each month.
+    const out = Object.values(G.players).find(p => p.teamId === user.id && !p.youth && p.id !== (kid && kid.id));
+    const host = G.clubs.find(c => c.id !== user.id && !c.out);
+    out.loanOwner = user.id; out.teamId = host.id;
+    G.day = A.MONTH_MDS * 5 - 1;
+    A.youthWeek(G);
+    ok(A.inboxList(G).some(x => x.kind === "loans" && x.body.includes(out.name)), `the loan manager reports on ${out.name} at ${host.name}`);
   },
 };
 
