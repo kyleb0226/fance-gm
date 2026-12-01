@@ -51,6 +51,9 @@ const EXPORTS = [
   "staffMarket", "hireStaff", "releaseStaff", "staffOf", "coachWageBill", "coachLvl", "COACH_WAGE", "ensureStaffPeople",
   "staffWeek", "youthIntake", "scoutingOf", "scoutCount", "toggleScoutAssign", "requestScoutReport", "scoutingWeek",
   "scoutConf", "syncScoutKnow", "toggleShortlist", "scoutReport", "injure",
+  "managerOf", "repLabel", "startCourse", "courseWeek", "badgeRespect", "repSeasonEnd", "natPicked", "toggleNatPick",
+  "eligibleNationals", "visionOf", "visionCheck", "visionSeasonEnd", "askBoard", "interviewAndTakeJob", "clubAsk",
+  "bidWorth", "answerBid", "termsDemand", "completeSigning", "settleTransferDebts", "deadlineJustPassed", "clubStrength",
 ];
 
 /* ------------------------------- load the app ---------------------------- */
@@ -1126,7 +1129,80 @@ const CHECKS = {
     A.scoutingWeek(G);
     ok(A.inboxList(G).some(x => x.title.startsWith("Shortlist: " + target.name)), "a shortlisted player going up for sale is flagged");
   },
+
+  // Football Manager layer: your career and the board, and transfer talks.
+  career(A) {
+    section("Career, board and transfer talks (Football Manager layer)");
+    // A new career at the league's strongest club is not told to avoid relegation.
+    const probe = A.newGame(0, { seed: 61 });
+    const top = probe.clubs.filter(c => !c.out && c.div === 0 && (c.country || 0) === 0)
+      .sort((a, b) => A.clubStrength(b, probe.players) - A.clubStrength(a, probe.players))[0];
+    const G = A.newGame(top.id, { seed: 61 });
+    ok(G.expectation.target !== "safe", `${top.name}, the strongest squad, is asked to "${G.expectation.text}"`);
+    const user = G.clubs[G.userTeamId];
+
+    // Badges: the club pays, the course runs its time, team talks land harder.
+    const m = A.managerOf(G), rep0 = m.rep, budget0 = user.budget;
+    const c1 = A.startCourse(G);
+    ok(c1.ok && user.budget < budget0 && !A.startCourse(G).ok, "a coaching course starts (paid by the club); only one at a time");
+    G.day = m.course.due; A.courseWeek(G);
+    ok(m.badge === 1 && m.rep > rep0 && A.badgeRespect(G) > 1, `the C licence is passed: reputation ${rep0} → ${m.rep}`);
+
+    // The national FA calls once your reputation is high enough.
+    m.rep = 70; A.repSeasonEnd(G);
+    const nat = A.inboxList(G).find(x => x.kind === "career" && x.needs);
+    ok(!!nat, `at ${A.repLabel(70)} reputation the national FA offers you the job`);
+    A.inboxReply(G, nat.id, "accept");
+    const ci = user.country || 0;
+    const pool = A.eligibleNationals(G, ci);
+    const pick = pool[pool.length - 1];
+    A.toggleNatPick(G, pick);
+    ok(G.natJob && A.natPicked(G, ci).includes(pick.id) && A.eligibleNationals(G, ci)[0].id === pick.id,
+      "you manage the national team and your call-ups come first");
+
+    // The club vision and the board.
+    const v = A.visionOf(G);
+    ok(v.goals.length === 3 && JSON.stringify(A.visionOf(G).goals) === JSON.stringify(v.goals), `a three-goal club vision (${v.goals.join(", ")})`);
+    G.boardConfidence = 40;
+    const no = A.askBoard(G, "budget");
+    ok(no.ok && G.boardConfidence === 38 && !A.askBoard(G, "budget").ok, "a board low on confidence says no, minds being asked, and once a season is the limit");
+    G.boardConfidence = 80;
+    const b0 = user.budget, yes = A.askBoard(G, "academy");
+    ok(yes.ok && user.academy.level >= 2, "a confident board funds the academy");
+
+    // The interview sets the new board's confidence and the vision's first goal.
+    const other = G.clubs.find(c => c.id !== user.id && !c.out && c.div === 1);
+    A.interviewAndTakeJob(G, other.id, "youth", "nothing");
+    ok(G.userTeamId === other.id && G.boardConfidence === 64 && A.visionOf(G).goals[0] === "youth",
+      "the interview answers set the new board's confidence and the vision's first goal");
+
+    // Transfer talks: refused, countered, accepted; terms; instalments paid next season.
+    const me = G.clubs[G.userTeamId];
+    me.budget = 400;
+    G.day = 0;   // the summer window (matchdays 1-3)
+    const target = Object.values(G.players).find(p => p.teamId != null && p.teamId !== me.id && p.value > 5 && !p.youth);
+    const ask = A.clubAsk(G, target);
+    ok(A.answerBid(G, target, { now: ask * 0.5 }).verdict === "reject" && A.answerBid(G, target, { now: ask * 0.9 }).verdict === "counter"
+      && A.answerBid(G, target, { now: ask * 0.7, later: ask * 0.35 }).verdict === "accept",
+      `the seller refuses half, counters 90%, and accepts 70% now + 35% next season (ask ${ask})`);
+    ok(A.termsDemand(target, "star", 3, 0) < A.termsDemand(target, "backup", 3, 0), "promising a bigger role means he asks for less");
+    const from = target.teamId, sellerB = G.clubs[from].budget, b1 = me.budget;
+    const deal = { now: round1(ask * 0.7), later: round1(ask * 0.35), addOn: 0, sellOn: 10 };
+    const r = A.completeSigning(G, target, deal, { wage: 3, years: 4, status: "regular", bonus: 1, release: 100 });
+    ok(r.ok && target.teamId === me.id && target.status === "regular" && target.years === 4 && me.budget < b1 - deal.now,
+      `signed: ${r.msg}`);
+    ok((G.instalments || []).length === 1, "the second payment is booked for next season");
+    const before = me.budget, sellerMid = G.clubs[from].budget;
+    A.settleTransferDebts(G);
+    ok(me.budget < before && G.clubs[from].budget > sellerMid && !(G.instalments || []).length, "the instalment is paid at the turn of the season");
+
+    // Deadline day is recognised the matchday after the window shuts.
+    const n = G.schedule.length; G.phase = "regular"; G.day = Math.round(n * 0.48) + 1;
+    ok(A.deadlineJustPassed(G), "the Hub knows the window has just shut");
+  },
 };
+
+function round1(x) { return Math.round(x * 10) / 10; }
 
 /* ---------------------------------- main --------------------------------- */
 const want = process.argv[2];

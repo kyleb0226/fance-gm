@@ -52,12 +52,14 @@ const PlayerCtx = React.createContext(null);
      FOOTBALL MANAGER LAYER (Dec 2026): INBOX · FM HELPERS · FM MODIFIERS
        · OPPOSITION REPORT & INSTRUCTIONS · TEAM TALKS & TOUCHLINE SHOUTS · SQUAD STATUS & PROMISES
        · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING · ROLES & DUTIES · PLAYER PROFILE · STAFF
-       · SCOUTING NETWORK & SHORTLIST
+       · SCOUTING NETWORK & SHORTLIST · MANAGER: REPUTATION & COACHING BADGES · NATIONAL TEAM JOB
+       · CLUB VISION & BOARD REQUESTS · JOB INTERVIEW · TRANSFER & CONTRACT TALKS
      save / load · new game
    Screens (React)
      navigation · League Rules screen · menu / splash · hub · LIVE MATCH (UI) · 2D HIGHLIGHTS
      squad · TRAINING (UI) · DRESSING ROOM (UI) · ROLES & DUTIES (UI) · PLAYER PROFILE (UI)
-     STAFF (UI) · SCOUTING (UI)
+     STAFF (UI) · SCOUTING (UI) · MANAGER & BOARD (UI) · JOB INTERVIEW (UI) · TRANSFER TALKS (UI)
+     NATIONAL SQUAD (UI)
      OPPOSITION INSTRUCTIONS (UI) · tactics / formation
      league table · players browser · clubs browser · leaders · cup · fixtures · transfers
      free agents · youth · stadium · finances · awards / hof · nation · records / history
@@ -3843,6 +3845,8 @@ function finalizeSeason(G){
 // End-of-season verdict: did the manager meet the owner's expectation? Adjust
 // confidence sharply, then sack an underperformer or field a poaching approach.
 function evaluateBoardSeasonEnd(G){
+  repSeasonEnd(G);      // FM layer: your reputation, and maybe a national team offer
+  visionSeasonEnd(G);   // FM layer: the board's verdict on the club vision
   const user = G.clubs[G.userTeamId];
   const pos = leaguePos(G, user) || 12;
   // ---- grade the season's objectives (met/missed) + fan mood ----
@@ -4070,6 +4074,7 @@ function computeAwards(G){
 // Roll the franchise into the next season: archive stats, age & develop players, expire
 // contracts, promotion/relegation, youth intake, finances, fresh fixtures + cup.
 function startNextSeason(G){
+  settleTransferDebts(G);   // FM layer: last season's instalments and earned add-ons
   resolveRuleVote(G);    // an unanswered rule ballot is decided without you; passes stage into pendingRules
   ensureCareer(G); G.career.seasonsManaged++;
   // finish the World Cup if the user never pressed play on the knockout stage
@@ -4673,7 +4678,12 @@ function refreshHofEntry(G, p){
 // of club. Caps & international goals persist on players. Toggle: internationals.
 function intlOn(G){ return !G.settings || G.settings.internationals!==false; }
 function eligibleNationals(G, country){
-  return Object.values(G.players).filter(p=>p.nat===country && p.teamId!=null).sort((a,b)=>b.ovr-a.ovr);
+  const all = Object.values(G.players).filter(p=>p.nat===country && p.teamId!=null).sort((a,b)=>b.ovr-a.ovr);
+  // FM layer: if you manage this nation, your call-ups come first, so every squad
+  // (slice(0, 23)) is yours; empty places are filled by the best available.
+  const picked = new Set(natPicked(G, country));
+  if(!picked.size) return all;
+  return all.filter(p => picked.has(p.id)).concat(all.filter(p => !picked.has(p.id)));
 }
 // Pick a best XI ([{p,slot}]) from an explicit squad for a formation.
 function pickXIFrom(squad, formation){
@@ -5319,7 +5329,11 @@ function setOwnerExpectation(G){
   }
   else {
     const last = (c.history||[]).slice(-1)[0];
-    const lastPos = last ? last.pos : 12;
+    // No history yet (a new career): judge the club by its squad's rank in the league,
+    // not a made-up 12th place (which told Liverpool to avoid relegation).
+    const strengthRank = () => 1 + G.clubs.filter(o => !o.out && o.div === c.div && (o.country||0) === (c.country||0)
+      && clubStrength(o, G.players) > clubStrength(c, G.players)).length;
+    const lastPos = last ? last.pos : strengthRank();
     if(lastPos<=4) G.expectation = { text:"Challenge for the title (top 3)", target:"top3" };
     else if(lastPos<=10) G.expectation = { text:"Finish in the top half", target:"top10" };
     else G.expectation = { text:"Avoid relegation", target:"safe" };
@@ -5452,9 +5466,11 @@ function logNews(G, type, msg, teamId){
      TEAM TALKS & TOUCHLINE SHOUTS  (the watched match; see also LIVE MATCH (UI))
      SQUAD STATUS & PROMISES · PLAYER CONVERSATIONS · DRESSING ROOM · TRAINING
      ROLES & DUTIES · PLAYER PROFILE (FM attributes) · STAFF · SCOUTING NETWORK & SHORTLIST
+     MANAGER: REPUTATION & COACHING BADGES · NATIONAL TEAM JOB · CLUB VISION & BOARD REQUESTS
+     JOB INTERVIEW · TRANSFER & CONTRACT TALKS
    Unless a section says otherwise, nothing here changes how AI clubs play, so the
    league's calibrated numbers (goals, points, development) stay where they were.
-   Tests: node tools/simtest.js inbox | matchday | squad | staff
+   Tests: node tools/simtest.js inbox | matchday | squad | staff | career
    ========================================================================= */
 
 // ===== INBOX =====
@@ -5572,6 +5588,15 @@ const INBOX_KINDS = {
   room:     { icon:"🫂", from:"Assistant manager" },
   training: { icon:"🏋️", from:"First-team coach" },
   report:   { icon:"🔭", from:"Chief scout" },
+  career: {
+    icon:"🏅", from:"Career",
+    reply:(G, it, k) => {
+      if(k !== "accept") return { ok:true, msg:"You turned the national job down." };
+      G.natJob = { country:it.ref.country, since:G.season };
+      return { ok:true, msg:`You are now ${COUNTRIES[it.ref.country].name}'s national team manager too.` };
+    },
+    stale:(G, it) => G.natJob ? "You already manage a national team." : null,
+  },
   playtime: {
     icon:"🗣", from:"Player",
     reply:(G, it, k) => answerPlaytime(G, it.ref.playerId, k),
@@ -6008,7 +6033,7 @@ function applyTeamTalk(G, M, when, k){
     // Personality decides how hard a talk lands; a repeatable per-player wobble keeps
     // the room from reacting as one.
     const wobble = (fmNoise("talk", G.season, G.day, when, k, id) - 0.5) * 0.6;
-    const s = clamp(fit * personalityOf(p).moraleSwing + wobble, -1, 1);
+    const s = clamp(fit * personalityOf(p).moraleSwing * badgeRespect(G) + wobble, -1, 1);
     total += s;
     if(moraleOn) p.morale = clamp(Math.round((p.morale == null ? 70 : p.morale) + s * TALK_MORALE), 0, 100);
     reactions.push(Object.assign({ id:p.id, name:p.name }, talkReaction(s, ctx)));
@@ -6412,6 +6437,7 @@ function fmWeekly(G){
   trainingWeek(G);
   staffWeek(G);
   scoutingWeek(G);
+  courseWeek(G);
   if(G.day % STATUS_CHECK_EVERY === STATUS_CHECK_EVERY - 1){
     statusCheck(G);
     dressingRoomWeek(G);
@@ -6807,6 +6833,347 @@ function scoutKnowFloor(p){
   if(SCOUT_KNOW.done[p.id]) return 1;
   const c = SCOUT_KNOW.country && p.teamId != null ? SCOUT_KNOW.country(p.teamId) : null;
   return c == null ? 0 : ((SCOUT_KNOW.know[c] || 0) / 100) * SCOUT_KNOW_CAP;
+}
+
+// ===== MANAGER: REPUTATION & COACHING BADGES =====
+// Your standing in the game (0–100, Local … World class) grows with trophies and with
+// beating the board's expectation, and shrinks when you fall short. It decides whether a
+// national FA comes calling. Coaching badges are courses you take during the season (the
+// club pays); each one adds reputation and makes team talks land harder, because the
+// players respect a qualified manager.
+
+const REP_LABELS = [[80, "World class"], [60, "Continental"], [40, "National"], [20, "Regional"], [0, "Local"]];
+const BADGES = [
+  { label:"No coaching badges" },
+  { label:"National C licence",      days:6,  cost:0.1,  rep:2 },   // costs in £0.1M steps: budgets round to 0.1
+  { label:"National B licence",      days:8,  cost:0.2,  rep:3 },
+  { label:"Continental A licence",   days:12, cost:0.3,  rep:4 },
+  { label:"Continental Pro licence", days:16, cost:0.5,  rep:6 },
+];
+const BADGE_TALK = 0.08;       // each badge makes a team talk land 8% harder
+const NAT_JOB_REP = 55;        // the reputation a national FA looks for
+
+// The manager's record, created on first use (reputation starts from the club's tier).
+// Returns { rep, badge, course }.
+function managerOf(G){
+  if(!G.manager){
+    const c = G.clubs[G.userTeamId];
+    G.manager = { rep:[45, 35, 25, 15][c ? c.div : 2] || 20, badge:0, course:null };
+  }
+  return G.manager;
+}
+
+// "Local", "Regional", … for a reputation. Returns a string.
+function repLabel(rep){
+  return REP_LABELS.find(([min]) => rep >= min)[1];
+}
+
+// Starts the next coaching badge course (the club pays). Returns { ok, msg }.
+function startCourse(G){
+  const m = managerOf(G), next = m.badge + 1, b = BADGES[next];
+  const club = G.clubs[G.userTeamId];
+  if(!b) return { ok:false, msg:"You already hold the Pro licence." };
+  if(m.course) return { ok:false, msg:"You are already on a course." };
+  if(club.budget < b.cost) return { ok:false, msg:"The club can't afford the course fee." };
+  club.budget = round((club.budget - b.cost) * 10) / 10;
+  m.course = { lvl:next, due:G.day + b.days, season:G.season };
+  return { ok:true, msg:`${b.label} course started: done in ${b.days} matchdays (${money(b.cost)}).` };
+}
+
+// The weekly badge check: a course that has run its time is passed. A course still
+// running at the end of a season is passed at the first matchday of the next.
+// Returns nothing.
+function courseWeek(G){
+  const m = managerOf(G), c = m.course;
+  if(!c || (c.season === G.season && G.day < c.due)) return;
+  m.badge = c.lvl;
+  m.rep = clamp(m.rep + BADGES[c.lvl].rep, 1, 100);
+  m.course = null;
+  inboxAdd(G, { kind:"career", tab:"hub", title:`You passed the ${BADGES[c.lvl].label}`,
+    body:`Your reputation rises to ${Math.round(m.rep)} (${repLabel(m.rep)}), and your team talks carry more weight.` });
+}
+
+// How much harder a team talk lands for this manager. Returns a multiplier.
+function badgeRespect(G){
+  return 1 + BADGE_TALK * (managerOf(G).badge || 0);
+}
+
+// The season's verdict on your reputation: beating the board's target and winning
+// trophies raise it, falling short lowers it. Then, if you're good enough, the national
+// FA may ask you to manage the national team too. Returns nothing.
+function repSeasonEnd(G){
+  const m = managerOf(G), user = G.clubs[G.userTeamId];
+  const pos = leaguePos(G, user) || 12;
+  const beat = expTargetPos(G) - pos;
+  const won = (user.honours || []).filter(h => h.season === G.season);
+  const trophies = won.reduce((s, h) => s + ({ league:8, cup:5, continental:10 }[h.type] || 0), 0);
+  m.rep = clamp(m.rep + beat * 1.5 + trophies, 1, 100);
+  if(!G.natJob && intlOn(G) && m.rep >= NAT_JOB_REP){
+    const ci = user.country || 0;
+    inboxAdd(G, { key:"natjob:" + ci, kind:"career", needs:true, tab:"nation",
+      ref:{ country:ci },
+      title:`${COUNTRIES[ci].name} want you as national team manager`,
+      body:`Your reputation (${Math.round(m.rep)}, ${repLabel(m.rep)}) has the ${COUNTRIES[ci].name} FA asking you to ` +
+        "manage the national team alongside your club job. You would pick the squad for every international.",
+      options:[{ k:"accept", label:"Accept", hint:"Pick the national squad" }, { k:"decline", label:"Decline", hint:"Club only" }] });
+  }
+}
+
+// ===== NATIONAL TEAM JOB =====
+// Once you accept, you pick the national squad (up to 23) on the Nation screen; every
+// international then fields your picks first (eligibleNationals puts them at the top).
+
+const NAT_SQUAD_MAX = 23;
+
+// Your picks for a nation that still qualify (his nationality, still at a club).
+// Empty unless you manage that nation. Returns an array of player ids.
+function natPicked(G, ci){
+  if(!G.natJob || G.natJob.country !== ci) return [];
+  return ((G.natSquad || {})[ci] || []).filter(id => G.players[id] && G.players[id].nat === ci && G.players[id].teamId != null);
+}
+
+// Adds a player to your national squad, or drops him. Returns { ok, msg }.
+function toggleNatPick(G, p){
+  const ci = G.natJob && G.natJob.country;
+  if(ci == null || p.nat !== ci) return { ok:false, msg:"You can only pick players of your nation." };
+  G.natSquad = G.natSquad || {};
+  const cur = natPicked(G, ci);
+  if(cur.includes(p.id)){ G.natSquad[ci] = cur.filter(id => id !== p.id); return { ok:true, msg:`${p.name} dropped.` }; }
+  if(cur.length >= NAT_SQUAD_MAX) return { ok:false, msg:`The squad is full (${NAT_SQUAD_MAX}).` };
+  G.natSquad[ci] = cur.concat([p.id]);
+  return { ok:true, msg:`${p.name} called up.` };
+}
+
+// ===== CLUB VISION & BOARD REQUESTS =====
+// FM's club vision: three long-term goals the board judges every season, on top of the
+// season's objectives. Met goals raise board confidence (+3 each), missed ones lower it
+// (−2). The goals come from the club (repeatable per club), or from what you promised at
+// your job interview. Separately you can ask the board for things once a season; it says
+// yes when its confidence in you is high enough, and holds a refusal against you a little.
+
+const VISION_GOALS = {
+  youth:     { text:"Give young players first-team football (15% of league starts to under-22s)" },
+  attack:    { text:"Play attacking football (1.6 league goals a game)" },
+  homegrown: { text:"Build around home-grown players (half of league starts by players of our nation)" },
+  youngSign: { text:"Sign young players (this season's signings average 24 or under)" },
+  wages:     { text:"Keep wages under control (under 70% of income)" },
+};
+const VISION_KEYS = Object.keys(VISION_GOALS);
+const BOARD_ASKS = {
+  budget:   { label:"More transfer budget",          need:60, does:"+10% on the transfer budget" },
+  training: { label:"Fund a training-ground upgrade", need:70, does:"the next Training Centre tier, paid by the board" },
+  academy:  { label:"Invest in the youth academy",    need:65, does:"one academy level, paid by the board" },
+};
+
+// The club's vision, set up for the club you manage (three goals, repeatable per club, with
+// `prefer` first if given). Returns { club, from, goals, record }.
+function visionOf(G, prefer){
+  const c = G.clubs[G.userTeamId];
+  if(G.vision && G.vision.club === c.id && !prefer) return G.vision;
+  const order = VISION_KEYS.slice().sort((a, b) => fmNoise("vision", c.id, a) - fmNoise("vision", c.id, b));
+  const goals = (prefer ? [prefer] : []).concat(order.filter(k => k !== prefer)).slice(0, 3);
+  G.vision = { club:c.id, from:G.season, goals, record:{} };
+  return G.vision;
+}
+
+// League starts this season by your seniors matching `test`, as a share of all of them.
+// Returns null before anyone has started a league game.
+function startShareWhere(G, test){
+  const squad = userSeniors(G);
+  const all = squad.reduce((s, p) => s + leagueStarts(p), 0);
+  return all ? squad.filter(test).reduce((s, p) => s + leagueStarts(p), 0) / all : null;
+}
+
+// Where a vision goal stands. `final` judges it (season end); mid-season it is a progress
+// report. Returns { met, now } (met: true/false, or null if it can't be judged yet).
+function visionCheck(G, k, final){
+  const c = G.clubs[G.userTeamId];
+  if(k === "youth"){
+    const s = startShareWhere(G, p => p.age <= 21);
+    return s == null ? { met:null, now:"no league games yet" } : { met:s >= 0.15, now:`${Math.round(s * 100)}% of starts` };
+  }
+  if(k === "attack"){ const g = c.pld ? c.gf / c.pld : 0; return { met:c.pld ? g >= 1.6 : null, now:`${g.toFixed(2)} goals a game` }; }
+  if(k === "homegrown"){
+    const s = startShareWhere(G, p => p.nat === (c.country || 0));
+    return s == null ? { met:null, now:"no league games yet" } : { met:s >= 0.5, now:`${Math.round(s * 100)}% of starts` };
+  }
+  if(k === "youngSign"){
+    const signed = Object.values(G.players).filter(p => p.teamId === c.id && joinedThisSeason(G, p, c));
+    if(!signed.length) return { met:true, now:"no signings yet" };
+    const avg = signed.reduce((s, p) => s + p.age, 0) / signed.length;
+    return { met:avg <= 24, now:`${signed.length} signings, average age ${avg.toFixed(1)}` };
+  }
+  const pn = c.lastPnl || {};
+  const income = (pn.tv||0) + (pn.prize||0) + (pn.gate||0) + (pn.conc||0) + (pn.boxes||0) + (pn.merch||0) +
+    (pn.shirt||0) + (pn.sleeve||0) + (pn.sponsor||0) + (pn.cup||0) + (pn.naming||0);
+  if(!final || !income) return { met:null, now:"judged on the season's accounts" };
+  const share = (pn.wages || 0) / income;
+  return { met:share <= 0.7, now:`wages ${Math.round(share * 100)}% of income` };
+}
+
+// The season's verdict on the vision: board confidence moves, results are recorded, and
+// the board's summary lands in the inbox. Returns nothing.
+function visionSeasonEnd(G){
+  const v = visionOf(G);
+  const lines = [];
+  let delta = 0;
+  v.goals.forEach(k => {
+    const r = visionCheck(G, k, true);
+    if(r.met == null) return;
+    (v.record[k] = v.record[k] || []).push(r.met);
+    delta += r.met ? 3 : -2;
+    lines.push(`${r.met ? "✅" : "❌"} ${VISION_GOALS[k].text} — ${r.now}`);
+  });
+  if(jobSecurityOn(G)) G.boardConfidence = clamp((G.boardConfidence == null ? 60 : G.boardConfidence) + delta, 0, 100);
+  inboxAdd(G, { key:"vision:" + G.season, kind:"board", tab:"hub", title:`The board's view of the club vision (${G.season})`,
+    body:lines.join("\n") + `\nBoard confidence ${delta >= 0 ? "+" : ""}${delta}.` });
+}
+
+// Asks the board for something (once a season each). Returns { ok, msg }.
+function askBoard(G, k){
+  const ask = BOARD_ASKS[k], c = G.clubs[G.userTeamId];
+  if(!ask) return { ok:false, msg:"No such request." };
+  G.boardAsks = G.boardAsks || {};
+  const key = G.season + ":" + k;
+  if(G.boardAsks[key]) return { ok:false, msg:"You already asked about that this season." };
+  G.boardAsks[key] = true;
+  const conf = G.boardConfidence == null ? 60 : G.boardConfidence;
+  if(k === "training" && (c.trainTier || 0) >= TRAIN_TIERS.length - 1) return { ok:false, msg:"The training ground is already the best there is." };
+  if(k === "academy" && ((c.academy && c.academy.level) || 1) >= 5) return { ok:false, msg:"The academy is already top level." };
+  if(conf < ask.need){
+    G.boardConfidence = clamp(conf - 2, 0, 100);
+    return { ok:true, msg:`The board said no (confidence ${conf}; they want ${ask.need}+). They didn't enjoy being asked.` };
+  }
+  if(k === "budget") c.budget = round(c.budget * 1.1 * 10) / 10;
+  if(k === "training") c.trainTier = (c.trainTier || 0) + 1;
+  if(k === "academy") c.academy = Object.assign({}, c.academy || {}, { level:((c.academy && c.academy.level) || 1) + 1 });
+  logNews(G, "event", `🏛 The board agreed: ${ask.does}.`, c.id);
+  return { ok:true, msg:`The board agreed: ${ask.does}.` };
+}
+
+// ===== JOB INTERVIEW =====
+// Before you take a job, the new club's board interviews you. What you promise sets the
+// first goal of the club vision, and what you ask of them sets their starting confidence.
+
+const INTERVIEW = {
+  promise: [
+    { k:"attack", label:"Attacking football" },
+    { k:"youth", label:"A pathway for young players" },
+    { k:"wages", label:"A club that pays its way" },
+  ],
+  expect: [
+    { k:"patience", label:"Patience while I build", conf:55 },
+    { k:"backing", label:"Backing in the transfer market", conf:50, budget:1.05 },
+    { k:"nothing", label:"Nothing: I'll work with what's here", conf:64 },
+  ],
+};
+
+// Takes the job on the terms agreed at interview. Returns nothing.
+function interviewAndTakeJob(G, clubId, promise, expect){
+  takeJob(G, clubId);
+  const e = INTERVIEW.expect.find(x => x.k === expect) || INTERVIEW.expect[0];
+  G.boardConfidence = e.conf;
+  if(e.budget){ const c = G.clubs[clubId]; c.budget = round(c.budget * e.budget * 10) / 10; }
+  visionOf(G, promise);
+}
+
+// ===== TRANSFER & CONTRACT TALKS =====
+// FM-style signing in two stages. First the clubs agree a fee: paid now, the rest next
+// season (instalments), an add-on if he plays 20 league games, and a sell-on cut. The
+// selling club accepts, counters (if you're within 15%) or refuses. Then the player's
+// agent agrees personal terms: wage, length, the squad status you promise him (a bigger
+// role means he'll take less money, and the promise becomes his status at your club), a
+// signing-on fee, a release clause, and the agent's own 5%.
+
+const BID_COUNTER = 0.85;                 // a bid worth 85%+ of the asking price gets a counter
+const LATER_WORTH = 0.9;                  // money next season is worth 90% of money now to a seller
+const ADDON_WORTH = 0.5;                  // a 20-game add-on is worth about half its face value
+const ADDON_APPS = 20;
+const AGENT_FEE = 0.05;                   // the agent takes 5% of the fee
+const STATUS_WAGE = { star:0.9, regular:1.0, rotation:1.1, backup:1.25, prospect:1.0 };
+
+// What the selling club wants (the same price the Transfers screen quotes). Returns £M.
+function clubAsk(G, p){
+  return round(p.value * 1.15 * (1 + (diff(G).rivalBid - 1) * 0.35) * 10) / 10;
+}
+
+// What a bid is worth to the seller. bid = { now, later, addOn, sellOn (%) }. Returns £M.
+function bidWorth(p, bid){
+  return (bid.now || 0) + (bid.later || 0) * LATER_WORTH + (bid.addOn || 0) * ADDON_WORTH +
+    ((bid.sellOn || 0) / 100) * p.value * 0.6;
+}
+
+// The selling club's answer. Returns { verdict: "accept" | "counter" | "reject", ask, counter? }.
+function answerBid(G, p, bid){
+  const ask = clubAsk(G, p), worth = bidWorth(p, bid);
+  if(worth >= ask) return { verdict:"accept", ask };
+  if(worth >= ask * BID_COUNTER) return { verdict:"counter", ask, counter:Object.assign({}, bid, { now:round(((bid.now || 0) + ask - worth) * 10) / 10 }) };
+  return { verdict:"reject", ask };
+}
+
+// The wage the player asks for under the status you promise, less what a signing-on fee
+// covers. Returns £M a year.
+function termsDemand(p, status, years, bonus){
+  const base = wageDemand(p) * (STATUS_WAGE[status] || 1);
+  return round(Math.max(0.1, base - (bonus || 0) / Math.max(1, years)) * 10) / 10;
+}
+
+// Completes a signing: the fee and the agent are paid now, the rest is booked for next
+// season, the add-on is watched, and the player joins on the agreed terms.
+// terms = { wage, years, status, bonus, release }. Returns { ok, msg }.
+function completeSigning(G, p, bid, terms){
+  const club = G.clubs[G.userTeamId], from = p.teamId;
+  const total = (bid.now || 0) + (bid.later || 0);
+  const extra = round(((terms.bonus || 0) + total * AGENT_FEE) * 10) / 10;
+  if(club.budget < (bid.now || 0) + extra) return { ok:false, msg:"Not enough budget for the fee, the agent and the signing-on fee." };
+  const r = buyPlayer(G, p, bid.now || 0, { sellOnPct:bid.sellOn || 0, release:terms.release });
+  if(!r.ok) return r;
+  club.budget = round((club.budget - extra) * 10) / 10;
+  // A summer signing (offseason) belongs to next season: its add-on counts next season's
+  // games and its instalment falls due the season after.
+  const playing = G.phase === "offseason" ? G.season + 1 : G.season;
+  if(bid.later) (G.instalments = G.instalments || []).push({ to:from, amount:bid.later, due:playing + 1, pid:p.id });
+  if(bid.addOn) (G.addOns = G.addOns || []).push({ to:from, amount:bid.addOn, season:playing, pid:p.id, apps:ADDON_APPS });
+  p.salary = terms.wage;
+  p.years = terms.years;
+  p.status = terms.status;
+  return { ok:true, msg:`${p.name} signs: ${money(bid.now || 0)} now${bid.later ? `, ${money(bid.later)} next season` : ""}, ${money(terms.wage)}/yr for ${terms.years} years.` };
+}
+
+// At the turn of a season: pay last season's instalments and any add-on that was earned.
+// Called at the top of startNextSeason, before this season's stats are archived.
+// Returns nothing.
+function settleTransferDebts(G){
+  const club = G.clubs[G.userTeamId];
+  if(!club) return;
+  const pay = (to, amount, why) => {
+    club.budget = round((club.budget - amount) * 10) / 10;
+    if(to != null && G.clubs[to]) G.clubs[to].budget = round((G.clubs[to].budget + amount) * 10) / 10;
+    logNews(G, "transfer", `💷 Paid ${money(amount)} ${why}.`, club.id);
+  };
+  // add-ons: judged on the season now ending (G.season); later ones wait
+  G.addOns = (G.addOns || []).filter(a => {
+    if(a.season > G.season) return true;
+    const p = G.players[a.pid];
+    const apps = a.season === G.season && p && p.compStats && p.compStats.L ? (p.compStats.L.App || 0) : 0;
+    if(apps >= a.apps) pay(a.to, a.amount, `in add-ons for ${p.name} (${apps} league games)`);
+    return false;
+  });
+  // instalments fall due as the season they're booked for (due) begins
+  G.instalments = (G.instalments || []).filter(x => {
+    if(x.due > G.season + 1) return true;
+    const p = G.players[x.pid];
+    pay(x.to, x.amount, `as the instalment for ${p ? p.name : "a signing"}`);
+    return false;
+  });
+}
+
+// Did a transfer window shut at the end of the matchday just played? (Deadline day.)
+// Returns a boolean.
+function deadlineJustPassed(G){
+  if(G.phase !== "regular" || !rules(G).windows) return false;
+  const n = G.schedule.length;
+  return G.day - 1 === Math.round(n * 0.48) || G.day - 1 === 2;
 }
 
 /* ----------------------------- save / load ----------------------------- */
@@ -8534,6 +8901,8 @@ function Hub({G, commit, tShow, setTab}){
       </Card>
 
       <InboxPeek G={G} setTab={setTab} />
+      <DeadlineDayCard G={G} />
+      <ManagerCard G={G} commit={commit} tShow={tShow} />
 
       {/* The media are waiting. Every answer trades the dressing room against the stands. */}
       {G.presser && (()=>{
@@ -9204,6 +9573,202 @@ function ScoutButtons({p, G, commit, tShow}){
         {listed ? "★ On your shortlist" : "☆ Add to shortlist"}
       </button>
     </div>
+  );
+}
+
+// ===== MANAGER & BOARD (UI) =====
+// A Hub card: your reputation and badges, the club vision with this season's progress,
+// and requests to the board.
+function ManagerCard({G, commit, tShow}){
+  const m = managerOf(G), v = visionOf(G);
+  const run = r => { commit(G); tShow(r.msg); };
+  const course = m.course;
+  return (
+    <Card>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="font-semibold">🧑‍💼 You <span className="text-xs text-slate-400 font-normal">— reputation {Math.round(m.rep)} ({repLabel(m.rep)}) · {BADGES[m.badge].label}</span></div>
+        {course
+          ? <span className="text-xs text-sky-300">On the {BADGES[course.lvl].label} course (done by MD {course.due + 1})</span>
+          : m.badge < BADGES.length - 1 && (
+            <button onClick={()=>run(startCourse(G))} className="px-2 py-1 rounded text-xs bg-[#16213a] text-emerald-300">
+              Take the {BADGES[m.badge + 1].label} ({money(BADGES[m.badge + 1].cost)})
+            </button>
+          )}
+      </div>
+      {G.natJob && <div className="text-xs text-slate-400 mt-1">Also managing {COUNTRIES[G.natJob.country].flag} {COUNTRIES[G.natJob.country].name} (since {G.natJob.since}).</div>}
+      <div className="mt-2 text-xs text-slate-400">Club vision (judged every season):</div>
+      <div className="space-y-0.5 mt-0.5">
+        {v.goals.map(k => { const r = visionCheck(G, k, false); const rec = (v.record[k] || []);
+          return (
+            <div key={k} className="text-xs flex gap-2">
+              <span>{r.met === true ? "🟢" : r.met === false ? "🟠" : "⚪"}</span>
+              <span className="text-slate-200">{VISION_GOALS[k].text}</span>
+              <span className="text-slate-500 ml-auto shrink-0">{r.now}{rec.length ? ` · ${rec.filter(Boolean).length}/${rec.length} seasons` : ""}</span>
+            </div>
+          ); })}
+      </div>
+      <div className="mt-2 text-xs text-slate-400">Ask the board (once a season each):</div>
+      <div className="flex flex-wrap gap-1.5 mt-1">
+        {Object.entries(BOARD_ASKS).map(([k, a]) => {
+          const asked = (G.boardAsks || {})[G.season + ":" + k];
+          return (
+            <button key={k} disabled={asked} onClick={()=>run(askBoard(G, k))} title={`${a.does}; they want confidence ${a.need}+`}
+              className="px-2 py-1 rounded text-xs bg-[#16213a] text-slate-200 disabled:opacity-40">{a.label}</button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+// Hub card the matchday after a transfer window shuts: deadline day's business.
+function DeadlineDayCard({G}){
+  if(!deadlineJustPassed(G)) return null;
+  const items = (G.news || []).filter(n => n.season === G.season && n.day === G.day && ["transfer", "offer"].includes(n.type)).slice(0, 12);
+  return (
+    <Card className="border-amber-600/50">
+      <div className="font-semibold">⏳ Deadline day: the window has shut</div>
+      {!items.length && <div className="text-xs text-slate-500 mt-1">A quiet one.</div>}
+      {items.map((n, i) => <div key={i} className="text-xs text-slate-300 mt-0.5">{n.msg}</div>)}
+    </Card>
+  );
+}
+
+// ===== JOB INTERVIEW (UI) =====
+// Two questions before you take a job; your answers become the club vision's first goal
+// and the board's starting confidence.
+function JobInterview({G, offer, onDone, onBack}){
+  const [promise, setPromise] = useState(null);
+  const [expect, setExpect] = useState(null);
+  const pick = (cur, set, list) => (
+    <div className="grid gap-1.5">
+      {list.map(o => (
+        <button key={o.k} onClick={()=>set(o.k)} className={"text-left px-3 py-2 rounded-lg text-sm " + (cur === o.k ? "bg-emerald-500 text-slate-900 font-semibold" : "bg-[#16213a] text-slate-200")}>{o.label}</button>
+      ))}
+    </div>
+  );
+  return (
+    <div className="p-4 space-y-3">
+      <div className="font-semibold">Interview at {offer.name}</div>
+      <div className="text-xs text-slate-400">“What would you bring to the club?”</div>
+      {pick(promise, setPromise, INTERVIEW.promise)}
+      <div className="text-xs text-slate-400">“And what would you expect from us?”</div>
+      {pick(expect, setExpect, INTERVIEW.expect)}
+      <div className="flex gap-2">
+        <button onClick={onBack} className="px-3 py-2 rounded-lg bg-[#16213a] text-slate-300 text-sm">Back</button>
+        <button disabled={!promise || !expect} onClick={()=>onDone(promise, expect)}
+          className="flex-1 px-3 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold text-sm disabled:opacity-40">Sign the contract</button>
+      </div>
+    </div>
+  );
+}
+
+// ===== TRANSFER TALKS (UI) =====
+// The signing window: first the fee with the selling club, then personal terms with the
+// player's agent.
+function SigningTalks({G, p, commit, tShow, onClose}){
+  const ask = clubAsk(G, p);
+  const [bid, setBid] = useState({ now:ask, later:0, addOn:0, sellOn:0 });
+  const [answer, setAnswer] = useState(null);
+  const [stage, setStage] = useState("fee");   // fee | terms
+  const [status, setStatus] = useState("regular");
+  const [years, setYears] = useState(3);
+  const [bonus, setBonus] = useState(0);
+  const [release, setRelease] = useState(round(p.value * 2 * 10) / 10);
+  const num = (k, v) => setBid(Object.assign({}, bid, { [k]:Math.max(0, parseFloat(v) || 0) }));
+  const field = (label, k, step) => (
+    <label className="flex items-center justify-between gap-2 text-sm">
+      <span className="text-slate-300">{label}</span>
+      <input type="number" step={step} value={bid[k]} onChange={e=>num(k, e.target.value)}
+        className="w-24 bg-[#0d1526] rounded px-2 py-1 text-right tnum" />
+    </label>
+  );
+  const submit = () => {
+    const a = answerBid(G, p, bid);
+    setAnswer(a);
+    if(a.verdict === "accept") setStage("terms");
+  };
+  const wage = termsDemand(p, status, years, bonus);
+  const sign = () => {
+    const r = completeSigning(G, p, bid, { wage, years, status, bonus, release });
+    if(r.ok){ commit(G); onClose(); }
+    tShow(r.msg);
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-[#101a30] border border-[#1d2940] rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto space-y-3" onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <div className="font-bold text-lg">{p.name}</div>
+          <button onClick={onClose} className="text-slate-400">✕</button>
+        </div>
+        <div className="text-xs text-slate-400">{p.pos} · {p.age}y · rated {p.ovr} · value {money(p.value)} · they want about {money(ask)} · your budget {money(G.clubs[G.userTeamId].budget)}</div>
+        {!transferWindowOpen(G) && <div className="text-sm text-amber-200">The transfer window is shut: you can talk, but nothing can be signed until it opens.</div>}
+        {stage === "fee" && (
+          <div className="space-y-2">
+            <div className="text-sm font-semibold">1 · Agree a fee with {p.teamId != null && G.clubs[p.teamId] ? G.clubs[p.teamId].name : "his club"}</div>
+            {field("Paid now (£M)", "now", 0.5)}
+            {field("Paid next season (£M)", "later", 0.5)}
+            {field(`Add-on after ${ADDON_APPS} league games (£M)`, "addOn", 0.5)}
+            {field("Sell-on to them (% of a future fee)", "sellOn", 5)}
+            <div className="text-xs text-slate-500">Worth {money(round(bidWorth(p, bid) * 10) / 10)} to them (next-season money counts 90%, an add-on 50%).</div>
+            {answer && answer.verdict === "reject" && <div className="text-sm text-rose-300">Rejected: well short of what they want.</div>}
+            {answer && answer.verdict === "counter" && (
+              <div className="text-sm text-amber-200">
+                They counter: {money(answer.counter.now)} now on the same terms.
+                <button onClick={()=>{ setBid(answer.counter); setAnswer({ verdict:"accept" }); setStage("terms"); }}
+                  className="ml-2 px-2 py-0.5 rounded bg-amber-500 text-slate-900 text-xs font-semibold">Accept counter</button>
+              </div>
+            )}
+            <button onClick={submit} className="w-full px-3 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold">Submit offer</button>
+          </div>
+        )}
+        {stage === "terms" && (
+          <div className="space-y-2">
+            <div className="text-sm font-semibold">2 · Personal terms with his agent</div>
+            <label className="flex items-center justify-between text-sm"><span className="text-slate-300">Squad status you promise</span>
+              <select value={status} onChange={e=>setStatus(e.target.value)} className="bg-[#0d1526] rounded px-2 py-1 text-sm">
+                {STATUS_KEYS.map(k => <option key={k} value={k}>{SQUAD_STATUS[k].label}</option>)}
+              </select></label>
+            <label className="flex items-center justify-between text-sm"><span className="text-slate-300">Contract length</span>
+              <select value={years} onChange={e=>setYears(Number(e.target.value))} className="bg-[#0d1526] rounded px-2 py-1 text-sm">
+                {[1, 2, 3, 4, 5].map(y => <option key={y} value={y}>{y} year{y > 1 ? "s" : ""}</option>)}
+              </select></label>
+            <label className="flex items-center justify-between text-sm"><span className="text-slate-300">Signing-on fee (£M)</span>
+              <input type="number" step="0.5" value={bonus} onChange={e=>setBonus(Math.max(0, parseFloat(e.target.value) || 0))} className="w-24 bg-[#0d1526] rounded px-2 py-1 text-right tnum" /></label>
+            <label className="flex items-center justify-between text-sm"><span className="text-slate-300">Release clause (£M)</span>
+              <input type="number" step="1" value={release} onChange={e=>setRelease(Math.max(0, parseFloat(e.target.value) || 0))} className="w-24 bg-[#0d1526] rounded px-2 py-1 text-right tnum" /></label>
+            <div className="text-sm">He asks for <span className="text-amber-300 font-semibold">{money(wage)}/yr</span>. Agent's fee {money(round(((bid.now || 0) + (bid.later || 0)) * AGENT_FEE * 10) / 10)}.</div>
+            <div className="text-xs text-slate-500">A bigger promised role means he takes less money, and he'll expect the football that goes with it.</div>
+            <button disabled={!transferWindowOpen(G)} onClick={sign} className="w-full px-3 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold disabled:opacity-40">Sign him</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ===== NATIONAL SQUAD (UI) =====
+// On the Nation screen once you manage the national team: call up (or drop) players.
+function NatSquadPicker({G, commit, tShow}){
+  if(!G.natJob) return null;
+  const ci = G.natJob.country;
+  const picked = new Set(natPicked(G, ci));
+  const pool = eligibleNationals(G, ci).slice(0, 40);
+  const flip = p => { const r = toggleNatPick(G, p); commit(G); tShow(r.msg); };
+  return (
+    <Card>
+      <div className="font-semibold">📋 Your {COUNTRIES[ci].name} squad <span className="text-xs text-slate-400 font-normal">— {picked.size}/{NAT_SQUAD_MAX} called up; unpicked places are filled by the best available</span></div>
+      <div className="grid sm:grid-cols-2 gap-1 mt-2">
+        {pool.map(p => (
+          <label key={p.id} className="flex items-center gap-2 text-xs cursor-pointer">
+            <input type="checkbox" checked={picked.has(p.id)} onChange={()=>flip(p)} />
+            <span className="w-9 text-slate-500">{p.pos}</span>
+            <PName p={p} />
+            <span className="text-slate-500 ml-auto">{p.ovr} · {G.clubs[p.teamId] ? G.clubs[p.teamId].abbr : ""}</span>
+          </label>
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -10198,7 +10763,9 @@ function Transfers({G, commit, tShow}){
   // back: on a harder setting rival interest drives the asking price up, so the same
   // player costs more (and on Casual, clubs are readier to deal).
   const feeFor = p => round(p.value * 1.15 * (1 + (diff(G).rivalBid-1)*0.35) * (sellOnDeal?0.75:1) *10)/10;
-  const doBuy = p => { const fee=feeFor(p); const r=buyPlayer(G,p,fee,sellOnDeal?{sellOnPct:20}:{}); if(r.ok){ commit(G); tShow(`Signed ${p.name}`); } else tShow(r.msg); };
+  // FM layer: buying opens transfer talks (fee with the club, then personal terms)
+  const [talks, setTalks] = useState(null);
+  const doBuy = p => setTalks(p);
   const doRelease = p => { if(p.release==null) return; const r=buyPlayer(G,p,p.release,{via:"release"}); if(r.ok){ commit(G); tShow(`Triggered ${p.name}'s release clause`); } else tShow(r.msg); };
   const doSell = p => {
     const fee=round(p.value*0.9*10)/10;
@@ -10240,6 +10807,7 @@ function Transfers({G, commit, tShow}){
     [G, user.id]);
   return (
     <div className="space-y-3">
+      {talks && <SigningTalks G={G} p={talks} commit={commit} tShow={tShow} onClose={()=>setTalks(null)} />}
       <Card>
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="font-semibold">Transfer Market</div>
@@ -12003,6 +12571,7 @@ function NationView({G, commit, tShow}){
         <div className="font-semibold">{C.flag} {C.name} — National Team</div>
         <div className="text-sm text-slate-400">The 8-nation WORLD CUP runs all season: two groups of four play a round each international break, then the semi-finals (A1-B2, B1-A2) and final are played in the offseason. Results appear on the Hub alongside your club games.</div>
       </Card>
+      <NatSquadPicker G={G} commit={commit} tShow={tShow} />
 
       {G.intlCycle && G.intlCycle.season===G.season && G.intlCycle.breaksPlayed>0 && Array.isArray(G.intlCycle.groups) && (
         <Card>
@@ -13323,7 +13892,14 @@ function StatLine({s, gk}){
 function JobModal({G, commit, tShow, setTab, onClose, onRetire}){
   const sack = !!G.pendingSack;
   const offers = G.jobOffers||[];
-  const accept = o => { takeJob(G, o.id); commit(G); setTab("hub"); tShow(`Appointed manager of ${G.clubs[o.id].name}`); };
+  // FM layer: the new board interviews you before you sign (sets their confidence and vision)
+  const [interview, setInterview] = useState(null);
+  const accept = o => setInterview(o);
+  const signOn = (promise, expect) => {
+    const o = interview;
+    interviewAndTakeJob(G, o.id, promise, expect);
+    commit(G); setTab("hub"); tShow(`Appointed manager of ${G.clubs[o.id].name}`);
+  };
   const decline = () => { G.jobOffers=null; commit(G); onClose(); };
   return (
     <div className="fixed inset-0 bg-black/70 z-[60] flex items-end sm:items-center justify-center p-4" onClick={sack?undefined:decline}>
@@ -13332,7 +13908,8 @@ function JobModal({G, commit, tShow, setTab, onClose, onRetire}){
           <div className="font-bold text-lg">{sack?"📉 You've been sacked":"📈 A bigger club wants you"}</div>
           <div className="text-sm text-slate-400 mt-1">{sack?"Pick your next job to continue your management career — or retire.":"You've earned an approach. Take the job, or stay and keep building."}</div>
         </div>
-        <div className="p-4 space-y-2">
+        {interview && <JobInterview G={G} offer={interview} onDone={signOn} onBack={()=>setInterview(null)} />}
+        <div className={"p-4 space-y-2" + (interview ? " hidden" : "")}>
           {offers.map(o=>(
             <button key={o.id} onClick={()=>accept(o)} className="w-full text-left bg-[#0d1526] hover:bg-[#16213a] rounded-lg px-3 py-3 flex items-center gap-3">
               <div className="flex-1">
