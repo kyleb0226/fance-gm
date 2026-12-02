@@ -1018,6 +1018,7 @@ function setMandate(G) {
     }
   }
   G.mandate = { key, year: G.year, ...MANDATES[key] };
+  inboxMandate(G);   // FM layer
   return G.mandate;
 }
 /* What the club actually achieved, on the mandate's own scale. */
@@ -1121,6 +1122,7 @@ function rollDemands(G) {
     // Your own room is news; a rumble elsewhere is only news when it's a
     // player worth hearing about.
     if (t.id === G.userTeam) {
+      inboxDemand(G, p);
       news(G, c.kind === "trade"
         ? `${fullName(p)} has asked to be traded — ${c.got} minutes a night and he wants out.`
         : `${fullName(p)} wants more ice time — ${c.got} a night when he expects ${c.want}.`,
@@ -1173,6 +1175,7 @@ function answerDemand(G, pid, how) {
       // What he was playing when you gave your word, so it can be checked.
       base: round1(p.season.toi / Math.max(1, p.season.gp)) };
     news(G, `You promised ${fullName(p)} more ice time.`, "info");
+    inboxSync(G);   // FM layer: closes the matching inbox decision
     return { ok: true, why: "he'll wait and see" };
   }
   if (how === "refuse") {
@@ -1180,6 +1183,7 @@ function answerDemand(G, pid, how) {
     // Telling a man no is allowed to be the right call. It just isn't free.
     addRoomHit(G, p.teamId, p.demand.kind === "trade" ? 4 : 2);
     news(G, `You told ${fullName(p)} he isn't going anywhere.`, "bad");
+    inboxSync(G);   // FM layer: closes the matching inbox decision
     return { ok: true, why: "he didn't take it well" };
   }
   if (how === "trade") {
@@ -1187,6 +1191,7 @@ function answerDemand(G, pid, how) {
     setBlock(G, pid, true);
     generateOffers(G);
     news(G, `${fullName(p)} has been made available.`, "info");
+    inboxSync(G);   // FM layer: closes the matching inbox decision
     return { ok: true, why: "clubs will call" };
   }
   return { ok: false, why: "no such answer" };
@@ -1547,6 +1552,7 @@ function answerPresser(G, i) {
   news(G, line, (opt.fans || 0) > 0 ? "good" : (opt.board || 0) < 0 ? "bad" : "info");
   G.lastPresser = G.day;
   G.presser = null;
+  inboxSync(G);
   return { ok: true, line };
 }
 
@@ -3922,6 +3928,9 @@ function simGame(G, homeId, awayId, opts) {
   // The second night of a back-to-back costs a few percent of everything.
   const legs = { [homeId]: 1 - Math.max(0, 2 - (opts.homeRest == null ? 2 : opts.homeRest)) * 0.025,
                  [awayId]: 1 - Math.max(0, 2 - (opts.awayRest == null ? 2 : opts.awayRest)) * 0.025 };
+  // FM layer: a team talk before the game moves your shot volume tonight (1 for AI clubs)
+  legs[homeId] *= talkMult(G, homeId);
+  legs[awayId] *= talkMult(G, awayId);
 
   // ---- even strength, line matchup by line matchup ----
   // Chemistry is read and advanced once per team per game, before either side's
@@ -4414,6 +4423,8 @@ function rollInjuries(G, res) {
         if (tid === G.userTeam) {
           const note = lineupChangeNote(G, tid, prevLines);
           news(G, `${fullName(p)} is out ~${p.inj} games (${desc}).${note}`, "bad");
+          inboxAdd(G, { kind: "injury", tab: "roster", title: `${fullName(p)} is injured`,
+            body: `${fullName(p)} (${p.pos}) is out about ${p.inj} games: ${desc}.${note}` });
         }
       }
     });
@@ -4423,6 +4434,251 @@ function rollInjuries(G, res) {
 function news(G, text, kind) {
   G.news.unshift({ day: G.day, year: G.year, text, kind: kind || "info" });
   if (G.news.length > 120) G.news.pop();
+}
+
+/* =========================== FOOTBALL MANAGER LAYER ===========================
+ * Dec 2026. Kyle asked for the soccer game to play more like Football Manager, and
+ * his rule is that an idea goes to every game it translates to. Three pieces came
+ * across to hockey; the rest already exist here (playing-time demands and promises,
+ * the staff market, press conferences) or are soccer-only (a watched match in spans,
+ * xG charts):
+ *   INBOX .......... one list for everything that needs the GM; decisions hold Day/Week
+ *   TEAM TALKS ..... a talk before your next game: shot volume about ±4% that night
+ *   MONTHLY AWARDS . Player, Goalie and Rookie of the Month every 30 days
+ * AI clubs are untouched: the talk multiplier is 1 for every club but yours, and
+ * nothing here draws from the seeded stream (G.seed), so every calibrated seed
+ * replays unchanged. Tests: node tools/simtest.js fmInbox | fmTalks | fmMonthly
+ * ============================================================================== */
+
+/* -------------------------------- the inbox --------------------------------
+ * Press conferences, playing-time demands, offers for players on the block, the
+ * board's mandate, injuries, the deadline and the monthly awards all file items in
+ * G.inbox. A decision (needs: true) holds the Day/Week buttons until it's answered;
+ * G.inboxStops === false turns that off. Item: { id, key, year, day, phase, kind,
+ * title, body, read, needs, options, answer, result, closed, ref, tab }.
+ * ------------------------------------------------------------------------- */
+const INBOX_MAX = 160;   // finished items past this drop off, oldest first (save size)
+
+// The list, created on first use (old saves need no migration). Returns an array.
+function inboxList(G) {
+  if (!Array.isArray(G.inbox)) G.inbox = [];
+  return G.inbox;
+}
+
+// Adds an item unless one with the same key is still open (that one is returned so the
+// caller can refresh it). Returns the item.
+function inboxAdd(G, item) {
+  const list = inboxList(G);
+  if (item.key) {
+    const open = list.find((x) => x.key === item.key && !x.answer && !x.closed);
+    if (open) return open;
+  }
+  G.inboxSeq = (G.inboxSeq || 0) + 1;
+  const base = { id: "ib" + G.inboxSeq, year: G.year, day: (G.day || 0) + 1, phase: G.phase, read: false, needs: false };
+  const full = Object.assign(base, item);
+  list.unshift(full);
+  for (let i = list.length - 1; i >= 0 && list.length > INBOX_MAX; i--) if (!list[i].needs) list.splice(i, 1);
+  return full;
+}
+
+// Decisions still waiting. Returns an array.
+function inboxWaiting(G) {
+  return inboxList(G).filter((x) => x.needs);
+}
+
+// The decisions that hold Day/Week (none if the GM turned stopping off). Returns an array.
+function inboxBlocking(G) {
+  return G.inboxStops === false ? [] : inboxWaiting(G);
+}
+
+// Items not opened yet. Returns a number.
+function inboxUnread(G) {
+  return inboxList(G).filter((x) => !x.read).length;
+}
+
+// Replies to item `id` with option `k`. Returns { ok, msg }.
+function inboxReply(G, id, k) {
+  const it = inboxList(G).find((x) => x.id === id);
+  if (!it || !it.needs) return { ok: false, msg: "That has already been dealt with." };
+  const kind = INBOX_KINDS[it.kind];
+  const res = kind && kind.reply ? kind.reply(G, it, k) : { ok: true };
+  if (!res || !res.ok) return { ok: false, msg: (res && (res.msg || res.why)) || "That didn't work." };
+  it.answer = k; it.needs = false; it.read = true;
+  it.closed = false;   // the reply's own inboxSync may have marked it closed
+  it.result = res.msg || res.why || res.line || "";
+  return { ok: true, msg: it.result };
+}
+
+// Closes decisions settled elsewhere (the press answered on Home, a demand answered on
+// the Room tab). Only ever closes items. Returns nothing.
+function inboxSync(G) {
+  inboxList(G).forEach((it) => {
+    if (!it.needs) return;
+    const kind = INBOX_KINDS[it.kind];
+    const why = kind && kind.stale ? kind.stale(G, it) : null;
+    if (why) { it.needs = false; it.closed = true; it.result = why; }
+  });
+}
+
+// Who sends each kind of item, and what a reply does.
+const INBOX_KINDS = {
+  board:   { icon: "🏛", from: "The board" },
+  injury:  { icon: "🩹", from: "Trainer" },
+  offers:  { icon: "💬", from: "Assistant GM" },
+  league:  { icon: "📋", from: "The league" },
+  awards:  { icon: "📅", from: "The league" },
+  presser: {
+    icon: "🎤", from: "The media",
+    reply: (G, it, k) => answerPresser(G, Number(k)),
+    stale: (G, it) => (G.presser && G.presser._ib === it.id) ? null : "Answered on the Home tab.",
+  },
+  demand: {
+    icon: "📨", from: "Player",
+    reply: (G, it, k) => answerDemand(G, it.ref.playerId, k),
+    stale: (G, it) => {
+      const p = G.players[it.ref.playerId];
+      if (!p || p.teamId !== G.userTeam) return "He is no longer with the club.";
+      return !p.demand || p.demand.answered ? "Settled on the Room tab." : null;
+    },
+  },
+};
+
+// Files the waiting press conference as a decision. Returns nothing.
+function inboxPresser(G) {
+  const q = G.presser, def = q && PRESSERS[q.kind];
+  if (!def) return;
+  const it = inboxAdd(G, { kind: "presser", needs: true, tab: "home", title: "The media want a word", body: def.q(q),
+    options: def.opts.map((o, i) => ({ k: String(i), label: o.label,
+      hint: [o.fans ? `city ${o.fans > 0 ? "+" : ""}${o.fans}` : null, o.board ? `board ${o.board > 0 ? "+" : ""}${o.board}` : null]
+        .filter(Boolean).join(" · ") })) });
+  q._ib = it.id;
+}
+
+// Files a new playing-time demand from one of your players as a decision. Returns nothing.
+function inboxDemand(G, p) {
+  const d = p.demand, trade = d.kind === "trade";
+  const options = [
+    trade ? null : { k: "promise", label: "Promise more ice time", hint: `${PROMISE_WINDOW} days to deliver` },
+    { k: "refuse", label: "Tell him no", hint: "Room takes a hit" },
+    { k: "trade", label: "Agree to move him", hint: "Puts him on the block" },
+  ].filter(Boolean);
+  inboxAdd(G, { key: "demand:" + p.id + ":" + d.year + ":" + d.kind, kind: "demand", needs: true, tab: "room",
+    ref: { playerId: p.id }, options,
+    title: trade ? `${fullName(p)} has asked to be traded` : `${fullName(p)} wants more ice time`,
+    body: `${fullName(p)} (${p.pos}, ${p.age}, rated ${p.ovr}) is playing ${d.got} minutes a night` +
+      (trade ? " and wants out." : `; he expects ${d.want}.`) });
+}
+
+// The board's mandate for the season, filed when it is set. Returns nothing.
+function inboxMandate(G) {
+  const m = G.mandate;
+  if (!m) return;
+  inboxAdd(G, { key: "mandate:" + G.year + ":" + G.userTeam, kind: "board", tab: "home",
+    title: `The board's target for ${G.year}`, body: `${m.label}. ${m.blurb || ""}` });
+}
+
+/* ------------------------------- team talks --------------------------------
+ * A talk before your next game, from the Home tab. It lands according to the
+ * matchup (favourite / even / underdog, by team strength with home ice worth about
+ * a point) and each player's personality (a steady man moves less). The room's
+ * average reaction sets your shot volume for that night (folded into `legs` in
+ * simGame) and moves the room a little. One talk per game.
+ * ------------------------------------------------------------------------- */
+const TALK_SHOT_SWING = 0.04;   // a perfect talk: about +4% shots that night
+const TEAM_TALKS = [
+  { k: "calm",   label: "No pressure, enjoy it", fit: { favourite: -0.3, even: 0.3, underdog: 0.8 } },
+  { k: "expect", label: "I expect a win",        fit: { favourite: 0.8, even: 0.3, underdog: -0.6 } },
+  { k: "fight",  label: "I want to see a fight", fit: { favourite: 0.2, even: 0.6, underdog: 0.5 } },
+  { k: "none",   label: "Say nothing",           fit: { favourite: 0, even: 0, underdog: 0 } },
+];
+
+// Your next game from today on: { day, opp, home } or null.
+function nextUserGame(G) {
+  if (G.phase !== "regular") return null;
+  for (let d = G.day; d < G.schedule.length; d++) {
+    const fx = (G.schedule[d] || []).find((f) => !f.played && (f.home === G.userTeam || f.away === G.userTeam));
+    if (fx) return { day: d, home: fx.home === G.userTeam, opp: fx.home === G.userTeam ? fx.away : fx.home };
+  }
+  return null;
+}
+
+// favourite / even / underdog for the next game. Returns a string.
+function talkContext(G, ng) {
+  const gap = teamStrength(G, G.userTeam) - teamStrength(G, ng.opp) + (ng.home ? 1 : -1);
+  return gap >= 2 ? "favourite" : gap <= -2 ? "underdog" : "even";
+}
+
+// Gives talk `k` before the next game. Returns the talk record, or null.
+function giveTeamTalk(G, k) {
+  const ng = nextUserGame(G), talk = TEAM_TALKS.find((t) => t.k === k);
+  if (!ng || !talk) return null;
+  const ctx = talkContext(G, ng), fit = talk.fit[ctx];
+  const reactions = rosterOf(G, G.userTeam).map((p) => {
+    const swing = 1.6 - personalityOf(p).steady * 0.6;   // steady 1.6 → 0.64, 0.4 → 1.36
+    const wobble = (hashUnit(p.id * 31 + ng.day * 7 + G.year) - 0.5) * 0.6;
+    const s = clamp(fit * swing + wobble, -1, 1);
+    return { id: p.id, name: fullName(p), s, label: s >= 0.45 ? "🔥 Fired up" : s >= 0.15 ? "🙂 Motivated"
+      : s > -0.15 ? "😐 Unmoved" : ctx === "favourite" ? "😏 Complacent" : "😟 Nervous" };
+  });
+  const avg = reactions.length ? reactions.reduce((a, r) => a + r.s, 0) / reactions.length : 0;
+  addRoomHit(G, G.userTeam, -Math.round(avg * 3));   // a talk that lands is credit with the room
+  G.talk = { year: G.year, day: ng.day, k, label: talk.label, ctx, avg, mult: 1 + clamp(avg, -1, 1) * TALK_SHOT_SWING, reactions };
+  return G.talk;
+}
+
+// The talk's shot multiplier for a club tonight (1 for everyone but you). Returns a number.
+function talkMult(G, teamId) {
+  const t = G.talk;
+  return t && teamId === G.userTeam && t.year === G.year && t.day === G.day ? t.mult : 1;
+}
+
+/* ------------------------------ monthly awards ------------------------------
+ * Every 30 days: Player of the Month (most points), Goalie of the Month (best save
+ * percentage, 5+ games) and Rookie of the Month, judged on what changed since the
+ * last snapshot. Your winners get a little room credit.
+ * ------------------------------------------------------------------------- */
+const MONTH_DAYS = 30;
+const MONTHLY_KEEP = 40;
+
+// Points, games and save numbers for every rostered player. Returns a snapshot.
+function monthSnapshot(G) {
+  const s = {};
+  G.teams.forEach((t) => rosterOf(G, t.id).forEach((p) => {
+    const x = p.season || {};
+    s[p.id] = [(x.g || 0) + (x.a || 0), x.gp || 0, x.sa || 0, x.sv || 0];
+  }));
+  return { year: G.year, day: G.day, s };
+}
+
+// Judges the month that just ended, every MONTH_DAYS days. Returns the record or null.
+function monthlyAwards(G) {
+  if (G.phase !== "regular" || G.day % MONTH_DAYS !== MONTH_DAYS - 1) return null;
+  // Season stats start at zero, so the first month of a season is measured from nothing.
+  const snap = G.monthSnap && G.monthSnap.year === G.year ? G.monthSnap : { s: {} };
+  G.monthSnap = monthSnapshot(G);
+  const rows = [];
+  G.teams.forEach((t) => rosterOf(G, t.id).forEach((p) => {
+    const was = snap.s[p.id] || [0, 0, 0, 0], x = p.season || {};
+    rows.push({ p, pts: (x.g || 0) + (x.a || 0) - was[0], gp: (x.gp || 0) - was[1], sa: (x.sa || 0) - was[2], sv: (x.sv || 0) - was[3] });
+  }));
+  const skaters = rows.filter((r) => r.p.pos !== "G" && r.gp >= 6).sort((a, b) => b.pts - a.pts);
+  const goalies = rows.filter((r) => r.p.pos === "G" && r.gp >= 5 && r.sa > 0).sort((a, b) => b.sv / b.sa - a.sv / a.sa);
+  const rookies = skaters.filter((r) => r.p.rookie);
+  if (!skaters.length) return null;
+  const pick = (r, val) => r ? { id: r.p.id, name: fullName(r.p), team: G.teams[r.p.teamId].abbr || G.teams[r.p.teamId].name, val } : null;
+  const rec = { year: G.year, day: G.day + 1, player: pick(skaters[0], `${skaters[0].pts} pts`),
+    goalie: goalies[0] ? pick(goalies[0], (goalies[0].sv / goalies[0].sa).toFixed(3)) : null,
+    rookie: rookies[0] ? pick(rookies[0], `${rookies[0].pts} pts`) : null };
+  G.monthly = [rec].concat(G.monthly || []).slice(0, MONTHLY_KEEP);
+  const winners = [rec.player, rec.goalie, rec.rookie].filter(Boolean);
+  const ours = winners.some((w) => G.players[w.id] && G.players[w.id].teamId === G.userTeam);
+  if (ours) addRoomHit(G, G.userTeam, -1);
+  const lines = [`Player of the Month: ${rec.player.name} (${rec.player.team}), ${rec.player.val}`,
+    rec.goalie ? `Goalie of the Month: ${rec.goalie.name} (${rec.goalie.team}), ${rec.goalie.val}` : null,
+    rec.rookie ? `Rookie of the Month: ${rec.rookie.name} (${rec.rookie.team}), ${rec.rookie.val}` : null].filter(Boolean);
+  news(G, `Monthly awards — ${lines.join(" · ")}`, ours ? "good" : "info");
+  inboxAdd(G, { kind: "awards", tab: "home", title: ours ? "🏅 A monthly award for your club!" : "Monthly awards", body: lines.join("\n") });
+  return rec;
 }
 
 /* --------------------------------- one day -------------------------------- */
@@ -4465,10 +4721,19 @@ function simDay(G) {
   checkMilestones(G);
   trackGold(G);
   // The media, if there's anything worth asking. Reads state; draws nothing.
-  if (!G.presser) { const q = pickPresser(G); if (q) G.presser = q; }
+  if (!G.presser) { const q = pickPresser(G); if (q) { G.presser = q; inboxPresser(G); } }
   // Clubs ring about listed players every few days rather than instantly.
-  if ((G.block || []).length && G.day % 5 === 0) generateOffers(G);
-  if (G.day === deadlineDay(G)) { aiDeadlineMoves(G); news(G, "The trade deadline has passed.", "info"); }
+  if ((G.block || []).length && G.day % 5 === 0) {
+    generateOffers(G);
+    if ((G.offers || []).length) inboxAdd(G, { key: "offers:" + G.year + ":" + G.day, kind: "offers", tab: "trade",
+      title: `${G.offers.length} offer${G.offers.length === 1 ? "" : "s"} for your listed players`,
+      body: "Clubs have called about the players on your block. The offers are on the Trade tab." });
+  }
+  if (G.day === deadlineDay(G)) {
+    aiDeadlineMoves(G); news(G, "The trade deadline has passed.", "info");
+    inboxAdd(G, { key: "deadline:" + G.year, kind: "league", tab: "deadline", title: "The trade deadline has passed",
+      body: "Trades are closed until the offseason. The Deadline tab has the day's business." });
+  }
   /* The break is one fortnight, so it's one thing or the other — in a
      tournament year the All-Star game simply doesn't happen, which is exactly
      what the league does. */
@@ -4497,6 +4762,8 @@ function simDay(G) {
     }
     p.fatigue = clamp(p.fatigue - (p.pos === "G" ? 4.2 : 0.8), 0, 100);
   });
+  monthlyAwards(G);   // FM layer: Player, Goalie and Rookie of the Month every 30 days
+  inboxSync(G);
   G.day++;
   if (G.day >= G.schedule.length) endRegularSeason(G);
   return G;
@@ -10925,7 +11192,10 @@ function HomeTab({ G, setG, go, openPlayer }) {
           tone={G.boardConfidence < 30 ? "text-rose-400" : G.boardConfidence > 70 ? "text-emerald-400" : ""} />
       </div>
 
+      <InboxPeek G={G} go={go} />
       <PresserCard G={G} setG={setG} />
+      <TeamTalkCard G={G} setG={setG} />
+      <MonthlyCard G={G} />
 
       <div className={`${card} p-3 flex flex-wrap items-center gap-x-4 gap-y-1`}>
         <div className="text-sm font-medium text-slate-300">
@@ -16054,8 +16324,167 @@ function DeadlineTab({ G, go, openPlayer, openTeam }) {
   );
 }
 
+/* ------------------------- FM layer: screens (Dec 2026) ------------------------
+ * The Inbox tab, the header badge, the Home tab's inbox and team-talk cards, and the
+ * latest monthly awards. Every change goes through the usual clone + migrate (upd).
+ * ------------------------------------------------------------------------- */
+const INBOX_FILTERS = [["all", "All"], ["needs", "Needs reply"], ["unread", "Unread"]];
+
+// The tab bar label: "Inbox" plus the unread count. Returns a string.
+function inboxTabLabel(G) {
+  const n = inboxUnread(G);
+  return n ? `Inbox (${n})` : "Inbox";
+}
+
+// "Day 12, 2026" for an item. Returns a string.
+function inboxWhen(it) {
+  return `${it.phase === "regular" ? "Day " + it.day : it.phase === "playoffs" ? "Playoffs" : "Offseason"}, ${it.year}`;
+}
+
+// Header button while decisions wait. Returns an element or null.
+function InboxBadge({ G, go }) {
+  const n = inboxWaiting(G).length;
+  if (!n) return null;
+  return <button className={btnGhost} onClick={() => go("inbox")} title="Decisions waiting in your inbox">📥 {n}</button>;
+}
+
+// Home card: what's waiting, and a link to the inbox. Returns an element or null.
+function InboxPeek({ G, go }) {
+  const waiting = inboxWaiting(G), unread = inboxUnread(G);
+  if (!waiting.length && !unread) return null;
+  return (
+    <div className={`${card} p-3 border-l-2 ${waiting.length ? "border-amber-500" : "border-slate-600"}`}>
+      <div className="flex items-baseline gap-2">
+        <span className="text-sm font-medium">📥 Inbox</span>
+        <span className="text-xs text-slate-400">{waiting.length ? `${waiting.length} waiting for a reply — Day and Week wait for you` : `${unread} unread`}</span>
+        <span className="flex-1" />
+        <button className="text-xs text-sky-300 hover:underline" onClick={() => go("inbox")}>Open inbox →</button>
+      </div>
+      {waiting.slice(0, 3).map((it) => (
+        <div key={it.id} className="text-sm text-slate-300 mt-1 truncate">{(INBOX_KINDS[it.kind] || {}).icon} {it.title}</div>
+      ))}
+    </div>
+  );
+}
+
+function InboxTab({ G, setG, go }) {
+  const [filter, setFilter] = useState("all");
+  const [openId, setOpenId] = useState(null);
+  const upd = (fn) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); const r = fn(g2); setG(g2); return r; };
+  const list = inboxList(G);
+  const shown = list.filter((it) => filter === "needs" ? it.needs : filter === "unread" ? !it.read : true);
+  const open = list.find((it) => it.id === openId) || shown[0] || null;
+  const [said, setSaid] = useState("");
+  const openItem = (it) => { setOpenId(it.id); setSaid(""); if (!it.read) upd((g) => { const x = inboxList(g).find((y) => y.id === it.id); if (x) x.read = true; }); };
+  const reply = (k) => { const r = upd((g) => inboxReply(g, open.id, k)); setSaid(r.msg); };
+  const kind = open ? INBOX_KINDS[open.kind] || {} : {};
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="text-lg font-semibold mr-2">📥 Inbox</div>
+        {INBOX_FILTERS.map(([k, label]) => (
+          <button key={k} onClick={() => setFilter(k)} className={`px-3 py-1 rounded-lg text-sm ${filter === k ? "bg-sky-600 text-white" : "text-slate-300 hover:bg-[#18243c]"}`}>{label}</button>
+        ))}
+        <span className="flex-1" />
+        <label className="text-xs text-slate-400 flex items-center gap-1.5">
+          <input type="checkbox" checked={G.inboxStops !== false} onChange={(e) => upd((g) => { g.inboxStops = e.target.checked; })} />
+          Stop for decisions
+        </label>
+        <button className="text-xs text-slate-400 hover:text-slate-200" onClick={() => upd((g) => inboxList(g).forEach((x) => { x.read = true; }))}>Mark all read</button>
+      </div>
+      <div className="grid md:grid-cols-5 gap-3">
+        <div className="md:col-span-2 space-y-1.5 max-h-[70vh] overflow-y-auto">
+          {!shown.length && <div className="text-sm text-slate-500 p-3">Nothing here.</div>}
+          {shown.map((it) => (
+            <button key={it.id} onClick={() => openItem(it)}
+              className={`w-full text-left px-3 py-2 rounded-lg border ${open && open.id === it.id ? "bg-[#18243c] border-sky-600/50" : "bg-[#111c30] border-[#1e2b45] hover:bg-[#18243c]"}`}>
+              <div className="flex items-center gap-2">
+                <span>{(INBOX_KINDS[it.kind] || {}).icon || "✉️"}</span>
+                <span className={`text-sm truncate ${it.read ? "text-slate-300" : "font-semibold text-slate-100"}`}>{it.title}</span>
+                {!it.read && <span className="ml-auto w-2 h-2 rounded-full bg-sky-400 shrink-0" />}
+              </div>
+              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500">
+                <span>{(INBOX_KINDS[it.kind] || {}).from || "Club"} · {inboxWhen(it)}</span>
+                {it.needs && <span className="ml-auto px-1.5 rounded bg-amber-500/20 text-amber-300">Reply needed</span>}
+              </div>
+            </button>
+          ))}
+        </div>
+        <div className="md:col-span-3">
+          {open ? (
+            <div className={`${card} p-4`}>
+              <div className="text-xs text-slate-500">{kind.icon} {kind.from || "Club"} · {inboxWhen(open)}</div>
+              <div className="text-lg font-semibold mt-1">{open.title}</div>
+              <div className="text-sm text-slate-300 mt-2 whitespace-pre-line">{open.body}</div>
+              {open.result && <div className="text-sm mt-3 text-emerald-300">✔ {open.result}</div>}
+              {said && !open.result && <div className="text-sm mt-3 text-sky-200">{said}</div>}
+              {open.needs && (open.options || []).length > 0 && (
+                <div className="grid sm:grid-cols-3 gap-2 mt-3">
+                  {open.options.map((o) => (
+                    <button key={o.k} className={`${btnGhost} text-left`} onClick={() => reply(o.k)}>
+                      <div className="text-sm font-medium">{o.label}</div>
+                      {o.hint && <div className="text-[11px] text-slate-400">{o.hint}</div>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {open.tab && <button className="mt-3 text-xs text-sky-300 hover:underline" onClick={() => go(open.tab)}>Open {(TABS.find((x) => x.key === open.tab) || {}).label || open.tab} →</button>}
+            </div>
+          ) : <div className={`${card} p-4 text-sm text-slate-500`}>Nothing here yet.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Home card: the team talk before your next game, then how the room took it.
+function TeamTalkCard({ G, setG }) {
+  const ng = nextUserGame(G);
+  if (!ng) return null;
+  const done = G.talk && G.talk.year === G.year && G.talk.day === ng.day ? G.talk : null;
+  const opp = G.teams[ng.opp];
+  const ctx = talkContext(G, ng);
+  const say = (k) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); giveTeamTalk(g2, k); setG(g2); };
+  const words = { favourite: "You go in as favourites", even: "An even game", underdog: "You go in as underdogs" };
+  return (
+    <div className={`${card} p-3`}>
+      <div className="flex items-baseline gap-2 mb-1.5">
+        <span className="text-[10px] uppercase tracking-wide text-sky-400">Team talk</span>
+        <span className="text-xs text-slate-400">before {ng.home ? "hosting" : "visiting"} {opp.city} {opp.name} · {words[ctx]}</span>
+      </div>
+      {done ? (
+        <div>
+          <div className="text-sm text-slate-200">“{done.label}” — shot volume ×{done.mult.toFixed(3)} tonight</div>
+          <div className="flex flex-wrap gap-1 mt-1">
+            {done.reactions.slice(0, 20).map((r) => <span key={r.id} className="text-[11px] px-1.5 py-0.5 rounded bg-[#18243c] text-slate-300">{r.label.split(" ")[0]} {r.name}</span>)}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {TEAM_TALKS.map((t) => <button key={t.k} className={btnGhost} onClick={() => say(t.k)}>{t.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Home card: the latest monthly awards. Returns an element or null.
+function MonthlyCard({ G }) {
+  const m = (G.monthly || [])[0];
+  if (!m || m.year !== G.year) return null;
+  return (
+    <div className={`${card} p-3`}>
+      <div className="text-[10px] uppercase tracking-wide text-sky-400 mb-1">Monthly awards · day {m.day}</div>
+      <div className="text-sm text-slate-300">Player: {m.player.name} ({m.player.team}) {m.player.val}</div>
+      {m.goalie && <div className="text-sm text-slate-300">Goalie: {m.goalie.name} ({m.goalie.team}) {m.goalie.val}</div>}
+      {m.rookie && <div className="text-sm text-slate-300">Rookie: {m.rookie.name} ({m.rookie.team}) {m.rookie.val}</div>}
+    </div>
+  );
+}
+
 const TABS = [
   { key: "home", label: "Home", group: "Club" },
+  { key: "inbox", label: "Inbox", group: "Club" },
   { key: "roster", label: "Roster", group: "Club" },
   { key: "lines", label: "Lines", group: "Club" },
   { key: "room", label: "Room", group: "Club" },
@@ -16169,9 +16598,18 @@ function App() {
 
   const advance = useCallback((n) => {
     if (!G || busy) return;
-    setBusy(true);
     const g2 = migrate(JSON.parse(JSON.stringify(G)));
-    if (g2.phase === "regular") simDays(g2, n);
+    // FM layer: a decision in the inbox holds Day / Week / Sim season, like FM's Continue.
+    // Sync first, so something already answered on another tab doesn't hold you.
+    inboxSync(g2);
+    if (g2.phase === "regular" && inboxBlocking(g2).length) { setG(g2); go("inbox"); return; }
+    setBusy(true);
+    if (g2.phase === "regular") {
+      for (let i = 0; i < n && g2.phase === "regular"; i++) {
+        simDay(g2);
+        if (inboxBlocking(g2).length) break;   // a decision just landed: stop here
+      }
+    }
     else if (g2.phase === "playoffs") simPlayoffRound(g2);
     setG(g2);
     setBusy(false);
@@ -16259,6 +16697,7 @@ function App() {
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             {G.phase === "regular" ? (
               <>
+                <InboxBadge G={G} go={go} />
                 <button className={btnGhost} onClick={() => advance(1)} disabled={busy} title="d">Day</button>
                 <button className={btnGhost} onClick={() => advance(7)} disabled={busy} title="w">Week</button>
                 <button className={btnPri} onClick={() => advance(G.schedule.length)} disabled={busy}>Sim season</button>
@@ -16304,7 +16743,7 @@ function App() {
           {visible.map((x) => (
             <button key={x.key} onClick={() => setTab(x.key)}
               className={`px-3 py-1 rounded-lg text-sm whitespace-nowrap ${tab === x.key ? "bg-sky-600 text-white" : "text-slate-300 hover:bg-[#18243c]"}`}>
-              {x.label}
+              {x.key === "inbox" ? inboxTabLabel(G) : x.label}
             </button>
           ))}
         </div>
@@ -16312,6 +16751,7 @@ function App() {
 
       <div className="max-w-6xl mx-auto p-3">
         {tab === "home" && <HomeTab G={G} setG={setG} go={go} openPlayer={setPlayer} />}
+        {tab === "inbox" && <InboxTab G={G} setG={setG} go={go} />}
         {tab === "roster" && <RosterTab G={G} setG={setG} openPlayer={setPlayer} notify={notify} onCompare={(a, b) => setCompare({ a, b })} />}
         {tab === "lines" && <LinesTab G={G} setG={setG} />}
         {tab === "room" && <RoomTab G={G} setG={setG} openPlayer={setPlayer} notify={notify} />}

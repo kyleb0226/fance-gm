@@ -22,6 +22,9 @@ const ROOT = path.join(__dirname, "..");
 
 // Top-level const/let don't become vm globals, so the epilogue publishes these.
 const EXPORTS = [
+  // Football Manager layer (Dec 2026)
+  "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxDemand",
+  "answerDemand", "answerPresser", "giveTeamTalk", "talkMult", "nextUserGame", "monthlyAwards", "INBOX_MAX", "TEAM_TALKS",
   "realTeams", "TEAMS", "TEAMS_V", "MARKETS", "relocationOptions",
   "newGame", "migrate", "simDay", "simDays", "simGame", "applyGame",
   "buildSchedule", "endRegularSeason", "buildBracket", "simPlayoffRound", "finishSeason",
@@ -6102,6 +6105,67 @@ const CHECKS = {
     const r34 = A.voteOfficeRows(G).find((r) => r.k === "leagueSize");
     ok(r34 && r34.to === 36, "the next expansion would go to 36");
     G.rules.leagueSize = 36; ok(!A.voteOfficeRows(Object.assign({}, G, { teams: G.teams.concat([G.teams[0], G.teams[1]]) })).some((r) => r.k === "leagueSize"), "no expansion past 36 clubs");
+  },
+
+  // Football Manager layer: the inbox. The press and playing-time demands file decisions
+  // that hold Day/Week; replies do what they say; answering elsewhere closes them.
+  fmInbox(A) {
+    section("FM layer: inbox");
+    const G = A.newGame(0, { seed: 81 });
+    const list = A.inboxList(G);
+    G.presser = { kind: "badRun", runLen: 3, name: G.teams[G.userTeam].name };
+    A.inboxPresser(G);
+    const pr = list.find((x) => x.kind === "presser" && x.needs);
+    ok(!!pr && A.inboxBlocking(G).includes(pr), "a press conference waits for a reply and holds Day/Week");
+    const r = A.inboxReply(G, pr.id, "1");
+    ok(r.ok && G.presser === null && pr.answer === "1" && !pr.needs, `answering in the inbox files the quote (${r.msg})`);
+    const sk = A.rosterOf(G, G.userTeam).filter((p) => p.pos !== "G");
+    sk[0].demand = { kind: "minutes", day: 0, year: G.year, want: 16, got: 9 };
+    A.inboxDemand(G, sk[0]);
+    const dm = list.find((x) => x.kind === "demand" && x.needs && x.ref.playerId === sk[0].id);
+    ok(!!dm && dm.options.some((o) => o.k === "promise"), "a playing-time demand arrives with promise / no / move him");
+    A.inboxReply(G, dm.id, "promise");
+    ok(sk[0].demand.answered === "promise", "promising him ice time in the inbox records the promise");
+    sk[1].demand = { kind: "trade", day: 0, year: G.year, want: 16, got: 9 };
+    A.inboxDemand(G, sk[1]);
+    const dm2 = list.find((x) => x.kind === "demand" && x.needs && x.ref.playerId === sk[1].id);
+    ok(dm2 && !dm2.options.some((o) => o.k === "promise"), "a trade request can't be answered with a promise");
+    A.answerDemand(G, sk[1].id, "refuse");
+    ok(!dm2.needs && dm2.closed, "answering on the Room tab closes the inbox item");
+    G.inboxStops = false;
+    A.inboxDemand(G, Object.assign(sk[2], { demand: { kind: "minutes", day: 0, year: G.year, want: 15, got: 8 } }));
+    ok(A.inboxWaiting(G).length > 0 && A.inboxBlocking(G).length === 0, "with stopping off, nothing holds Day/Week");
+    for (let i = 0; i < 300; i++) A.inboxAdd(G, { kind: "board", title: "filler " + i, body: "" });
+    ok(A.inboxList(G).length <= A.INBOX_MAX && A.inboxWaiting(G).length >= 1, `the inbox stays at ${A.INBOX_MAX} or fewer and keeps open decisions`);
+    const G2 = A.newGame(3, { seed: 82 });
+    A.simDays(G2, 40);
+    ok(A.inboxList(G2).some((x) => x.kind === "board") && G2.day === 40, "forty days play cleanly; the board's target is in the inbox");
+  },
+
+  // Football Manager layer: team talks. Only your club's shot volume moves, only that night.
+  fmTalks(A) {
+    section("FM layer: team talks");
+    const G = A.newGame(0, { seed: 83 });
+    const ng = A.nextUserGame(G);
+    const t = A.giveTeamTalk(G, "fight");
+    ok(t && t.reactions.length === A.rosterOf(G, G.userTeam).length && t.mult >= 0.96 && t.mult <= 1.04,
+      `"${t.label}" as ${t.ctx}: ${t.reactions.length} reactions, shots ×${t.mult.toFixed(3)}`);
+    G.day = ng.day;
+    const ai = G.teams.find((x) => x.id !== G.userTeam).id;
+    ok(A.talkMult(G, G.userTeam) === t.mult && A.talkMult(G, ai) === 1, "it applies to your club on game night and to nobody else");
+    G.day = ng.day + 1;
+    ok(A.talkMult(G, G.userTeam) === 1, "and only that night");
+  },
+
+  // Football Manager layer: monthly awards every 30 days.
+  fmMonthly(A) {
+    section("FM layer: monthly awards");
+    const G = A.newGame(0, { seed: 84 });
+    A.simDays(G, 61);
+    const m = (G.monthly || [])[0];
+    ok(m && m.player && G.players[m.player.id], `Player of the Month after day 60: ${m && m.player.name} (${m && m.player.val})`);
+    ok(m && (!m.goalie || /^0\.\d{3}$/.test(m.goalie.val)), `Goalie of the Month by save percentage (${m && m.goalie ? m.goalie.name + " " + m.goalie.val : "none"})`);
+    ok(A.inboxList(G).some((x) => x.kind === "awards"), "the awards land in the inbox");
   },
 };
 

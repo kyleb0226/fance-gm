@@ -1502,3 +1502,24 @@ legality passes treat the new clubs like any other.
   least two (the ballot also counts wins and shutouts), and the MVP check asks for a defenceman or
   goalie on the Hart top five in some season. A non-forward actually WINS the Hart about once in forty
   seasons (real NHL: roughly one in eight) — `mvpScore` is forward-heavy; tuning it is a separate job.
+
+## Football Manager layer (Dec 2026)
+
+The soccer game got a Football Manager layer; per Kyle's rule the pieces that translate came here
+(banner `FOOTBALL MANAGER LAYER`, just before "one day"; screens before `const TABS`). Harness:
+`fmInbox`, `fmTalks`, `fmMonthly`.
+
+- **Inbox** (`G.inbox`, `inboxAdd/Reply/Sync/Blocking`, `INBOX_KINDS`): press conferences and
+  your players' playing-time demands are decisions (`answerPresser` / `answerDemand` underneath);
+  offers for players on the block, the deadline, injuries, the board's mandate and the monthly
+  awards are notices. A decision holds Day/Week/Sim season: `advance()` syncs the clone first, then
+  steps day by day and stops when one lands. `G.inboxStops === false` (the Inbox's checkbox) turns
+  that off. `simDays` itself is unchanged, so the harness and Sim year never stop.
+  Pressers and demands are depth rules (off on Classic), so a Classic league only gets notices.
+- **Team talks** (`TEAM_TALKS`, `giveTeamTalk`, Home card): before your next game; lands by
+  matchup (`teamStrength`, home ice ≈ 1) and personality (`steady`); `talkMult` folds into
+  `legs` in `simGame` for your club that night only (about ±4% shots) and gives a little room
+  credit. 1 for every other club, no `rnd(G)` draws — calibrated seeds replay unchanged.
+- **Monthly awards** (`monthlyAwards`, every 30 days; the first month counts from zero): Player
+  (points), Goalie (save %, 5+ GP) and Rookie of the Month; your winner earns a point of room credit.
+- `answerPresser`/`answerDemand` call `inboxSync`, so answering anywhere closes the inbox item.
