@@ -7225,18 +7225,19 @@ function monthSnapshot(G){
 // Returns the awards record, or null.
 function monthlyAwards(G){
   if((G.day + 1) % MONTH_MDS !== 0) return null;
-  const snap = G.monthSnap;
+  // Points and ratings start the season at zero, so the first month is measured from nothing.
+  const snap = G.monthSnap && G.monthSnap.season === G.season ? G.monthSnap : { pts:{}, rat:{} };
   G.monthSnap = monthSnapshot(G);
-  if(!snap || snap.season !== G.season) return null;
   const user = G.clubs[G.userTeamId];
   // manager: most points gained, then goal difference
-  const clubs = leagueClubsOf(G, user).filter(c => snap.pts[c.id]);
-  const gain = c => [c.pts - snap.pts[c.id].pts, (c.gf - c.ga) - snap.pts[c.id].gd];
+  const clubs = leagueClubsOf(G, user);
+  const was = c => snap.pts[c.id] || { pts:0, gd:0 };
+  const gain = c => [c.pts - was(c).pts, (c.gf - c.ga) - was(c).gd];
   const mgr = clubs.slice().sort((a, b) => gain(b)[0] - gain(a)[0] || gain(b)[1] - gain(a)[1])[0];
   // players: best average rating over the month, three games or more
   const month = Object.values(G.players).map(p => {
-    const was = snap.rat[p.id];
-    if(!was || !p.stats) return null;
+    if(!p.stats || !G.clubs[p.teamId] || G.clubs[p.teamId].div !== user.div || (G.clubs[p.teamId].country || 0) !== (user.country || 0)) return null;
+    const was = snap.rat[p.id] || [0, 0];
     const n = (p.stats.ratingN || 0) - was[1];
     return n >= 3 ? { p, n, r:((p.stats.ratingSum || 0) - was[0]) / n } : null;
   }).filter(Boolean).sort((a, b) => b.r - a.r);

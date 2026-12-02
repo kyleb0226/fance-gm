@@ -42,6 +42,18 @@ history — so most systems have an analogue:
   in the background (all four can run at once). Seasons use unseeded randomness in places, so before
   trusting a lone failure, rerun that one check (`node <game>/tools/simtest.js <check>`) several times.
 
+## Football Manager layer (Dec 2026)
+
+Kyle asked for the soccer game to play more like Football Manager; all 18 ideas went into soccer
+(see `soccer/CLAUDE.md`). The pieces that translate went to the other three with the same names,
+wording and placement: an **Inbox** tab next to Home/Hub (decisions hold the sim buttons, with a
+"Stop for decisions" checkbox), **team talks** before your next game, and **monthly / weekly
+awards** (hockey: monthly; baseball: its existing Player/Pitcher of the Month now report to the
+inbox; football pro: Players of the Week). Not yet ported: staff as people (hockey and football
+already have staff), scouting network, squad status (hockey has demands/promises), transfer talks,
+club vision, training and roles. In every game the FM effects touch only the user's club and draw
+no RNG, so AI calibration and seeded harness runs are unchanged.
+
 ## Build
 
 ```bash

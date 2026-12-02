@@ -320,3 +320,56 @@ places count from the bottom (`upper:3` = the Bundesliga's 16th of 18), so a lea
   team/abbr-like keys). Sizes stay 20 until the season's end, when resizeMoves grows/shrinks every
   tier into its real size. `generateLeague(…, {legacy:true})` builds the old invented world (harness).
 - Harness: `realClubs` check.
+
+## Football Manager layer (Dec 2026)
+
+Kyle asked for the soccer game to play more like Football Manager; all 18 ideas were built.
+Engine sections sit together after the news logger, under the banner `FOOTBALL MANAGER LAYER`;
+screens are near the other UI (search `// ===== NAME (UI) =====`). The table of contents at the
+top of the code lists every section. Harness checks: `inbox`, `matchday`, `squad`, `staff`,
+`career`, `extras`.
+
+**The one rule that keeps the league calibrated:** everything that changes match numbers goes
+through `fmMods(club, opp, players)`, which `tacticMods(club, opp, players)` multiplies in. It
+returns exactly 1 for any club that isn't `userControlled`, and nothing here draws from `_rng`
+(flavour uses `fmNoise`, a hash). The `matchday` and `staff` checks pin that AI clubs are
+unchanged. A new FM effect on matches belongs in `fmMods`, nowhere else.
+
+- **Inbox** (`G.inbox`, `inboxAdd/Reply/Sync/Blocking`, `INBOX_KINDS`). Decisions (`needs`) hold
+  the Hub's Play buttons and "Skip 7 weeks"; `simToNextUserMatch` stops when one lands. Settings →
+  "Stop for decisions" (`inboxStops`) and the Inbox's own checkbox turn that off; a bulk auto-sim
+  (`AUTO_MANAGE`) files nothing. Anything settled elsewhere closes via `kind.stale` in `inboxSync`.
+  Bids share `acceptTransferOffer`/`rejectTransferOffer` with the Transfers screen.
+- **Match day.** Team talks (`TEAM_TALKS`, `applyTeamTalk`: pre/HT/FT, ±5% xG for the half,
+  morale), touchline `SHOUTS`, the live match in 15-minute spans (`livePlaySpan`, `LIVE_STOPS`;
+  `livePlayHalf` is a 45-minute wrapper), 2D highlights (`HighlightPitch`, canvas), the
+  opposition report (`oppReport`, filed by `inboxOppReport`) and opposition instructions
+  (`user.oppInstr`, for one fixture only).
+- **The squad.** `SQUAD_STATUS` (defaults from the XI), playing-time checks every 4 matchdays
+  (`statusCheck`), promises (`G.promises`, `judgePromises`), one-to-one chats (`chatWithPlayer`),
+  the dressing room (`teamLeaders`, `xiCohesion` → `club.cohesion`), training (`club.training`,
+  `TRAINING_FOCUS`/`TRAINING_INTENSITY`, `p.trainFocus` = attribute or `pos:XX`), roles and
+  duties (`club.roles[slot]`, `ROLES`, `DUTIES`), and FM 1–20 attributes (`fm20`, `mentalOf`:
+  derived from id/personality/traits, never stored).
+- **Club and career.** Staff as people (`club.staff[role]`, `staffMarket` derived per season; the
+  coaching roles still set `club.coaches[role]` tiers so the engine is unchanged), scouting
+  (`G.scouting`: assignments, country knowledge → `scoutKnowFloor` → `scoutConf`; reports; the
+  shortlist), reputation and badges (`G.manager`), the national job (`G.natJob`,
+  `natPicked` → `eligibleNationals`), club vision (`G.vision`, judged in `visionSeasonEnd`),
+  board requests (`askBoard`, once a season each), job interviews (`interviewAndTakeJob`),
+  transfer talks (`answerBid`, `termsDemand`, `completeSigning`; `G.instalments`/`G.addOns`
+  paid by `settleTransferDebts` at the top of `startNextSeason`).
+- **Extras.** Monthly awards (`monthlyAwards`, your league only, every 4 matchdays; the first
+  month counts from zero), mind games (`inboxMindGames`, `user.mindGame`), the intake preview
+  (`intakeQuality`/`intakeStandout` decide the summer intake ahead), reserves (`p.resApps`,
+  `reserveGrowth`), loan reports, and the Data hub (`G.matchLog`, capped at 120).
+
+Easy to break:
+- `fmMods` must stay 1 for AI clubs (gate on `club.userControlled`); a club you leave keeps its
+  `training`/`roles`/`cohesion` fields, which is why the gate matters.
+- The intake keeps its `pick(ALL_POS)` draw even when the previewed standout replaces it, so the
+  RNG stream is the same for every club.
+- Budgets round to £0.1M, so any new cost must be a multiple of 0.1 or it vanishes in rounding.
+- Fixed on the way: a new career's board target used a made-up 12th place (Liverpool was told to
+  avoid relegation); the live match capped subs at 3 under the 5-sub rule; the live box score
+  showed xG 0–0.

@@ -787,3 +787,19 @@ hard-coded.
 - Harness: `expansion` check (old-save migration round-trip and only-once, 4×4 shape, ≤1 lost per club, rosters,
   54-game MLB and AAA calendars, a 32-club season and rollover, save round-trip, no expansion past 32). Browser: a vote
   passed 25–5 on an old save and the 2028 standings show both North divisions.
+
+## Football Manager layer (Dec 2026)
+
+The soccer game got a Football Manager layer; per Kyle's rule the pieces that translate came here
+(banner `FOOTBALL MANAGER LAYER`, before "Hub / sim"; screens before "navigation"). Harness:
+`fmInbox`, `fmTalks`.
+
+- **Inbox** (`G.inbox`, `inboxAdd/Reply/Sync/Blocking`, `INBOX_KINDS`): AI trade offers (tagged
+  `o._ib`; accept/reject shared with the Hub via `acceptTradeOffer`/`rejectTradeOffer`) and the
+  beat writers are decisions that hold the Sim buttons; `logNews` mirrors your injuries and the
+  monthly awards in (`inboxFromNews`). `G.inboxStops === false` turns the hold off.
+- **Team talks** (`TEAM_TALKS`, `giveTeamTalk`, Hub card): lands by matchup (`talkTeamRating`) and
+  personality, moves player morale, and on game day multiplies the park factor your batters see
+  (`TALK_BAT`, set around the MLB `playDay` in `simDay`; `talkBatMult` at the `paOutcome` call):
+  about ±2%. 1 for every other club.
+- Player/Pitcher of the Month already existed (`tickMonthly`) and now reports to the inbox.

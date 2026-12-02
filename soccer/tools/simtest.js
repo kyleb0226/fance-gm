@@ -527,8 +527,10 @@ const CHECKS = {
     const V = G.ruleVote;
     ok(G.phase === "offseason" && V && V.items.length >= 1, `the offseason opens a ballot: ${V ? V.items.map(i => i.k + " " + i.from + "→" + i.to).join(", ") : "none"}`);
     ok(V.items.every(it => it.from === A.ruleValue(G, it.k) && it.to !== it.from && Object.prototype.hasOwnProperty.call(A.RULES_DEFAULT, String(it.k).split("@")[0])), "every proposal changes a real rule");
-    const d0 = A.RULE_BALLOT.find(b => b.k === V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
-    const d1 = V.items[1] && A.RULE_BALLOT.find(b => b.k === V.items[1].k), l1 = d1 && d1.lean; if (d1) d1.lean = () => -5;
+    // League-format items are keyed "rule@nation" (relocation@0); the ballot definition is "rule".
+    const ballotDef = k => A.RULE_BALLOT.find(b => b.k === String(k).split("@")[0]);
+    const d0 = ballotDef(V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
+    const d1 = V.items[1] && ballotDef(V.items[1].k), l1 = d1 && d1.lean; if (d1) d1.lean = () => -5;
     A.castRuleVote(G, 0, false);
     const k0 = V.items[0].k, before = A.rules(G)[k0];
     const r = A.resolveRuleVote(G);

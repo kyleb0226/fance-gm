@@ -23,13 +23,15 @@ filename order (the game still ships as one file like the other Fance GM games).
 | `11c-ui-more` | `GameDay`, `LiveCalls`, `StaffTab`, `MedReport`, `RedshirtCard`, `NilBar`, `IncomingOffers`, `CombineBoard`, `AllStarCard`, `WhatIf`, `GreatestTeams`, `CompareCard`, `SeasonCardBtn` |
 | `05f-rules` | the rule book (`RULES_DEFAULT`, `capOf`, `deadlineWk`, `draftLottery`) + league rule votes |
 | `11e-ui-rules` | `RuleVoteCard`, `RulesPanel`, vote results/history |
+| `06c-fmlayer` | Football Manager layer: inbox, team talks, pro Players of the Week |
+| `11f-ui-fm` | `InboxTab`, `InboxPeek`, `TeamTalkCard` |
 | `07-save` | slots: localStorage `pgfootball_slots` + IndexedDB `pgfootball_db` |
 | `08`–`12` | UI: building blocks, pages, tabs, office/stories/history, draft centre, app shell |
 
 ## Test
 
 ```bash
-node tools/simtest.js        # 184 engine checks (assembles first)
+node tools/simtest.js        # 199 engine checks (assembles first)
 node tools/audit.js 10       # long sim; prints per-year numbers + FLAGS to eyeball
 ```
 
@@ -130,9 +132,26 @@ smallest division, so divisions become 4 and 5.
 
 ## Real pro teams (Nov 2026)
 - `PRO_DEFS` are the real NFL clubs with real colours; `PRO_CONFS` = AFC / NFC (also the keys of
-  `G.pp.seeds` and the Pro Bowl). The title game stays the "Pocket Bowl". `PRO_EXPANSION` cities have
+  `G.pp.seeds` and the Pro Bowl). The title game is the "Fance Bowl" (the "Pocket Bowl" until Dec 2026; `fanceBowl` rewrites old saves once). `PRO_EXPANSION` cities have
   no NFL club (St. Louis, San Antonio, San Diego, Orlando, Portland, Sacramento) under real spring-league
   / historic names.
 - Old saves: `realProTeams` (start of `migrate`, guarded by `G.proV` = `PRO_V`) gives each original slot
   its real club, renames the Liberty / Frontier keys and conference phrases (not the Liberty Flames or
   the Liberty Bowl), and rewrites old names kept as text. Harness: `realPro` check.
+
+## Football Manager layer (Dec 2026)
+
+The soccer game got a Football Manager layer; per Kyle's rule the pieces that translate came here
+(`06c-fmlayer.js`, `11f-ui-fm.js`). Harness: `fmInbox`, `fmTalks`, `fmWeekly`.
+
+- **Inbox** (`G.inbox`, `inboxAdd/Reply/Sync/Blocking`, `INBOX_KINDS`): story events (`spawnEvent`
+  files them; `chooseEvent` underneath) and deadline trade calls (`deadlineOffers` files them;
+  `acceptOffer` underneath) are decisions that hold the Play button (`advance`, `simTo`); `news()`
+  mirrors your injuries, awards and recruiting in (`inboxFromNews`). `G.inboxStops === false`
+  turns the hold off. `chooseEvent` and `acceptOffer` call `inboxSync`.
+- **Team talks** (`TEAM_TALKS`, `giveTeamTalk`, Home card above GameDay): lands by matchup
+  (`talkStrength`, home field 1.6) and character (`p.chr`); `talkBonus` goes into `lineup`'s new
+  4th argument `bonus` for your side this week only (up to ±0.8, half a home-field edge) — not into
+  `edge`, which would switch on the home stadium bonus. 0 for every other team, no RNG draws.
+- **Pro Players of the Week** (`proWeeklyHonors`, from `G._wkPro`, filled in `applyGame` for pro
+  regular-season games): college already had `weeklyHonors`.
