@@ -181,7 +181,8 @@ const EV = {
 };
 function spawnEvent(G, key, ctx){
   const d = EV[key]; if (!d) return;
-  try { G.events.push({ id: ++G.gid, key, w: G.week + 2, y: G.year, ctx, title: d.title(G, ctx), body: d.body(G, ctx), opts: d.opts.map(o => ({ l: o.l, d: o.d })) }); G.usedEv.push(key); } catch (e) {}
+  try { G.events.push({ id: ++G.gid, key, w: G.week + 2, y: G.year, ctx, title: d.title(G, ctx), body: d.body(G, ctx), opts: d.opts.map(o => ({ l: o.l, d: o.d })) }); G.usedEv.push(key); } catch (e) { return; }
+  inboxEvent(G, G.events[G.events.length - 1]);   // FM layer: the decision also lands in your inbox
 }
 function weeklyEvents(G){
   makeSlate(G);
@@ -202,4 +203,5 @@ function chooseEvent(G, id, i){
     const t = userTeam(G); if (i === 0) { moveConf(G, t, ev.ctx.to); t.prestige = clamp(t.prestige + 2, 0, 99); ev.result = `${t.name} joins the ${G.confs[ev.ctx.to].name} next season.`; } else ev.result = "You're staying where you are.";
   } else ev.result = EV[ev.key].opts[i].fx(G, ev.ctx);
   ev.done = true; ev.pick = i;
+  inboxSync(G);   // FM layer: closes the matching inbox item
 }

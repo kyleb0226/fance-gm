@@ -155,6 +155,7 @@ function simWeek(G){
   for (const id in G.players) { const p = G.players[id]; if (p.inj) { p.st.gm = (p.st.gm || 0) + 1; if (--p.inj <= 0) delete p.inj; } }
   resolvePicks(G, w);
   fanWeek(G, w); recordWatch(G, w);
+  if (w <= PRO_WEEKS) proWeeklyHonors(G, w);   // FM layer: the pro league's Players of the Week
   if (G.mode === "pro" && w >= 4 && w < deadlineWk(G)) deadlineOffers(G);
   if (w === deadlineWk(G)) { G.offers = []; aiTrades(G, 4); news(G, "The pro trade deadline has passed. Rosters are set until the offseason.", "pro"); }
   // College side of the calendar.
@@ -170,6 +171,7 @@ function simWeek(G){
   if (w === LAST_WEEK) { finishProSeason(G); G.phase = "off"; G.offStep = 0; beginOffseason(G); return; }
   G.week++;
   weeklyEvents(G);
+  inboxSync(G);   // FM layer: close decisions settled elsewhere or expired
 }
 
 /* ----------------------------- college postseason ----------------------------- */

@@ -150,6 +150,7 @@ function deadlineOffers(G){
     for (const a of picks) { if (get.length < 3 && v + a.v <= target) { get.push({ rd: a.rd, orig: a.orig, label: a.label, v: a.v }); v += a.v; } }
     if (!get.length || v < playerVal(p) * .6) return;
     G.offers.push({ id: ++G.gid, tid: t.id, pid: p.id, get, v: +v.toFixed(1), w: Math.min(deadlineWk(G), G.week + 2) });
+    inboxOffer(G, G.offers[G.offers.length - 1]);   // FM layer: the call lands in your inbox
     news(G, `TRADE CALL: the ${t.nick} offer ${get.map(a => a.label.replace(/ \(via.*/, "")).join(" + ")} for ${p.pos} ${pname(p)}.`, "fa", t.id);
   });
   if (chance(.6)) { const star = pick(proPlayers(G).filter(p => p.ovr >= 86 && p.age >= 28 && !isUser(G, p.tid) && winPct(T(G, p.tid)) < .4).slice(0, 12)); if (star) news(G, `RUMOUR: the ${T(G, star.tid).nick} are listening on ${star.pos} ${pname(star)} as the deadline nears.`, "fa", star.tid); }
@@ -157,7 +158,9 @@ function deadlineOffers(G){
 function acceptOffer(G, id){
   const o = (G.offers || []).find(x => x.id === id), p = o && G.players[o.pid]; if (!o || !p || p.tid !== G.uid) return false;
   const have = teamPicks(G, o.tid), get = o.get.map(a => have.find(b => b.rd === a.rd && b.orig === a.orig)).filter(Boolean); if (get.length !== o.get.length) { G.offers = G.offers.filter(x => x.id !== id); return false; }
-  doTrade(G, G.uid, o.tid, [{ p }], get); G.offers = G.offers.filter(x => x.id !== id && x.pid !== o.pid); return true;
+  doTrade(G, G.uid, o.tid, [{ p }], get); G.offers = G.offers.filter(x => x.id !== id && x.pid !== o.pid);
+  inboxSync(G);   // FM layer: closes the matching inbox item (and any other call about him)
+  return true;
 }
 
 /* ----------------------------- all-star game ----------------------------- */

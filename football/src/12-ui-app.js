@@ -87,17 +87,19 @@ function App(){
   if (screen === "new") return <NewCareer onBack={() => setScreen("menu")} onStart={o => { const g = newGame(Object.assign({ ruleVotes: true }, o)); enter(g); saveGame(g).catch(() => {}); }} />;
 
   const step = () => { const had = !!G.awards.col; if (G.phase === "reg") simWeek(G); else advanceOff(G); return !had && !!G.awards.col; };
-  const advance = () => { if (busy) return; setBusy("Simulating…"); setTimeout(() => { let show = false; try { show = step(); } catch (e) { console.error(e); toast("Something went wrong simulating: " + e.message); } setBusy(null); if (show) setCeremony(true); redraw(); save(); }, 30); };
+  // FM layer: a decision in the inbox holds Play, like FM's Continue
+  const held = G.phase === "reg" && inboxBlocking(G).length > 0;
+  const advance = () => { if (busy) return; if (held) { setTab("Inbox"); return; } setBusy("Simulating…"); setTimeout(() => { let show = false; try { show = step(); } catch (e) { console.error(e); toast("Something went wrong simulating: " + e.message); } setBusy(null); if (show) setCeremony(true); redraw(); save(); }, 30); };
   // Sim ahead a week at a time so the screen stays alive; stops at the Heisman, the offseason, or a new season.
   const simTo = until => { if (busy) return; setMenu(false); let n = 0; const tick = () => { let show = false, stop = false; try { show = step(); } catch (e) { console.error(e); toast("Something went wrong simulating: " + e.message); stop = true; }
-    n++; stop = stop || show || n > 40 || until(G); setBusy(stop ? null : (G.phase === "reg" ? weekName(G.week) : OFF_STEPS[G.offStep]) + "…"); redraw(); if (stop) { if (show) setCeremony(true); save(); } else setTimeout(tick, 20); };
+    n++; stop = stop || show || n > 40 || until(G) || (G.phase === "reg" && inboxBlocking(G).length > 0); setBusy(stop ? null : (G.phase === "reg" ? weekName(G.week) : OFF_STEPS[G.offStep]) + "…"); redraw(); if (stop) { if (show) setCeremony(true); save(); } else setTimeout(tick, 20); };
     setBusy("Simulating…"); setTimeout(tick, 30); };
   const ui = { G, act: fn => { fn(G); redraw(); save(); }, go: setTab, toast, setCeremony, openPlayer: id => setStack(s => [...s, ["p", id]]), openTeam: id => setStack(s => [...s, ["t", id]]), openGame: id => setStack(s => [...s, ["g", id]]), openInterview: id => setStack(s => [...s, ["i", id]]), openTalks: setTalks };
   const t = userTeam(G), pop = () => setStack(s => s.slice(0, -1)), top = stack[stack.length - 1], off = G.phase === "off", open = G.events.filter(e => !e.done).length;
   // A school that has just accepted a new conference still shows last season's record under the one it was played in.
   const recConf = ((off && (G.realign || []).find(r => r.tid === t.id && r.y === G.year + 1)) || {}).from || t.conf;
   const label = off ? (G.offStep < 5 ? "Next: " + OFF_STEPS[G.offStep + 1] : "Start the " + (G.year + 1) + " season") : "Play " + weekName(G.week).replace(/^Week/, "week");
-  const TABS = [["Home", "Home"], ["Team", t.pro ? "Team" : "Team"], ["College", "College"], ["Pro", "Pro"], ["Office", "Front Office"], ["Stories", "Stories"], ["History", "History"]];
+  const TABS = [["Home", "Home"], ["Inbox", inboxTabLabel(G)], ["Team", t.pro ? "Team" : "Team"], ["College", "College"], ["Pro", "Pro"], ["Office", "Front Office"], ["Stories", "Stories"], ["History", "History"]];
   return (
     <UICtx.Provider value={ui}>
       <div className="min-h-screen pb-24">
@@ -124,6 +126,7 @@ function App(){
         </div>
         <div key={tab} className="max-w-6xl mx-auto px-3 pt-3 rise"><Safe key={tab + G.year + G.phase + G.offStep + G.week}>
           {tab === "Home" && <HomeTab />}
+          {tab === "Inbox" && <InboxTab />}
           {tab === "Team" && <TeamTab />}
           {tab === "College" && <CollegeTab />}
           {tab === "Pro" && <ProTab />}
@@ -132,7 +135,7 @@ function App(){
           {tab === "History" && <HistoryTab />}
         </Safe></div>
         <div className="fixed bottom-0 inset-x-0 z-30 flex justify-end sm:justify-center p-3 pointer-events-none" style={{ background: "linear-gradient(transparent, rgba(7,11,20,.9) 60%)" }}>
-          <button disabled={!!busy} onClick={advance} className="pointer-events-auto rounded-full px-6 py-3 font-black text-sm sm:text-base bg-acc text-slate-950 shadow-xl active:scale-95 transition-all" style={{ boxShadow: "0 10px 30px rgba(0,0,0,.5)" }}>{busy || label} {!busy && "▸"}</button>
+          <button disabled={!!busy} onClick={advance} className="pointer-events-auto rounded-full px-6 py-3 font-black text-sm sm:text-base bg-acc text-slate-950 shadow-xl active:scale-95 transition-all" style={{ boxShadow: "0 10px 30px rgba(0,0,0,.5)" }}>{busy || (held ? `📥 ${inboxBlocking(G).length} in your inbox` : label)} {!busy && "▸"}</button>
         </div>
         {talks != null && <NegotiateModal key={"n" + talks} pid={talks} onClose={() => setTalks(null)} />}
         {top && top[0] === "p" && <PlayerPage key={"p" + top[1] + stack.length} pid={top[1]} onClose={pop} />}

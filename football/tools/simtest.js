@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
-const EXPORTS = ["fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
+const EXPORTS = ["inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -35,6 +35,58 @@ const season = (A, G) => { let g = 0; while (G.phase === "reg" && g++ < 40) A.si
 const offseason = (A, G) => { let g = 0; while (G.phase === "off" && g++ < 10) A.advanceOff(G); };
 
 const CHECKS = {
+  // Football Manager layer: the inbox. Story events and deadline trade calls file decisions
+  // that hold Play; replies do what they say; anything settled elsewhere closes.
+  fmInbox(A){
+    section("FM layer: inbox");
+    const G = A.newGame({ seed: 31, mode: "pro" });
+    let g = 0;
+    while (G.phase === "reg" && !G.events.some(e => !e.done) && g++ < 12) A.simWeek(G);
+    const ev = G.events.find(e => !e.done);
+    const it = ev && A.inboxList(G).find(x => x.kind === "event" && x.ref.eventId === ev.id);
+    ok(!!it && it.needs && it.options.length === ev.opts.length && A.inboxBlocking(G).includes(it),
+      `a story event ("${ev && ev.title}") waits in the inbox with its ${ev && ev.opts.length} choices and holds Play`);
+    const r = it ? A.inboxReply(G, it.id, "0") : { ok: false };
+    ok(r.ok && ev.done && ev.pick === 0, `answering in the inbox makes the choice (${r.msg})`);
+    while (G.phase === "reg" && !(G.offers || []).length && g++ < 30) { G.events.filter(e => !e.done).forEach(e => A.inboxReply(G, A.inboxList(G).find(x => x.ref && x.ref.eventId === e.id)?.id, "0")); A.simWeek(G); }
+    const of = (G.offers || [])[0], oit = of && A.inboxList(G).find(x => x.kind === "offer" && x.ref.offerId === of.id);
+    if (of) {
+      const p = G.players[of.pid], r2 = A.inboxReply(G, oit.id, "accept");
+      ok(r2.ok && p.tid === of.tid && !(G.offers || []).some(o => o.id === of.id), `a deadline trade call accepted in the inbox makes the trade (${r2.msg})`);
+    } else ok(true, "no deadline call came in this season (skipped)");
+    A.news(G, "Test injury for the inbox.", "inj", G.uid);
+    ok(A.inboxList(G).some(x => x.kind === "inj" && x.body === "Test injury for the inbox."), "your injuries are mirrored from the news into the inbox");
+    A.news(G, "Someone else's injury.", "inj", G.uid === 0 ? 1 : 0);
+    ok(!A.inboxList(G).some(x => x.body === "Someone else's injury."), "other teams' news stays out of your inbox");
+    G.inboxStops = false;
+    A.inboxAdd(G, { kind: "event", needs: true, title: "x", body: "", ref: { eventId: -1 } });
+    ok(A.inboxWaiting(G).length > 0 && A.inboxBlocking(G).length === 0, "with stopping off, nothing holds Play");
+    for (let i = 0; i < 300; i++) A.inboxAdd(G, { kind: "league", title: "filler " + i, body: "" });
+    ok(A.inboxList(G).length <= A.INBOX_MAX, `the inbox stays at ${A.INBOX_MAX} or fewer`);
+  },
+  // Football Manager layer: a team talk moves only your team, only in this week's game.
+  fmTalks(A){
+    section("FM layer: team talks");
+    const G = A.newGame({ seed: 32, mode: "college" });
+    let g = 0;
+    while (!A.userGame(G, G.week) && g++ < 5) A.simWeek(G);
+    const t = A.giveTeamTalk(G, "fight");
+    ok(t && t.reactions.length > 10 && Math.abs(t.bonus) <= 0.8, `"${t && t.label}" as ${t && t.ctx}: ${t && t.reactions.length} reactions, ratings ${t && t.bonus.toFixed(2)}`);
+    const other = G.col.find(x => x.id !== G.uid).id;
+    ok(A.talkBonus(G, G.uid) === t.bonus && A.talkBonus(G, other) === 0, "it applies to your team this week and to nobody else");
+    A.simWeek(G);
+    ok(A.talkBonus(G, G.uid) === 0, "and only that week");
+  },
+  // Football Manager layer: the pro league's Players of the Week.
+  fmWeekly(A){
+    section("FM layer: pro Players of the Week");
+    const G = A.newGame({ seed: 33, mode: "pro" });
+    for (let i = 0; i < 3; i++) A.simWeek(G);
+    const pw = G.potwPro;
+    ok(pw && pw.off && pw.def, `week ${pw && pw.w}: ${pw && pw.off.n} (offense), ${pw && pw.def.n} (defense)`);
+    const p = pw && G.players[pw.off.pid];
+    ok(p && p.aw.some(a => a[1] === "Pro Offensive Player of the Week"), "the honour is on his record");
+  },
   rosterLimit(A){
     section("Pro roster limit");
     const G = A.newGame({ seed: 11, mode: "college" }), t = G.pro[0];

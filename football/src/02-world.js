@@ -18,7 +18,9 @@ function dropP(G, p){ delete G.players[p.id]; G._ros = null; }
 const nextId = G => ++G.pid;
 const userTeam = G => T(G, G.uid);
 const isUser = (G, tid) => tid === G.uid;
-function news(G, txt, tag, tid){ G.news.unshift({ y: G.year, w: G.week, txt, tag: tag || "", tid }); if (G.news.length > 220) G.news.length = 220; }
+function news(G, txt, tag, tid){ G.news.unshift({ y: G.year, w: G.week, txt, tag: tag || "", tid }); if (G.news.length > 220) G.news.length = 220;
+  inboxFromNews(G, txt, tag, tid);   // FM layer: your injuries, awards and recruiting also land in the inbox
+}
 
 /* ----------------------------- players ----------------------------- */
 function rollRatings(pos, target){
@@ -231,12 +233,14 @@ function depthChart(G, tid){
   if (G.dc && tid === G.uid) POS.forEach(k => { const o = G.dc[k]; if (!o) return; const r = p => { const i = o.indexOf(p.id); return i < 0 ? 99 : i; }; d[k].sort((a, b) => (a.inj ? 1 : 0) - (b.inj ? 1 : 0) || r(a) - r(b) || b.ovr - a.ovr); });
   return d;
 }
-function lineup(G, t, edge){
+// `bonus` (FM layer): a team talk's rating bonus for this game, added like `edge` but
+// without switching on the home stadium bonus that a truthy `edge` does.
+function lineup(G, t, edge, bonus){
   if (t.fcs) { const v = t.rating; return { t, fcs: true, passOff: v, runOff: v, passDef: v, runDef: v, rush: v, cover: v, pblk: v, all: [], ol: [], targets: [], backs: [], rushers: [], runTk: [], passTk: [], dbs: [] }; }
   const d = depthChart(G, t.id), ok = (pos, n) => d[pos].filter(p => !p.inj).slice(0, n);
   const ol = [...ok("OT", 2), ...ok("OG", 2), ...ok("C", 1)], dl = [...ok("DE", 2), ...ok("DT", 2)], lb = ok("LB", 3), cb = ok("CB", 3), s = ok("S", 2);
   const qb = ok("QB", 1)[0], rbs = ok("RB", 2), wrs = ok("WR", 4), te = ok("TE", 1)[0];
-  const me = isUser(G, t.id), sf = me && G.staff ? G.staff : null, m0 = (t.morale || 0) * .5 + (t.coach ? (t.coach.ovr - 60) * .05 : 0) + (edge || 0) + (me ? (G.perks.gp || 0) * .5 + (edge ? ((G.fac || {}).stad || 0) * .2 : 0) : 0);
+  const me = isUser(G, t.id), sf = me && G.staff ? G.staff : null, m0 = (t.morale || 0) * .5 + (t.coach ? (t.coach.ovr - 60) * .05 : 0) + (edge || 0) + (bonus || 0) + (me ? (G.perks.gp || 0) * .5 + (edge ? ((G.fac || {}).stad || 0) * .2 : 0) : 0);
   const m = m0 + (sf && sf.oc ? (sf.oc.ovr - 70) * .05 : 0), md = m0 + (sf && sf.dc ? (sf.dc.ovr - 70) * .05 : 0);
   const recv = avgOf([...wrs.slice(0, 3), te].filter(Boolean), p => p.ovr), pblk = avgOf(ol, p => p.r[0]), rblk = avgOf(ol, p => p.r[1]);
   const rush = (avgOf(dl, p => p.r[0]) * 4 + avgOf(lb, p => p.r[2])) / 5, cover = (avgOf(cb, p => p.ovr) * 3 + avgOf(s, p => p.ovr) * 2 + avgOf(lb, p => p.r[1])) / 6;
@@ -262,7 +266,8 @@ const teamOvr = (G, t) => { const c = lineup(G, t, 0); return round((c.passOff +
 // Play-by-play: every snap picks a run or pass, rolls it against the two units, and
 // credits the players involved. Returns the result; applyGame() writes it to the world.
 function simGame(G, H, A, o = {}){
-  const cx = [lineup(G, H, o.neutral ? 0 : 1.6), lineup(G, A, 0)];
+  // FM layer: a team talk adds its bonus for your side only (0 for every other team)
+  const cx = [lineup(G, H, o.neutral ? 0 : 1.6, talkBonus(G, H.id)), lineup(G, A, 0, talkBonus(G, A.id))];
   const L = {}, add = (p, k, v = 1) => { if (!p) return; const l = L[p.id] || (L[p.id] = {}); l[k] = (l[k] || 0) + v; };
   const sc = [0, 0], q = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], smry = [], flow = [[0, 0]], pbp = o.pbp ? [] : null;
   const tot = [{ pl: 0, yd: 0, py: 0, ry: 0, to: 0, fd: 0 }, { pl: 0, yd: 0, py: 0, ry: 0, to: 0, fd: 0 }];
@@ -392,6 +397,7 @@ function applyGame(G, g, r, o = {}){
   const best = lines[0].concat(lines[1]).sort((x, y) => y[1] - x[1])[0]; if (best) g.potg = best[0];
   r.hurt.forEach(([p, wks]) => { if (p.inj) return; if (isUser(G, p.tid) && G.fac && G.fac.med) wks = Math.max(1, round(wks * (1 - .1 * G.fac.med))); p.inj = wks; p.st.gm = p.st.gm || 0; if (wks >= 10) p.bigInj = G.year; if (isUser(G, p.tid)) news(G, `${p.pos} ${pname(p)} is hurt and will miss ${wks >= 10 ? "the rest of the season" : wks + " week" + (wks > 1 ? "s" : "")}.`, "inj", p.tid); });
   if (r.pbp) (G._pbp || (G._pbp = {}))[g.id] = r.pbp;
+  if (H.pro && !o.post) lines.forEach(a => a.slice(0, 2).forEach(x => (G._wkPro || (G._wkPro = [])).push([x[0], x[1], lineText(x[2])])));   // FM layer: pro Players of the Week
   if (!H.pro && !o.post) lines.forEach((a, i) => a.slice(0, 2).forEach(x => (G._wk || (G._wk = [])).push([x[0], x[1], lineText(x[2])])));
   if (isUser(G, H.id) || isUser(G, A.id) || o.keepBox) g.flow = r.flow;
   return g;
