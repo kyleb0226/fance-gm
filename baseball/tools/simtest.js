@@ -22,6 +22,9 @@ const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
 const EXPORTS = [
+  // Football Manager layer (Dec 2026)
+  "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxOffer",
+  "makeAITradeOffer", "giveTeamTalk", "talkBatMult", "userNextGame", "rosterOf", "INBOX_MAX", "TEAM_TALKS",
   "realTeams", "TEAM_DEFS", "AAA_DEFS", "COLLEGE_DEFS", "TEAMS_V",
   "newGame", "migrate", "simDay", "isMlbId",
   "rules", "setRule", "ruleValue", "applyPendingRules",
@@ -801,6 +804,57 @@ const CHECKS = {
     const back = JSON.parse(JSON.stringify(G)); A.migrate(back);
     ok(back.teams.length === 32 && back.aaaTeams.length === 32 && back.idLayout === 2, "a 32-club save round-trips");
     ok(!A.voteOfficeRows(G).some(r => r.k === "leagueSize"), "no expansion past 32 clubs");
+  },
+
+  // Football Manager layer: the inbox. AI trade offers and the press file decisions that
+  // hold the Sim buttons; replies do what they say; anything settled elsewhere closes.
+  fmInbox(A) {
+    section("FM layer: inbox");
+    const G = A.newGame(0, { seed: 91 });
+    const list = A.inboxList(G);
+    ok(list.some((x) => x.kind === "board"), "a new career files the owner's target");
+    let off = null, guard = 0;
+    while (!off && guard++ < 40) off = A.makeAITradeOffer(G);
+    G.tradeOffers = [off];
+    A.inboxOffer(G, off);
+    const it = list.find((x) => x.kind === "offer" && x.needs);
+    ok(!!it && A.inboxBlocking(G).includes(it), "an AI trade offer waits for a reply and holds the Sim buttons");
+    const getId = off.give[0];
+    const r = A.inboxReply(G, it.id, "accept");
+    ok(r.ok && G.players[getId].teamId === G.userTeamId && !G.tradeOffers.length, `accepting in the inbox does the trade (${r.msg})`);
+    let off2 = null; guard = 0;
+    while (!off2 && guard++ < 40) off2 = A.makeAITradeOffer(G);
+    G.tradeOffers = [off2]; A.inboxOffer(G, off2);
+    const it2 = list.find((x) => x.kind === "offer" && x.needs);
+    G.tradeOffers = []; A.inboxSync(G);
+    ok(it2 && !it2.needs && it2.closed, "an offer that lapses closes its inbox item");
+    G.presser = { kind: "streakBad" };
+    A.inboxPresser(G);
+    const pr = list.find((x) => x.kind === "presser" && x.needs);
+    const r2 = pr ? A.inboxReply(G, pr.id, "0") : { ok: false };
+    ok(r2.ok && G.presser === null, "answering the beat writers in the inbox files the quote");
+    G.inboxStops = false;
+    G.tradeOffers = [A.makeAITradeOffer(G) || off2].filter(Boolean); if (G.tradeOffers[0]) A.inboxOffer(G, G.tradeOffers[0]);
+    ok(A.inboxBlocking(G).length === 0, "with stopping off, nothing holds the Sim buttons");
+    for (let i = 0; i < 300; i++) A.inboxAdd(G, { kind: "board", title: "filler " + i, body: "" });
+    ok(A.inboxList(G).length <= A.INBOX_MAX, `the inbox stays at ${A.INBOX_MAX} or fewer`);
+    const G2 = A.newGame(4, { seed: 92 });
+    for (let d = 0; d < 40; d++) A.simDay(G2);
+    ok(G2.day === 40, "forty days play cleanly with the inbox on");
+  },
+
+  // Football Manager layer: team talks move only your hitting, only on game day.
+  fmTalks(A) {
+    section("FM layer: team talks");
+    const G = A.newGame(0, { seed: 93 });
+    const t = A.giveTeamTalk(G, "fight");
+    ok(t && t.reactions.length === A.rosterOf(G, G.userTeamId).length && t.mult >= 0.98 && t.mult <= 1.02,
+      `"${t.label}" as ${t.ctx}: ${t.reactions.length} reactions, hitting ×${t.mult.toFixed(3)}`);
+    ok(A.talkBatMult(G.userTeamId) === 1, "outside today's games nobody's hitting is touched");
+    const next = A.userNextGame(G), day0 = G.day;
+    while (G.day < next.day) A.simDay(G);
+    A.simDay(G);
+    ok(G.day === next.day + 1 && A.talkBatMult(G.userTeamId) === 1, "the game day plays and the effect switches off afterwards");
   },
 };
 
