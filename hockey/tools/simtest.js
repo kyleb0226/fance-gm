@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, "..");
 
 // Top-level const/let don't become vm globals, so the epilogue publishes these.
 const EXPORTS = [
+  "estValue", "marketValue",
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxDemand",
   "answerDemand", "answerPresser", "giveTeamTalk", "talkMult", "nextUserGame", "monthlyAwards", "INBOX_MAX", "TEAM_TALKS",
@@ -6155,6 +6156,31 @@ const CHECKS = {
     ok(A.talkMult(G, G.userTeam) === t.mult && A.talkMult(G, ai) === 1, "it applies to your club on game night and to nobody else");
     G.day = ng.day + 1;
     ok(A.talkMult(G, G.userTeam) === 1, "and only that night");
+  },
+
+  // Estimated value range (Dec 2026): after a season, the true market value of most other
+  // clubs' players should sit inside the range, and the range should be narrow enough to use.
+  estValue(A) {
+    section("Estimated value range (scouting + point-share form)");
+    const G = A.newGame(0, { seed: 41 });
+    simSeason(A, G);
+    const ps = Object.values(G.players).filter((p) => p.teamId != null && p.teamId !== G.userTeam
+      && !p.retired && !p.farm);
+    let inside = 0, bad = 0, withForm = 0;
+    const spans = [];
+    ps.forEach((p) => {
+      const e = A.estValue(G, p), v = A.marketValue(G, p);
+      if (![e.lo, e.mid, e.hi].every(Number.isFinite) || e.lo > e.mid || e.mid > e.hi) bad++;
+      if (v >= e.lo - 0.05 && v <= e.hi + 0.05) inside++;
+      if (e.perf != null) withForm++;
+      spans.push(e.hi / Math.max(0.5, e.lo));
+    });
+    spans.sort((a, b) => a - b);
+    const cover = inside / ps.length, span = spans[Math.floor(spans.length / 2)];
+    ok(bad === 0, `every range is finite and ordered low <= mid <= high (${ps.length} players)`);
+    ok(withForm / ps.length > 0.5, `most roster players have a form read (${Math.round(100 * withForm / ps.length)}%)`);
+    ok(cover >= 0.6, `true value is inside the range for most players (${Math.round(cover * 100)}%)`);
+    ok(span <= 4, `a typical range is usable (median high / low ${span.toFixed(2)}x)`);
   },
 
   // Football Manager layer: monthly awards every 30 days.

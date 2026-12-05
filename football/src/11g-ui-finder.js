@@ -7,6 +7,7 @@
  *   - read stats from THIS season, any past season on record (p.hist rows), or a whole career;
  *   - sort by "Impact" (lineValue: the same yardage/TD/tackle weighting the awards use) or by
  *     any single stat, so it doubles as conference / division stat leaders.
+ * Pro tab also shows "Est. value" (05g-estvalue.js): your players' trade value, others' range.
  * "Hide ratings" is optional scouting-by-numbers: it hides OVR here and the rating rings,
  * scouting report and career arc on other teams' player pages (09-ui-pages.js). It is a device
  * preference in localStorage, never part of a save. Test: node tools/simtest.js (assembles).
@@ -104,6 +105,14 @@ function finderPool(G, pro){
   return pool.concat(fas);
 }
 
+// The number a row sorts by (bigger first) for the chosen sort.
+function finderSortKey(G, row, sort){
+  if (sort === "ovr") return row.p.ovr;
+  if (sort === "age") return -row.p.age;
+  if (sort === "est") return finderEstKey(G, row.p);
+  return finderVal(row.p, row.line, sort);
+}
+
 // Returns the filtered, sorted rows [{p, line}] for the filters f.
 function finderRows(G, pro, f){
   const lvl = pro ? "P" : "C";
@@ -122,9 +131,35 @@ function finderRows(G, pro, f){
     if (!line && season !== "now") return;   // nothing on record that year
     rows.push({ p, line });
   });
-  const key = row => f.sort === "ovr" ? row.p.ovr : f.sort === "age" ? -row.p.age : finderVal(row.p, row.line, f.sort);
+  const key = row => finderSortKey(G, row, f.sort);
   rows.sort((a, b) => key(b) - key(a));
   return rows;
+}
+
+// One line on another team's player page: the estimated range and what each side says.
+function EstValueLine({ G, p }){
+  const e = estValue(G, p);
+  const form = e.perf != null ? ` · on form ~${e.perf.toFixed(0)}` : " · too few games to judge form";
+  return (
+    <div className="text-xs mt-1.5 text-emerald-200/90"
+      title="Trade value (same scale as the trade screen). Ratings = value of what you see of him. On form = value of the rating his per-game Impact suggests. More games → form counts more.">
+      📊 Est. trade value {estRangeText(e)}
+      <span className="text-slate-400"> · ratings ~{e.scout.toFixed(0)}{form}</span>
+    </div>
+  );
+}
+
+// The Est. value cell: true trade value for my own players, the estimated range for others.
+function finderEstText(G, p){
+  if (!estApplies(G, p)) return "–";
+  if (p.tid === G.uid) return playerVal(p).toFixed(0);
+  return estRangeText(estValue(G, p));
+}
+
+// Sort key for "Est. value": true value for my players, the middle of the range for others.
+function finderEstKey(G, p){
+  if (!estApplies(G, p)) return -1;
+  return p.tid === G.uid ? playerVal(p) : estValue(G, p).mid;
 }
 
 // One labelled <select>.
@@ -143,6 +178,7 @@ function FinderPick({ label, value, onChange, opts }){
 function FinderFilters({ G, pro, f, set, hide, setHide }){
   const sorts = FINDER_COLS.map(([k, h, title]) => [k, k === "imp" ? "Impact" : title]);
   if (!hide) sorts.push(["ovr", "OVR"]);
+  if (pro) sorts.push(["est", "Est. trade value"]);
   sorts.push(["age", "Youngest"]);
   return (
     <Card>
@@ -180,6 +216,7 @@ function FinderRow({ G, p, line, sort, hide, pro }){
       {FINDER_COLS.map(([k]) => (
         <td key={k} className={sort === k ? "font-bold acc" : ""}>{line ? finderVal(p, line, k) || "–" : "–"}</td>
       ))}
+      {pro && <td className={cx("whitespace-nowrap", sort === "est" ? "font-bold acc" : "text-slate-300")}>{finderEstText(G, p)}</td>}
     </tr>
   );
 }
@@ -203,6 +240,7 @@ function PlayerFinder({ pro }){
             <th className="l">Player</th><th className="l">Team</th><th>Pos</th><th>{pro ? "Age" : "Class"}</th>
             {!hide && <th>OVR</th>}
             {FINDER_COLS.map(([k, h, title]) => <th key={k} title={title} className={f.sort === k ? "acc" : ""}>{h}</th>)}
+            {pro && <th title="Trade value: yours exact, others an estimated range from ratings you can see + on-field form" className={f.sort === "est" ? "acc" : ""}>Est. value</th>}
           </tr></thead>
           <tbody>{rows.slice(0, shown).map(({ p, line }) => (
             <FinderRow key={p.id} G={G} p={p} line={line} sort={f.sort} hide={hide} pro={pro} />

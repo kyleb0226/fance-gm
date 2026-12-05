@@ -10615,6 +10615,7 @@ function PlayerModal({ G, setG, pid, onClose, onGo, onCompare }) {
               tone={p.inj > 0 ? "text-rose-400" : p.rust > 0 ? "text-amber-300" : ""} />
           </div>
           <DraftLine G={G} p={p} />
+          {p.teamId !== G.userTeam && !p.retired && <EstValueLine G={G} p={p} />}
           <StreakNote p={p} />
           <BonusNote G={G} p={p} />
           {/* A demand is the only thing in the game that makes character cost
@@ -12423,6 +12424,135 @@ function StandingsTab({ G, openTeam }) {
 
 /* ---------------------------------- stats --------------------------------- */
 
+/* ----------------------- estimated value (range) ----------------------- */
+// Estimated value (Dec 2026, same idea as soccer and baseball). Kyle wanted a value RANGE built
+// from what you can actually know about another club's player: his scouted rating and his play.
+//  1. Scouting: marketValue() on his SCOUTED rating (scoutedOvr/Pot), ± part of the scouting
+//     band (fog × FOG_MAX_SWING; the range covers EST_SCOUT_K of it).
+//  2. Performance: point shares per 82 games turned into a "plays like a NN" rating: his group's
+//     mean OVR plus a fitted slope × how far his rate is above that group's mean. Groups are
+//     forwards, defencemen and goalies — their point shares come from different formulas.
+// Performance counts more the more he has played (up to half at a full season). Display only:
+// nothing in the sim or the AI reads it, and it draws no RNG. Units = marketValue ($M a year,
+// what he'd be worth on an open-market contract).
+
+// Band tuning, measured Dec 2026 on a full simulated season (651 other-club roster players, true
+// marketValue vs the range, simtest "estValue"): floor 2 → 90% inside, typical range 1.27× wide
+// (narrow because depth players sit at the league minimum whatever their rating).
+const EST_FLOOR_BAND = 2;      // OVR points of band even when everything agrees (form wobbles)
+const EST_SCOUT_K = 0.6;       // share of the worst-case scouting error the range covers
+const EST_POT_K = 0.5;         // potential moves half as much as current rating across the band
+const EST_DISAGREE_K = 0.3;    // share of a scouting-vs-form gap added to the band
+const EST_FIT_MIN = 25;        // a group needs this many qualified players to have a level
+// Per group: games in a "full season" (goalies split the net) and the fewest that count at all.
+const EST_GROUPS = { F: { full: 82, min: 10 }, D: { full: 82, min: 10 }, G: { full: 55, min: 8 } };
+const _estFitCache = new WeakMap();        // G → { key, groups }
+
+// "F", "D" or "G" — which performance group a player is judged in.
+function estGroup(p) {
+  if (p.pos === "G") return "G";
+  return p.pos === "D" ? "D" : "F";
+}
+
+// The value of player p if his OVR/POT were these numbers (same formula as marketValue).
+function valueAtOvr(G, p, ovr, pot) {
+  const o = clamp(Math.round(ovr), 20, 99);
+  const pt = Math.max(o, clamp(Math.round(pot), 20, 99));
+  return marketValue(G, { ...p, ovr: o, pot: pt });
+}
+
+// Returns { rate, time } — point shares per 82 games and the share of a full season he played —
+// from this season, or last season's career rows while this one is too short. null = too few games.
+function estPerfLine(G, p) {
+  const g = EST_GROUPS[estGroup(p)];
+  const s = p.season;
+  if (s && s.gp >= g.min) return { rate: pointShares(G, p).ps * 82 / s.gp, time: s.gp / g.full };
+  const rows = (p.career || []).filter((c) => c.year === G.year - 1 && !c.total);
+  const gp = rows.reduce((t, c) => t + (c.gp || 0), 0);
+  if (gp < g.min) return null;
+  const ps = rows.reduce((t, c) => t + lineShares(c).ps, 0);
+  return { rate: ps * 82 / gp, time: gp / g.full };
+}
+
+// Mean of the i-th item of each pair.
+function estMean(pairs, i) {
+  return pairs.reduce((t, x) => t + x[i], 0) / pairs.length;
+}
+
+/* Returns { key, groups: {F/D/G: {r, o, slope}} } — cached per G and day.
+   Model per group: plays-like OVR = group mean OVR + slope × (his rate − group mean rate). */
+function estFits(G) {
+  const key = G.year + ":" + G.day;
+  const hit = _estFitCache.get(G);
+  if (hit && hit.key === key) return hit;
+  const pts = { F: [], D: [], G: [] };
+  playersOf(G).forEach((p) => {
+    if (p.teamId == null) return;
+    const line = estPerfLine(G, p);
+    if (line) pts[estGroup(p)].push([line.rate, p.ovr]);
+  });
+  const groups = {};
+  Object.keys(pts).forEach((k) => {
+    const xs = pts[k];
+    if (xs.length < EST_FIT_MIN) return;
+    const r = estMean(xs, 0), o = estMean(xs, 1);
+    let cov = 0, vr = 0;
+    xs.forEach(([x, y]) => { cov += (x - r) * (y - o); vr += (x - r) * (x - r); });
+    // clamp: a thin or odd season can't make one point share worth 0 or 20 OVR
+    groups[k] = { r, o, slope: vr > 0 ? clamp(cov / vr, 0.2, 8) : 1.5 };
+  });
+  const out = { key, groups };
+  _estFitCache.set(G, out);
+  return out;
+}
+
+// Returns { ovr, time } — the rating he has been PLAYING like — or null without enough games.
+function perfOvr(G, p) {
+  const fit = estFits(G).groups[estGroup(p)];
+  const line = fit && estPerfLine(G, p);
+  if (!line) return null;
+  return { ovr: clamp(fit.o + fit.slope * (line.rate - fit.r), 25, 95), time: line.time };
+}
+
+// The estimate. Returns { lo, mid, hi, scout, perf } in $M a year (perf null = no form read).
+function estValue(G, p) {
+  const sOvr = scoutedOvr(p), sPot = scoutedPot(p);
+  const scoutBand = (p.scout ? p.scout.fog : 0) * FOG_MAX_SWING * EST_SCOUT_K;
+  const pf = perfOvr(G, p);
+  const w = pf ? 0.5 * Math.min(1, pf.time) : 0;
+  const ovr = pf ? sOvr * (1 - w) + pf.ovr * w : sOvr;
+  const shift = ovr - sOvr;                       // potential moves with the blended rating
+  const disagree = pf ? Math.abs(pf.ovr - sOvr) : 0;
+  const band = scoutBand * (1 - w) + w * disagree * EST_DISAGREE_K + EST_FLOOR_BAND;
+  const potBand = band * EST_POT_K;
+  return {
+    lo: valueAtOvr(G, p, ovr - band, sPot + shift - potBand),
+    mid: valueAtOvr(G, p, ovr, sPot + shift),
+    hi: valueAtOvr(G, p, ovr + band, sPot + shift + potBand),
+    scout: valueAtOvr(G, p, sOvr, sPot),
+    perf: pf ? valueAtOvr(G, p, pf.ovr, sPot + (pf.ovr - sOvr)) : null,
+  };
+}
+
+// "$2.1–3.4M" (or one figure when the range rounds to the same number).
+function estRangeText(e) {
+  const lo = e.lo.toFixed(1), hi = e.hi.toFixed(1);
+  return lo === hi ? `$${lo}M` : `$${lo}–${hi}M`;
+}
+
+// One line on another club's player page: the estimated range and what each side says.
+function EstValueLine({ G, p }) {
+  const e = estValue(G, p);
+  const form = e.perf != null ? ` · on form ~$${e.perf.toFixed(1)}M` : " · too few games to judge form";
+  return (
+    <div className="text-xs text-emerald-200/90"
+      title="Open-market value a year. Scouting = value of his scouted rating. On form = value of the rating his point shares suggest. More games → form counts more.">
+      📊 Est. value {estRangeText(e)}/yr
+      <span className="text-slate-500"> · scouting ~${e.scout.toFixed(1)}M{form}</span>
+    </div>
+  );
+}
+
 /* -------------------------- player finder helpers --------------------------
  * Player Finder (Dec 2026, same feature in all four Fance GM games). Kyle: the
  * lists showed the best players unless you already knew a name, which is no
@@ -12617,6 +12747,17 @@ function StatsTab({ G, openPlayer, onCompare }) {
     return m;
   }, [lines]);
   const sh = (p) => shares[p.id] || { ops: 0, dps: 0, gps: 0, ps: 0 };
+  // Estimated open-market value ($M/yr): true for my own players, a scouting + form range for
+  // everyone else. Cached per G so sorting doesn't recompute the league-wide fit.
+  const estCache = useMemo(() => new Map(), [G]);
+  const est = (p) => {
+    if (!estCache.has(p.id)) estCache.set(p.id, estValue(G, p));
+    return estCache.get(p.id);
+  };
+  const isMine = (p) => p.teamId === G.userTeam;
+  const estCol = { key: "est", label: "Est $", get: (p) => (isMine(p) ? marketValue(G, p) : est(p).mid),
+    cls: "text-slate-300 whitespace-nowrap",
+    cell: (p) => (isMine(p) ? `$${marketValue(G, p).toFixed(1)}M` : estRangeText(est(p))) };
   const psPeak = useMemo(
     () => Math.max(4, ...skaters.concat(goalies).map((p) => sh(p).ps)), [shares, scope, posF, ageF, minGp, q]);
 
@@ -12644,6 +12785,7 @@ function StatsTab({ G, openPlayer, onCompare }) {
       cell: (p) => sh(p).dps.toFixed(1) },
     { key: "ps", label: "PS", get: (p) => sh(p).ps, cls: "font-semibold",
       cell: (p) => <ShareBar v={sh(p).ps} max={psPeak} split={[sh(p).ops, sh(p).dps]} /> },
+    estCol,
     cmpCol,
   ];
   const goalieCols = [
@@ -12664,6 +12806,7 @@ function StatsTab({ G, openPlayer, onCompare }) {
       cell: (p) => (L(p).sosa ? `${L(p).sosv}/${L(p).sosa}` : "—") },
     { key: "ps", label: "PS", get: (p) => sh(p).ps, cls: "font-semibold",
       cell: (p) => <ShareBar v={sh(p).ps} max={psPeak} /> },
+    estCol,
     cmpCol,
   ];
   return (

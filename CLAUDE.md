@@ -66,7 +66,7 @@ Same feature, same wording in all four games ("Stats from", "Hide ratings", "Min
 | hockey | `StatsTab` (League → Stats) + `FinderBar` | season/career via `finderLine` (career rows), conference/division/club/free agents, position, age, min GP, OVR column. `p.moves` (`logPlayerMove` in `doTrade`, three-way trades, `signPlayer`; compact tuples, last 6, dropped at retirement) + `cap` on a career row only when it changed → `PlayerMoves` card. Save size is tight here: the hockey harness caps a 12-season save at 3.6 MB, and a text-string version broke it. |
 | football | `src/11g-ui-finder.js` — College and Pro → "Find players" | conference / pro division / free agents, position group, age, season/career from `p.hist`, sort by Impact (`lineValue`) or any stat. Already had `p.tx` transactions on the player page. |
 
-**Estimated value (soccer only so far, Dec 2026 — Kyle was playing soccer; port when asked):**
+**Estimated value (all four games, Dec 2026). Soccer, the original:**
 `estValue(G, p)` → `{lo, mid, hi, scout, perf}`: `playerValue` run on the SCOUTED rating, blended
 with a "plays like" rating from match ratings (`perfFits`: per-division mean OVR/rating + one
 pooled slope, ~6.6 OVR per rating point). Form weighs up to half at 40+ apps. Constants
@@ -74,6 +74,21 @@ pooled slope, ~6.6 OVR per rating point). Form weighs up to half at 40+ apps. Co
 and a typical range spans ~2.9×. Shown as an "Est. value" column + sort, "Bargains (value ÷ fee)" in the
 Buy tab (fee green under the range, red over it), and a 📊 line on other clubs' player cards.
 With "Hide ratings" on, the card's true "Value" is hidden too, so the estimate is all you see.
+
+Ported the same way (scouted rating blended with a per-group "plays like" rating, form up to half
+at a full season, display only, no RNG). Each game has a simtest `estValue` check that plays a
+season and asserts ≥60% coverage and a usable width:
+
+| Game | Value scale | Form measure (groups) | Measured | Where shown |
+| --- | --- | --- | --- | --- |
+| baseball | `playerValue` (trade value) | MLB WAR per 600 PA / 180 IP / 65 IP (H, SP, RP) | 86% inside, 2.1× | Players → Val column (+ "Est. value" sort), 📊 line on PlayerModal |
+| hockey | `marketValue` ($M/yr) | point shares per 82 GP (F, D, G) | 90%, 1.3× | Stats → "Est $" column, 📊 line on PlayerModal |
+| football | `playerVal` (trade value) | Impact per game, starts for OL (QB…DB; no K/P) | 89%, 1.7× | Pro → Find players "Est. value" column + sort, PlayerPage line (`src/05g-estvalue.js`) |
+
+Your own players always show the exact figure. Baseball's Val column used to show the true value
+of every player even with "Hide ratings" on; it now shows the range, and the compare card drops
+OVR/POT/rating rows when hidden. Football's `playerVal` pays young players for room to grow, so
+the range's ends are sorted (a lower rating can be worth more).
 
 "Hide ratings" is a device preference in localStorage, never in a save: `pgsoccer_finder_hide`,
 `pgbaseball_finder_hide`, `pgmh:finder_hide`, `pgfootball_finder_hide`. It hides OVR/POT and the

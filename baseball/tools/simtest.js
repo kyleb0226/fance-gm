@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
 const EXPORTS = [
+  "estValue", "playerValue", "perfOvr",
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxOffer",
   "makeAITradeOffer", "giveTeamTalk", "talkBatMult", "userNextGame", "rosterOf", "INBOX_MAX", "TEAM_TALKS",
@@ -844,6 +845,31 @@ const CHECKS = {
   },
 
   // Football Manager layer: team talks move only your hitting, only on game day.
+  // Estimated value range (Dec 2026): after a season, the true value of most other teams'
+  // MLB players should sit inside the range, and the range should be narrow enough to use.
+  estValue(A) {
+    section("Estimated value range (scouting + WAR form)");
+    const G = A.newGame(0, { seed: 41 });
+    simRegularSeason(A, G);
+    const ps = Object.values(G.players).filter(p => p.teamId != null && p.teamId !== G.userTeamId
+      && A.levelOf(p.teamId) === "MLB");
+    let inside = 0, bad = 0, withForm = 0;
+    const spans = [];
+    ps.forEach(p => {
+      const e = A.estValue(G, p), v = A.playerValue(p);
+      if (![e.lo, e.mid, e.hi].every(Number.isFinite) || e.lo > e.mid || e.mid > e.hi) bad++;
+      if (v >= e.lo - 0.05 && v <= e.hi + 0.05) inside++;
+      if (e.perf != null) withForm++;
+      spans.push(e.hi / Math.max(0.3, e.lo));
+    });
+    spans.sort((a, b) => a - b);
+    const cover = inside / ps.length, span = spans[Math.floor(spans.length / 2)];
+    ok(bad === 0, `every range is finite and ordered low ≤ mid ≤ high (${ps.length} players)`);
+    ok(withForm / ps.length > 0.5, `most MLB regulars have a form read (${Math.round(100 * withForm / ps.length)}%)`);
+    ok(cover >= 0.6, `true value is inside the range for most players (${Math.round(cover * 100)}%)`);
+    ok(span <= 4, `a typical range is usable (median high ÷ low ${span.toFixed(2)}×)`);
+  },
+
   fmTalks(A) {
     section("FM layer: team talks");
     const G = A.newGame(0, { seed: 93 });
