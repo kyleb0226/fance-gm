@@ -478,6 +478,19 @@ function emptyStats(){ return { App:0, Start:0, Min:0, G:0, A:0, CS:0, YC:0, RC:
 // stat keys added after the original release — used to backfill old saves in migrate()
 const NEW_STAT_KEYS = ["Start","SH","SOT","KP","xG","Sv","PK","PKM","FK","xGA","GA","Tkl","Int","Clr","Blk","Aer","DuW","DuT","Err","Pass","PassA","PrgP","Drb","Crs","Swp","PKSv"];
 function avgRating(s){ return s && s.ratingN ? s.ratingSum/s.ratingN : 0; }
+// Stats kept per competition in a history row (Dec 2026, for the Player Finder's competition
+// filter). Only these keys and only non-zero values, so a season row stays small in the save.
+const COMP_HIST_KEYS = ["App","Min","G","A","KP","Tkl","Int","Sv","CS","xG","ratingSum","ratingN"];
+// Returns {L:{...}, C:{...}, CC:{...}} trimmed to COMP_HIST_KEYS, or undefined if none.
+function compactCompStats(compStats){
+  const out = {};
+  for (const ck in (compStats || {})) {
+    const src = compStats[ck], row = {};
+    COMP_HIST_KEYS.forEach(k => { if (src[k]) row[k] = src[k]; });
+    if (row.App) out[ck] = row;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 // Sum the stat fields across a list of season-history rows (used for per-league filtering).
 function sumStats(rows){
   const s = emptyStats();
@@ -4100,7 +4113,8 @@ function startNextSeason(G){
         league: club ? divName(club.country, club.div) : "—",
         loan: !!loanClub,
         age: p.age, ovr: p.ovr,
-        ...p.stats, r:+avgRating(p.stats).toFixed(2) });
+        ...p.stats, r:+avgRating(p.stats).toFixed(2),
+        comp: compactCompStats(p.compStats) });
       // Keep a long history for players the user cares about; trim the AI filler
       // to a few recent seasons so saves stay small over many decades.
       const notable = (club && club.userControlled) || (p.peakOvr||0)>=80 || (p.caps||0)>0 || (p.career.G||0)>=40;
@@ -10423,57 +10437,442 @@ function LeagueTable({G}){
   );
 }
 
-/* ----------------------------- players browser ------------------------- */
-function PlayersBrowser({G}){
-  const [q, setQ] = useState("");
-  const [posF, setPosF] = useState("ALL");
-  const [sort, setSort] = useState("ovr");
-  // Scanning and sorting every player in the world on each keystroke is the
-  // slowest thing on this screen once the save has a few seasons of squads in
-  // it. Recompute only when something that actually changes the list changes.
-  const list = React.useMemo(()=>{
-    let l = Object.values(G.players).filter(p=>p.teamId!=null);
-    if(q) l = l.filter(p=>p.name.toLowerCase().includes(q.toLowerCase()));
-    if(posF!=="ALL") l = l.filter(p=>(p.positions||[p.pos]).includes(posF));
-    l.sort((a,b)=> sort==="ovr"?b.ovr-a.ovr : sort==="pot"?b.pot-a.pot : sort==="age"?a.age-b.age : b.value-a.value);
-    return l.slice(0,200);
-  }, [G, q, posF, sort]);
+/* ----------------------------- estimated value -------------------------- */
+// Estimated value (Dec 2026). Kyle wanted a value RANGE built from what you can actually know
+// about another club's player: his scouted attributes and how he has been playing.
+//  1. Scouting: playerValue() run on his SCOUTED rating (scoutedOvr/Pot), ± how far the scouts can
+//     be off (scoutBias is at most ±8 × the unknown share; the range covers EST_SCOUT_K of that).
+//  2. Performance: his average match rating turned into a "plays like a NN" rating: his
+//     division's mean OVR plus a shared slope × how far his rating is above that division's mean
+//     (perfFits) — a 7.4 in League Two is not a 7.4 in the Premier League.
+// The two are blended, performance counting more the more games he has played (up to half at
+// 40+ apps). Display only: nothing in the sim or the AI reads it, and it draws no RNG.
+
+const EST_MIN_APPS = 5;        // fewer games than this and match rating says too little
+const EST_FULL_APPS = 40;      // at 40+ apps performance gets its full (half) weight
+const EST_FIT_MIN = 8;         // a division needs this many qualified players to have a level
+const EST_FLOOR_BAND = 1;      // OVR points of band even when everything agrees (form wobbles)
+// Band tuning, measured Dec 2026 on a 14,000-player save (true value vs the range): with these the
+// true value is inside the range for ~80% of players and a typical range spans ~2.9× (high ÷ low).
+// The full worst-case band covered 100% but spanned ~7×, too wide to be any use.
+const EST_SCOUT_K = 0.6;       // share of the worst-case scouting error the range covers
+const EST_POT_K = 0.5;         // potential moves half as much as current rating across the band
+const EST_DISAGREE_K = 0.3;    // share of a scouting-vs-form gap added to the band
+const _perfFitCache = new WeakMap();   // G → { key, fits } (G is replaced on every commit)
+
+// Returns the value of player p if his OVR/POT were these numbers (same formula as playerValue).
+function valueAtOvr(p, ovr, pot){
+  return playerValue({ ovr: clamp(Math.round(ovr), 20, 99), pot: clamp(Math.round(pot), 20, 99), age: p.age });
+}
+
+// Collects [rating, ovr] samples per division ("country-div") from this season, or from last
+// season's history rows while this season is too young to have enough qualified players.
+function perfSamples(G){
+  const byDiv = {};
+  const add = (key, r, ovr) => { (byDiv[key] || (byDiv[key] = [])).push([r, ovr]); };
+  let n = 0;
+  for (const p of Object.values(G.players)) {
+    const c = G.clubs[p.teamId];
+    if (!c || c.out || !p.stats || p.stats.App < EST_MIN_APPS) continue;
+    add(c.country + "-" + c.div, avgRating(p.stats), p.ovr); n++;
+  }
+  if (n >= 1500) return byDiv;
+  const last = {};
+  for (const p of Object.values(G.players)) {
+    const h = (p.history || []).find(x => x.season === G.season - 1 && !x.loan && (x.App || 0) >= 10);
+    if (!h || h.country == null) continue;
+    const key = h.country + "-" + h.div;
+    (last[key] || (last[key] = [])).push([h.r || avgRating(h), h.ovr]);
+  }
+  return Object.keys(last).length >= Object.keys(byDiv).length ? last : byDiv;
+}
+
+// Mean of the i-th item of each pair.
+function meanOf(pairs, i){
+  return pairs.reduce((t, x) => t + x[i], 0) / pairs.length;
+}
+
+/* Returns { key, divs: {divKey: {r, o}}, slope } — cached per G and matchday.
+   Model: plays-like OVR = his division's mean OVR + slope × (his rating − division mean rating).
+   Each division only needs its two means, so even a thin division (early season) has its own
+   level; the slope is ONE line fitted on every division's players after removing their means,
+   which is why a League Two 7.4 lands far below a Premier League 7.4. */
+function perfFits(G){
+  const key = G.season + ":" + G.day;
+  const hit = _perfFitCache.get(G);
+  if (hit && hit.key === key) return hit;
+  const samples = perfSamples(G);
+  const divs = {};
+  let cov = 0, vr = 0;
+  Object.keys(samples).forEach(k => {
+    const xs = samples[k];
+    if (xs.length < EST_FIT_MIN) return;
+    const r = meanOf(xs, 0), o = meanOf(xs, 1);
+    divs[k] = { r, o };
+    xs.forEach(([x, y]) => { cov += (x - r) * (y - o); vr += (x - r) * (x - r); });
+  });
+  // 6 OVR per rating point if the data can't say (≈ what full seasons show).
+  const slope = vr > 0 ? clamp(cov / vr, 2, 14) : 6;
+  const out = { key, divs, slope };
+  _perfFitCache.set(G, out);
+  return out;
+}
+
+// Returns { ovr, apps } — the rating he has been PLAYING like, or null without enough games.
+// Uses this season, or last season's line while he has fewer than EST_MIN_APPS this year.
+function perfOvr(G, p){
+  let s = p.stats, club = G.clubs[p.teamId];
+  let key = club ? club.country + "-" + club.div : null;
+  if (!s || s.App < EST_MIN_APPS) {
+    const h = (p.history || []).find(x => x.season === G.season - 1 && (x.App || 0) >= 10);
+    if (!h) return null;
+    s = h; key = h.country != null ? h.country + "-" + h.div : key;
+  }
+  const F = perfFits(G);
+  const d = key && F.divs[key];
+  if (!d) return null;   // division too thin to judge form (scouting alone then)
+  return { ovr: clamp(d.o + F.slope * (avgRating(s) - d.r), 25, 95), apps: s.App };
+}
+
+// The estimate. Returns { lo, mid, hi, scout, perf } in £M (perf null without enough games).
+function estValue(G, p){
+  const conf = scoutConf(p);
+  const sOvr = scoutedOvr(p), sPot = scoutedPot(p);
+  const scoutBand = conf >= 0.85 ? 0 : 8 * (1 - conf) * EST_SCOUT_K;
+  const pf = perfOvr(G, p);
+  const w = pf ? 0.5 * Math.min(1, pf.apps / EST_FULL_APPS) : 0;
+  const ovr = pf ? sOvr * (1 - w) + pf.ovr * w : sOvr;
+  const shift = ovr - sOvr;                       // potential moves with the blended rating
+  // band: scouting doubt (less once he's proven), plus half of any scouting/form disagreement
+  const disagree = pf ? Math.abs(pf.ovr - sOvr) : 0;
+  const band = scoutBand * (1 - w) + w * disagree * EST_DISAGREE_K + EST_FLOOR_BAND;
+  const potBand = band * EST_POT_K;
+  return {
+    lo: valueAtOvr(p, ovr - band, sPot + shift - potBand),
+    mid: valueAtOvr(p, ovr, sPot + shift),
+    hi: valueAtOvr(p, ovr + band, sPot + shift + potBand),
+    scout: valueAtOvr(p, sOvr, sPot),
+    perf: pf ? valueAtOvr(p, pf.ovr, sPot + (pf.ovr - sOvr)) : null,
+  };
+}
+
+// "£3.1M–£5.4M" (or one figure when the range rounds to the same money()).
+function estRangeText(e){
+  const lo = money(e.lo), hi = money(e.hi);
+  return lo === hi ? lo : lo + "–" + hi;
+}
+
+/* ----------------------------- player finder --------------------------- */
+// Player Finder (Dec 2026). Used by the Players browser and the Transfers → Buy tab.
+// Kyle: lists only showed the best players unless you already knew a name, which is no help
+// to a small club. So: filter by position group, age, league, budget and minimum games, and
+// sort by what a player actually DID — rating, goals, assists, key passes, tackles, saves —
+// this season, any past season he has on record, or his whole career.
+// "Hide ratings" is optional scouting-by-numbers: it hides OVR here and other clubs' attribute
+// grids / OVR / potential in PlayerModal. It is a device preference (localStorage), not part of
+// a save, so it never changes the game or the harness.
+
+const FINDER_PREF_KEY = "pgsoccer_finder_hide";   // "1" = hide ratings of other clubs' players
+const FINDER_PAGE = 60;                           // rows per "Show more" step
+
+// Position groups for the quick filter (a player matches if ANY of his positions fit).
+const FINDER_GROUPS = {
+  GK: ["GK"],
+  DEF: ["RB", "CB", "LB", "RWB", "LWB"],
+  MID: ["CDM", "CM", "CAM", "RM", "LM"],
+  ATT: ["RW", "LW", "ST"],
+};
+
+// Age bands as [min, max] inclusive.
+const FINDER_AGES = {
+  all: [0, 99],
+  u21: [0, 21],
+  "22-25": [22, 25],
+  "26-29": [26, 29],
+  "30+": [30, 99],
+};
+
+// The stat columns. Every one reads a season record: p.stats (live), a p.history row, or
+// p.career — they all share the emptyStats() keys, so one getter works for all three.
+const FINDER_STATS = [
+  { k: "r",   label: "Rtg", title: "Average match rating", get: s => avgRating(s), dec: 2 },
+  { k: "App", label: "Apps", title: "Appearances", get: s => s.App || 0 },
+  { k: "G",   label: "G",   title: "Goals", get: s => s.G || 0 },
+  { k: "A",   label: "A",   title: "Assists", get: s => s.A || 0 },
+  { k: "KP",  label: "KP",  title: "Key passes", get: s => s.KP || 0 },
+  { k: "Tkl", label: "Tkl", title: "Tackles", get: s => s.Tkl || 0 },
+  { k: "Int", label: "Int", title: "Interceptions", get: s => s.Int || 0 },
+  { k: "Sv",  label: "Sv",  title: "Saves", get: s => s.Sv || 0 },
+  { k: "CS",  label: "CS",  title: "Clean sheets", get: s => s.CS || 0 },
+];
+
+// Whether the user turned on "Hide ratings". Wrapped in try: Safari private mode can throw.
+function finderHideRatings(){
+  try { return localStorage.getItem(FINDER_PREF_KEY) === "1"; } catch (e) { return false; }
+}
+function setFinderHideRatings(on){
+  try { localStorage.setItem(FINDER_PREF_KEY, on ? "1" : "0"); } catch (e) {}
+}
+
+// Returns the stat record for the chosen season ("now", "career" or a season number) and
+// competition ("all", "L" league, "C" cup, "CC" continental), or null if there is none.
+function finderSeasonStats(G, p, season, comp="all"){
+  if (comp !== "all") return finderCompStats(p, season, comp);
+  if (season === "now") return p.stats || null;
+  if (season === "career") {
+    // career holds finished seasons only; add the live one so it is up to date
+    return sumStats([p.career || emptyStats(), p.stats || emptyStats()]);
+  }
+  // A player can have two rows in one season after a mid-season move; merge them.
+  const rows = (p.history || []).filter(h => h.season === season);
+  if (!rows.length) return null;
+  return rows.length === 1 ? rows[0] : sumStats(rows);
+}
+
+// Same as finderSeasonStats but for one competition. Past seasons only have the split from
+// Dec 2026 on (history rows' `comp`); older rows return null and drop out of the list.
+function finderCompStats(p, season, comp){
+  const live = (p.compStats || {})[comp];
+  if (season === "now") return live || null;
+  if (season === "career") {
+    const done = (p.careerComp || {})[comp];
+    if (!done && !live) return null;
+    return sumStats([done || emptyStats(), live || emptyStats()]);
+  }
+  const rows = (p.history || []).filter(h => h.season === season && h.comp && h.comp[comp]);
+  if (!rows.length) return null;
+  return sumStats(rows.map(h => h.comp[comp]));
+}
+
+// Returns the seasons the season picker offers: now, the last few finished seasons, career.
+// AI players keep only ~3 seasons of history (saves stay small), so go back 5 at most, and only
+// to seasons that were actually played in this save (the user's squad history tells us).
+function finderSeasonOptions(G){
+  const played = new Set();
+  for (const p of Object.values(G.players)) {
+    if (p.teamId !== G.userTeamId) continue;
+    (p.history || []).forEach(h => played.add(h.season));
+  }
+  const opts = [["now", `This season (${G.season})`]];
+  for (let s = G.season - 1; s >= G.season - 5; s--) {
+    if (played.has(s)) opts.push([String(s), `${s} season`]);
+  }
+  opts.push(["career", "Career"]);
+  return opts;
+}
+
+// True when the player plays in the chosen league filter.
+function finderLeagueMatch(G, p, league){
+  if (league === "all") return true;
+  const club = G.clubs[p.teamId];
+  if (!club) return false;
+  const user = G.clubs[G.userTeamId];
+  if (league === "mine") return club.country === user.country && club.div === user.div;
+  if (league === "below") return club.country === user.country && club.div >= user.div;
+  if (league.includes("-")) return league === club.country + "-" + club.div;   // "nation-div"
+  return String(club.country) === league;   // a nation id (every tier)
+}
+
+// Returns the filtered + sorted rows: [{p, s}] where s is the stat record for the season.
+function finderRows(G, f, opts){
+  const q = f.q.trim().toLowerCase();
+  const group = FINDER_GROUPS[f.group];
+  const [ageMin, ageMax] = FINDER_AGES[f.age];
+  const statDef = FINDER_STATS.find(x => x.k === f.sort);
+  const rows = [];
+  for (const p of Object.values(G.players)) {
+    if (p.teamId == null || p.retired) continue;
+    if (opts.excludeUser && p.teamId === G.userTeamId) continue;
+    if (q && !p.name.toLowerCase().includes(q)) continue;
+    if (group && !(p.positions || [p.pos]).some(x => group.includes(x))) continue;
+    if (p.age < ageMin || p.age > ageMax) continue;
+    if (!finderLeagueMatch(G, p, f.league)) continue;
+    if (f.afford && opts.feeFor && opts.feeFor(p) > opts.budget) continue;
+    const season = f.season === "now" || f.season === "career" ? f.season : +f.season;
+    const s = finderSeasonStats(G, p, season, f.comp);
+    if (!s) continue;   // no record for that season / competition
+    if ((s.App || 0) < f.minApps) continue;
+    rows.push({ p, s });
+  }
+  // Estimated value only for the rows that survived the filters (it is the costly part).
+  rows.forEach(row => {
+    row.est = estValue(G, row.p);
+    row.fee = opts.feeFor ? opts.feeFor(row.p) : null;
+  });
+  rows.sort((a, b) => finderSortValue(b, f.sort, statDef) - finderSortValue(a, f.sort, statDef));
+  return rows;
+}
+
+// Returns the number a row sorts by (bigger first; age sorts youngest first).
+function finderSortValue(row, sort, statDef){
+  if (sort === "est") return row.est ? row.est.mid : 0;
+  if (sort === "bargain") return row.est && row.fee ? row.est.mid / Math.max(0.1, row.fee) : 0;
+  if (sort === "ovr") return row.p.ovr;
+  if (sort === "age") return -row.p.age;
+  if (sort === "value") return row.p.value || 0;
+  if (!statDef || !row.s) return -1;
+  return statDef.get(row.s);
+}
+
+// One stat cell, formatted ("—" when the player has no record for that season).
+function FinderStatCell({def, s, active}){
+  const cls = "p-2 text-center tnum " + (active ? "text-emerald-300 font-semibold" : "text-slate-300");
+  if (!s) return <td className={cls}>—</td>;
+  const v = def.get(s);
+  if (def.dec) return <td className={cls}>{v ? v.toFixed(def.dec) : "—"}</td>;
+  return <td className={cls}>{v}</td>;
+}
+
+// Small labelled <select> used by the filter row.
+function FinderSelect({label, value, onChange, options}){
+  return (
+    <label className="text-xs text-slate-400 flex flex-col gap-0.5">
+      {label}
+      <select value={value} onChange={e => onChange(e.target.value)}
+        className="bg-[#16213a] rounded px-2 py-1.5 text-sm text-slate-200">
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+
+// Returns the [value, label] list for the league filter.
+function finderLeagueOptions(){
+  const opts = [["all", "All leagues"], ["mine", "My division"], ["below", "My nation, my tier or lower"]];
+  COUNTRIES.forEach((C, ci) => {
+    opts.push([String(ci), leagueLabel(ci) + " (all tiers)"]);
+    C.divNames.forEach((d, di) => opts.push([ci + "-" + di, "   " + C.flag + " " + d]));
+  });
+  return opts;
+}
+
+const FINDER_SORTS = [
+  ["r", "Rating"], ["G", "Goals"], ["A", "Assists"], ["KP", "Key passes"], ["Tkl", "Tackles"],
+  ["Int", "Interceptions"], ["Sv", "Saves"], ["CS", "Clean sheets"], ["App", "Appearances"],
+  ["est", "Est. value"], ["ovr", "OVR"], ["value", "Value"], ["age", "Youngest"],
+];
+
+// Returns the Sort-by options: OVR and the clubs' own "Value" drop out when ratings are hidden;
+// "Bargains" (estimated value ÷ asking fee) only where there is a fee (the Buy tab).
+function finderSortOptions(hide, withFee){
+  const opts = FINDER_SORTS.filter(([k]) => !(hide && (k === "ovr" || k === "value")));
+  if (withFee) opts.unshift(["bargain", "Bargains (value ÷ fee)"]);
+  return opts;
+}
+
+// The filter controls. f = current filters, set(key, value) changes one.
+function FinderFilters({G, f, set, hide, setHide, canAfford}){
+  return (
+    <Card>
+      <div className="flex flex-wrap gap-2 items-end">
+        <input value={f.q} onChange={e => set("q", e.target.value)} placeholder="Name (optional)…"
+          className="bg-[#16213a] rounded px-3 py-1.5 text-sm flex-1 min-w-[140px]" />
+        <FinderSelect label="Position" value={f.group} onChange={v => set("group", v)}
+          options={[["all", "All"], ["GK", "Keepers"], ["DEF", "Defenders"], ["MID", "Midfielders"], ["ATT", "Attackers"]]} />
+        <FinderSelect label="Age" value={f.age} onChange={v => set("age", v)}
+          options={[["all", "Any"], ["u21", "21 & under"], ["22-25", "22–25"], ["26-29", "26–29"], ["30+", "30+"]]} />
+        <FinderSelect label="League" value={f.league} onChange={v => set("league", v)} options={finderLeagueOptions()} />
+        <FinderSelect label="Stats from" value={f.season} onChange={v => set("season", v)} options={finderSeasonOptions(G)} />
+        <FinderSelect label="Competition" value={f.comp} onChange={v => set("comp", v)}
+          options={[["all", "All competitions"], ["L", "⚽ League"], ["C", "🏆 Domestic cup"], ["CC", "🌍 " + CONT_CUP_NAME]]} />
+        <FinderSelect label="Sort by" value={f.sort} onChange={v => set("sort", v)} options={finderSortOptions(hide, canAfford)} />
+        <FinderSelect label="Min apps" value={String(f.minApps)} onChange={v => set("minApps", +v)}
+          options={[["0", "0"], ["3", "3+"], ["5", "5+"], ["10", "10+"], ["20", "20+"]]} />
+      </div>
+      <div className="flex flex-wrap gap-4 mt-2 text-xs text-slate-300">
+        {canAfford && <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={f.afford} onChange={e => set("afford", e.target.checked)} /> Only players I can afford
+        </label>}
+        <label className="flex items-center gap-1.5" title="Scout by numbers: hide OVR, potential and attribute scores of other clubs' players">
+          <input type="checkbox" checked={hide} onChange={e => setHide(e.target.checked)} /> Hide ratings (scout by stats)
+        </label>
+      </div>
+    </Card>
+  );
+}
+
+// The finder itself. Props: excludeUser (hide your own club), feeFor/budget (for the
+// "can afford" filter and Fee column), actions(p) → buttons for a row (Buy, ⇄ …).
+function PlayerFinder({G, excludeUser=false, feeFor=null, budget=0, actions=null}){
+  const [f, setF] = useState({
+    q: "", group: "all", age: "all", league: "all", season: "now", comp: "all", sort: "r", minApps: 3,
+    afford: false,
+  });
+  const [hide, setHideState] = useState(finderHideRatings());
+  const [shown, setShown] = useState(FINDER_PAGE);
+  const set = (k, v) => { setF(prev => ({ ...prev, [k]: v })); setShown(FINDER_PAGE); };
+  const setHide = on => { setFinderHideRatings(on); setHideState(on); };
+  const rows = React.useMemo(
+    () => finderRows(G, f, { excludeUser, feeFor, budget }),
+    [G, f, excludeUser, feeFor, budget]);
   return (
     <div className="space-y-3">
-      <Card>
-        <div className="flex flex-wrap gap-2 items-center">
-          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search players…" className="bg-[#16213a] rounded px-3 py-1.5 text-sm flex-1 min-w-[160px]" />
-          <select value={posF} onChange={e=>setPosF(e.target.value)} className="bg-[#16213a] rounded px-2 py-1.5 text-sm">
-            <option value="ALL">All positions</option>
-            {ALL_POS.map(p=><option key={p} value={p}>{p}</option>)}
-          </select>
-          {[["ovr","OVR"],["pot","POT"],["age","Age"],["val","Value"]].map(([k,l])=>(
-            <button key={k} onClick={()=>setSort(k)} className={"px-2 py-1 rounded text-xs "+(sort===k?"bg-emerald-500 text-slate-900":"bg-[#16213a] text-slate-300")}>{l}</button>
-          ))}
-        </div>
-      </Card>
+      <FinderFilters G={G} f={f} set={set} hide={hide} setHide={setHide} canAfford={!!feeFor} />
+      <div className="text-xs text-slate-500 px-1">{rows.length} players match · tap a name for season-by-season stats and transfer history</div>
       <Card className="p-0 overflow-x-auto">
         <table className="w-full text-sm">
-          <thead><tr className="text-slate-500 text-xs border-b border-[#1d2940]">
-            <th className="text-left p-2">Player</th><th className="p-2">Club</th><th className="p-2">Pos</th><th className="p-2">OVR</th><th className="p-2">Pot</th><th className="p-2">Age</th><th className="p-2">Value</th>
-          </tr></thead>
+          <FinderHead hide={hide} sort={f.sort} withFee={!!feeFor} withActions={!!actions} />
           <tbody>
-            {list.map(p=>(
-              <tr key={p.id} className="border-b border-[#15203a]">
-                <td className="p-2 text-left"><PName p={p} className="font-medium" /></td>
-                <td className="p-2 text-center text-slate-400">{G.clubs[p.teamId]?G.clubs[p.teamId].abbr:"—"}</td>
-                <td className="p-2 text-center"><PosTag p={p} /></td>
-                <td className="p-2 text-center"><OvrPill v={p.ovr} /></td>
-                <td className="p-2 text-center"><PotPill v={p.pot} /></td>
-                <td className="p-2 text-center tnum">{p.age}</td>
-                <td className="p-2 text-center tnum">{money(p.value)}</td>
-              </tr>
+            {rows.slice(0, shown).map(({p, s, est}) => (
+              <FinderRow key={p.id} G={G} p={p} s={s} est={est} sort={f.sort} hide={hide} feeFor={feeFor} actions={actions} />
             ))}
           </tbody>
         </table>
       </Card>
+      {rows.length > shown && <button onClick={() => setShown(shown + FINDER_PAGE)}
+        className="w-full px-3 py-2 rounded bg-[#16213a] text-slate-300 text-sm">Show more ({rows.length - shown} left)</button>}
     </div>
   );
+}
+
+// Table header row for the finder.
+function FinderHead({hide, sort, withFee, withActions}){
+  const th = "p-2";
+  return (
+    <thead><tr className="text-slate-500 text-xs border-b border-[#1d2940]">
+      <th className="text-left p-2">Player</th>
+      <th className={th}>Club</th>
+      <th className={th}>Pos</th>
+      <th className={th}>Age</th>
+      {!hide && <th className={th}>OVR</th>}
+      {FINDER_STATS.map(d => <th key={d.k} className={th + (sort === d.k ? " text-emerald-300" : "")} title={d.title}>{d.label}</th>)}
+      <th className={th + (sort === "est" || sort === "bargain" ? " text-emerald-300" : "")}
+        title="Estimated value: scouted attributes blended with match ratings (more games = more weight)">Est. value</th>
+      {withFee && <th className={th}>Fee</th>}
+      {withActions && <th className={th}></th>}
+    </tr></thead>
+  );
+}
+
+// Colour for the Fee cell: green when the fee is under the estimate's low end, red over its high.
+function finderFeeTone(est, fee){
+  if (!est) return "";
+  if (fee < est.lo) return "text-emerald-300";
+  if (fee > est.hi) return "text-red-300";
+  return "";
+}
+
+// One player row in the finder.
+function FinderRow({G, p, s, est, sort, hide, feeFor, actions}){
+  const club = G.clubs[p.teamId];
+  return (
+    <tr className="border-b border-[#15203a]">
+      <td className="p-2 text-left"><PName p={p} className="font-medium" /></td>
+      <td className="p-2 text-center text-slate-400">{club ? club.abbr : "—"}</td>
+      <td className="p-2 text-center"><PosTag p={p} /></td>
+      <td className="p-2 text-center tnum">{p.age}</td>
+      {!hide && <td className="p-2 text-center"><ScoutOvrPill p={p} /></td>}
+      {FINDER_STATS.map(d => <FinderStatCell key={d.k} def={d} s={s} active={sort === d.k} />)}
+      <td className="p-2 text-center tnum text-xs whitespace-nowrap text-slate-300">{est ? estRangeText(est) : "—"}</td>
+      {feeFor && <td className={"p-2 text-center tnum " + finderFeeTone(est, feeFor(p))}>{money(feeFor(p))}</td>}
+      {actions && <td className="p-2 text-center whitespace-nowrap">{actions(p)}</td>}
+    </tr>
+  );
+}
+
+/* ----------------------------- players browser ------------------------- */
+function PlayersBrowser({G}){
+  return <PlayerFinder G={G} />;
 }
 
 /* ----------------------------- clubs browser --------------------------- */
@@ -10757,7 +11156,18 @@ function Leaders({G}){
   const u = G.clubs[G.userTeamId];
   const [country, setCountry] = useState(u.country||0);
   const [div, setDiv] = useState(u.div);
-  const pool = Object.values(G.players).filter(p=>p.teamId!=null && G.clubs[p.teamId] && G.clubs[p.teamId].div===div && G.clubs[p.teamId].country===country);
+  // Scope (Dec 2026): one division, every tier of the chosen nation, or the whole world.
+  const [scope, setScope] = useState("div");
+  // Competition filter: "all" or one of the live per-competition records (L / C / CC).
+  const [comp, setComp] = useState("all");
+  const st = p => comp === "all" ? p.stats : ((p.compStats || {})[comp] || emptyStats());
+  const inScope = club => {
+    if (!club || club.out) return false;
+    if (scope === "world") return true;
+    if (club.country !== country) return false;
+    return scope === "nation" || club.div === div;
+  };
+  const pool = Object.values(G.players).filter(p=>p.teamId!=null && inScope(G.clubs[p.teamId]));
   const board = (title, arr, val) => (
     <Card>
       <div className="font-semibold mb-2">{title}</div>
@@ -10774,30 +11184,38 @@ function Leaders({G}){
       </table>
     </Card>
   );
-  const minApp = p => p.stats.App>=4;
+  const minApp = p => st(p).App>=4;
   return (
     <div className="space-y-3">
       <div className="flex gap-2 flex-wrap">
+        {[["div","One division"],["nation","Whole country"],["world","🌍 All leagues"]].map(([k,l])=>
+          <button key={k} onClick={()=>setScope(k)} className={"px-3 py-1.5 rounded text-sm "+(scope===k?"bg-amber-400 text-slate-900 font-semibold":"bg-[#16213a] text-slate-300")}>{l}</button>)}
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        {[["all","All competitions"],["L","⚽ League"],["C","🏆 Cup"],["CC","🌍 "+CONT_CUP_NAME]].map(([k,l])=>
+          <button key={k} onClick={()=>setComp(k)} className={"px-3 py-1.5 rounded text-xs "+(comp===k?"bg-sky-400 text-slate-900 font-semibold":"bg-[#16213a] text-slate-300")}>{l}</button>)}
+      </div>
+      {scope!=="world" && <div className="flex gap-2 flex-wrap">
         {COUNTRIES.map((C,ci)=><button key={ci} onClick={()=>setCountry(ci)} className={"px-3 py-1.5 rounded text-sm "+(country===ci?"bg-indigo-500 text-white font-semibold":"bg-[#16213a] text-slate-300")}>{leagueLabel(ci)}</button>)}
-      </div>
-      <div className="flex gap-2">
+      </div>}
+      {scope==="div" && <div className="flex gap-2 flex-wrap">
         {COUNTRIES[country].divNames.map((d,i)=><button key={i} onClick={()=>setDiv(i)} className={"px-3 py-1.5 rounded text-sm "+(div===i?"bg-emerald-500 text-slate-900 font-semibold":"bg-[#16213a] text-slate-300")}>{d}</button>)}
-      </div>
+      </div>}
       <div className="grid sm:grid-cols-2 gap-3">
-        {board("⚽ Top Scorers", pool.slice().sort((a,b)=>b.stats.G-a.stats.G), p=>p.stats.G)}
-        {board("🅰️ Assists", pool.slice().sort((a,b)=>b.stats.A-a.stats.A), p=>p.stats.A)}
-        {board("🎯 Key Passes", pool.slice().sort((a,b)=>(b.stats.KP||0)-(a.stats.KP||0)), p=>p.stats.KP||0)}
-        {board("📈 Expected Goals (xG)", pool.slice().sort((a,b)=>(b.stats.xG||0)-(a.stats.xG||0)), p=>(p.stats.xG||0).toFixed(1))}
-        {board("🧤 Clean Sheets", pool.filter(p=>p.pos==="GK").sort((a,b)=>b.stats.CS-a.stats.CS), p=>p.stats.CS)}
-        {board("🥅 GK Saves", pool.filter(p=>p.pos==="GK").sort((a,b)=>(b.stats.Sv||0)-(a.stats.Sv||0)), p=>p.stats.Sv||0)}
-        {board("🛡️ Tackles", pool.slice().sort((a,b)=>(b.stats.Tkl||0)-(a.stats.Tkl||0)), p=>p.stats.Tkl||0)}
-        {board("🧠 Interceptions", pool.slice().sort((a,b)=>(b.stats.Int||0)-(a.stats.Int||0)), p=>p.stats.Int||0)}
-        {board("🚧 Clearances", pool.slice().sort((a,b)=>(b.stats.Clr||0)-(a.stats.Clr||0)), p=>p.stats.Clr||0)}
-        {board("💪 Duel % (min 30)", pool.filter(p=>(p.stats.DuT||0)>=30).sort((a,b)=>duelPct(b.stats)-duelPct(a.stats)), p=>duelPct(p.stats)+"%")}
-        {board("🎯 Progressive Passes", pool.slice().sort((a,b)=>(b.stats.PrgP||0)-(a.stats.PrgP||0)), p=>p.stats.PrgP||0)}
-        {board("🏰 Ball-Winner (Def. Value)", pool.filter(minApp).sort((a,b)=>defContribution(b.stats)-defContribution(a.stats)), p=>defContribution(p.stats))}
-        {board("⭐ Avg Rating", pool.filter(minApp).sort((a,b)=>avgRating(b.stats)-avgRating(a.stats)), p=>avgRating(p.stats).toFixed(2))}
-        {board("💎 Rating Value", pool.filter(minApp).sort((a,b)=>ratingValue(b.stats)-ratingValue(a.stats)), p=>ratingValue(p.stats))}
+        {board("⚽ Top Scorers", pool.slice().sort((a,b)=>st(b).G-st(a).G), p=>st(p).G)}
+        {board("🅰️ Assists", pool.slice().sort((a,b)=>st(b).A-st(a).A), p=>st(p).A)}
+        {board("🎯 Key Passes", pool.slice().sort((a,b)=>(st(b).KP||0)-(st(a).KP||0)), p=>st(p).KP||0)}
+        {board("📈 Expected Goals (xG)", pool.slice().sort((a,b)=>(st(b).xG||0)-(st(a).xG||0)), p=>(st(p).xG||0).toFixed(1))}
+        {board("🧤 Clean Sheets", pool.filter(p=>p.pos==="GK").sort((a,b)=>st(b).CS-st(a).CS), p=>st(p).CS)}
+        {board("🥅 GK Saves", pool.filter(p=>p.pos==="GK").sort((a,b)=>(st(b).Sv||0)-(st(a).Sv||0)), p=>st(p).Sv||0)}
+        {board("🛡️ Tackles", pool.slice().sort((a,b)=>(st(b).Tkl||0)-(st(a).Tkl||0)), p=>st(p).Tkl||0)}
+        {board("🧠 Interceptions", pool.slice().sort((a,b)=>(st(b).Int||0)-(st(a).Int||0)), p=>st(p).Int||0)}
+        {board("🚧 Clearances", pool.slice().sort((a,b)=>(st(b).Clr||0)-(st(a).Clr||0)), p=>st(p).Clr||0)}
+        {board("💪 Duel % (min 30)", pool.filter(p=>(st(p).DuT||0)>=30).sort((a,b)=>duelPct(st(b))-duelPct(st(a))), p=>duelPct(st(p))+"%")}
+        {board("🎯 Progressive Passes", pool.slice().sort((a,b)=>(st(b).PrgP||0)-(st(a).PrgP||0)), p=>st(p).PrgP||0)}
+        {board("🏰 Ball-Winner (Def. Value)", pool.filter(minApp).sort((a,b)=>defContribution(st(b))-defContribution(st(a))), p=>defContribution(st(p)))}
+        {board("⭐ Avg Rating", pool.filter(minApp).sort((a,b)=>avgRating(st(b))-avgRating(st(a))), p=>avgRating(st(p)).toFixed(2))}
+        {board("💎 Rating Value", pool.filter(minApp).sort((a,b)=>ratingValue(st(b))-ratingValue(st(a))), p=>ratingValue(st(p)))}
       </div>
     </div>
   );
@@ -11106,17 +11524,6 @@ function Transfers({G, commit, tShow}){
   const user = G.clubs[G.userTeamId];
   const windowOpen = transferWindowOpen(G);
   const [tab, setTab] = useState("buy");
-  const [q, setQ] = useState("");
-  // BUY: other clubs' players, affordable-ish.
-  // This screen walks the full player table five separate times (market, squad,
-  // and the three loan pools below). Left unmemoized that all re-ran on every
-  // keystroke in the search box and on every unrelated state flip on this tab.
-  const market = React.useMemo(()=>{
-    let m = Object.values(G.players).filter(p=>p.teamId!=null && p.teamId!==user.id);
-    if(q) m = m.filter(p=>p.name.toLowerCase().includes(q.toLowerCase()));
-    m.sort((a,b)=>b.ovr-a.ovr);
-    return m.slice(0,80);
-  }, [G, user.id, q]);
   // Senior squad only — academy players never count toward roster slots or
   // appear as loan-out candidates (they have to be promoted first, see loanOut).
   const squad = React.useMemo(
@@ -11127,7 +11534,10 @@ function Transfers({G, commit, tShow}){
   // What a selling club wants from YOU. Difficulty's `rivalBid` is the market pushing
   // back: on a harder setting rival interest drives the asking price up, so the same
   // player costs more (and on Casual, clubs are readier to deal).
-  const feeFor = p => round(p.value * 1.15 * (1 + (diff(G).rivalBid-1)*0.35) * (sellOnDeal?0.75:1) *10)/10;
+  // useCallback so the Player Finder's memo only re-filters when the fee rule really changes.
+  const feeFor = React.useCallback(
+    p => round(p.value * 1.15 * (1 + (diff(G).rivalBid-1)*0.35) * (sellOnDeal?0.75:1) *10)/10,
+    [G, sellOnDeal]);
   // FM layer: buying opens transfer talks (fee with the club, then personal terms)
   const [talks, setTalks] = useState(null);
   const doBuy = p => setTalks(p);
@@ -11167,6 +11577,21 @@ function Transfers({G, commit, tShow}){
   const loanInPool = React.useMemo(
     ()=>Object.values(G.players).filter(p=>p.teamId!=null && p.teamId!==user.id && !isLoaned(p) && p.ovr>=55 && !(G.clubs[p.teamId].xi||[]).includes(p.id)).sort((a,b)=>b.ovr-a.ovr).slice(0,60),
     [G, user.id]);
+  // Buttons on each Buy row: release clause (if any), Buy, and ⇄ swap.
+  const buyActions = p => {
+    const cantBuy = !windowOpen || user.budget < feeFor(p);
+    const cantRelease = !windowOpen || user.budget < p.release;
+    return <>
+      {p.release!=null && <button onClick={()=>doRelease(p)} disabled={cantRelease}
+        className={"mr-1 px-1.5 py-1 rounded text-xs "+(cantRelease?"text-slate-500":"bg-amber-500/20 text-amber-300 hover:bg-amber-500/30")}
+        title="Trigger release clause">{money(p.release)}</button>}
+      <button onClick={()=>doBuy(p)} disabled={cantBuy}
+        className={"px-2 py-1 rounded text-xs font-semibold "+(cantBuy?"bg-[#16213a] text-slate-500":"bg-emerald-500 text-slate-900")}>Buy</button>
+      <button onClick={()=>setSwapTarget(p)} disabled={!windowOpen}
+        className={"ml-1 px-2 py-1 rounded text-xs font-semibold "+(windowOpen?"bg-indigo-500/80 text-white":"bg-[#16213a] text-slate-500")}
+        title="Propose a player-swap deal">⇄</button>
+    </>;
+  };
   const myLoans = React.useMemo(
     ()=>Object.values(G.players).filter(p=>isLoaned(p) && (p.loanOwner===user.id || p.teamId===user.id)),
     [G, user.id]);
@@ -11189,32 +11614,8 @@ function Transfers({G, commit, tShow}){
 
       {tab==="buy" && (
         <>
-          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search players…" className="w-full bg-[#16213a] rounded px-3 py-2 text-sm" />
           <label className="flex items-center gap-2 text-xs text-slate-300 px-1"><input type="checkbox" checked={sellOnDeal} onChange={e=>setSellOnDeal(e.target.checked)} /> Offer a 20% sell-on clause to cut fees 25% (the seller takes 20% of your next sale)</label>
-          <Card className="p-0 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-slate-500 text-xs border-b border-[#1d2940]"><th className="text-left p-2">Player</th><th className="p-2">Club</th><th className="p-2">Pos</th><th className="p-2">OVR</th><th className="p-2">Age</th><th className="p-2">Fee</th><th className="p-2">Release</th><th className="p-2"></th></tr></thead>
-              <tbody>
-                {market.map(p=>(
-                  <tr key={p.id} className="border-b border-[#15203a]">
-                    <td className="p-2 text-left"><PName p={p} className="font-medium" /></td>
-                    <td className="p-2 text-center text-slate-400">{G.clubs[p.teamId].abbr}</td>
-                    <td className="p-2 text-center"><PosTag p={p} /></td>
-                    <td className="p-2 text-center"><ScoutOvrPill p={p} /></td>
-                    <td className="p-2 text-center tnum">{p.age}</td>
-                    <td className="p-2 text-center tnum">{money(feeFor(p))}</td>
-                    <td className="p-2 text-center tnum text-xs">{p.release!=null
-                      ? <button onClick={()=>doRelease(p)} disabled={!windowOpen||user.budget<p.release} className={"px-1.5 py-0.5 rounded "+((!windowOpen||user.budget<p.release)?"text-slate-500":"bg-amber-500/20 text-amber-300 hover:bg-amber-500/30")} title="Trigger release clause">{money(p.release)}</button>
-                      : <span className="text-slate-600">—</span>}</td>
-                    <td className="p-2 text-center whitespace-nowrap">
-                      <button onClick={()=>doBuy(p)} disabled={!windowOpen||user.budget<feeFor(p)} className={"px-2 py-1 rounded text-xs font-semibold "+((!windowOpen||user.budget<feeFor(p))?"bg-[#16213a] text-slate-500":"bg-emerald-500 text-slate-900")}>Buy</button>
-                      <button onClick={()=>setSwapTarget(p)} disabled={!windowOpen} className={"ml-1 px-2 py-1 rounded text-xs font-semibold "+(windowOpen?"bg-indigo-500/80 text-white":"bg-[#16213a] text-slate-500")} title="Propose a player-swap deal">⇄</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
+          <PlayerFinder G={G} excludeUser feeFor={feeFor} budget={user.budget} actions={p=>buyActions(p)} />
         </>
       )}
       {tab==="sell" && (
@@ -14052,6 +14453,17 @@ function CompareCard({p, G}){
     </div>
   );
 }
+// One line on another club's player card: the estimated range and what each side says.
+function EstValueLine({G, p}){
+  const e = estValue(G, p);
+  return (
+    <div className="text-xs mt-0.5 text-emerald-200/90"
+      title="Scouting = value of his scouted rating. On form = value of the rating his match ratings suggest. More games → form counts more.">
+      📊 Est. value {estRangeText(e)}
+      <span className="text-slate-500"> · scouting ~{money(e.scout)}{e.perf!=null ? ` · on form ~${money(e.perf)}` : " · too few games to judge form"}</span>
+    </div>
+  );
+}
 function PlayerModal({p, G, onClose, commit, tShow}){
   const cmpRef = React.useRef(null);
   const club = p.teamId!=null && G.clubs[p.teamId] ? G.clubs[p.teamId] : null;
@@ -14073,24 +14485,29 @@ function PlayerModal({p, G, onClose, commit, tShow}){
   const sel = leagues.find(l=>l.key===lg);
   const careerLabel = lg==="all" ? "Career (all leagues)" : `Career — ${sel?sel.flag+" "+sel.label:""}`;
   const nat = COUNTRIES[p.nat]||null;
+  // Player Finder's "Hide ratings" option: other clubs' players show stats, not scores,
+  // until you tap "Show ratings" on this card.
+  const [peek, setPeek] = useState(false);
+  const hideR = !peek && !p.retired && p.teamId!==G.userTeamId && finderHideRatings();
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-4" onClick={onClose}>
       <div className="bg-[#101a30] border border-[#1d2940] rounded-xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}>
         <div className="p-4 border-b border-[#1d2940] flex items-start gap-3 sticky top-0 bg-[#101a30]">
-          <ScoutOvrPill p={p} />
+          {!hideR && <ScoutOvrPill p={p} />}
           <div className="flex-1">
             <div className="font-bold text-lg">{nat&&<span className="mr-1" title={nat.name}>{nat.flag}</span>}{p.name}{scoutConf(p)<0.85&&<span className="text-[10px] text-slate-500 font-normal ml-2">scouted ~{Math.round(scoutConf(p)*100)}%</span>}{p.seasonDev?<span className={"text-[11px] font-semibold ml-2 "+(p.seasonDev>0?"text-emerald-400":"text-red-400")} title="OVR change this season">{p.seasonDev>0?"↗ +":"↘ "}{p.seasonDev}</span>:null}</div>
             <div className="text-sm text-slate-400">{posLabel(p)}{p.age?` · ${p.age}y`:""}{p.foot?` · ${p.foot==="B"?"Both":p.foot==="L"?"Left":"Right"} footed`:""}{club?` · ${club.name}`:p.retired?" · Retired":" · Free agent"}</div>
             {p.retired
               ? <div className="text-xs text-slate-500 mt-0.5">Retired{p.retiredSeason!=null?` in ${p.retiredSeason}`:""}{p.retiredAge!=null?` at ${p.retiredAge}`:""}{p.debutSeason!=null&&p.retiredSeason!=null?` · ${p.retiredSeason-p.debutSeason} season career`:""}</div>
-              : <div className="text-xs text-slate-500 mt-0.5">Potential {scoutConf(p)>=0.85?p.pot:scoutedPot(p)+"~"} · Value {money(p.value)} · Wage {money(p.salary)}/yr{p.years>0?` · ${p.years}y left`:""}{p.fitness!=null&&p.fitness<100?` · ${p.fitness}% fit`:""}</div>}
-            <div className="text-xs text-slate-500 mt-0.5">{p.peakOvr?`Peak OVR ${p.peakOvr}`:""}{p.debutSeason!=null?` · Debut ${p.debutSeason}`:""}{p.hof?" · 🏅 Hall of Fame":""}{(p.awards||0)>0?` · ${p.awards}× POTS`:""}{(p.tots||0)>0?` · ${p.tots}× Team of the Season`:""}{(p.golden||0)>0?` · ${p.golden}× Golden Boot`:""}{(p.ballonDor||0)>0?` · 🏆 ${p.ballonDor}× Ballon d'Or`:""}{(p.caps||0)>0?` · ${p.caps} caps`:""}{(p.intlG||0)>0?` · ${p.intlG} intl goals`:""}</div>
+              : <div className="text-xs text-slate-500 mt-0.5">{!hideR&&<>Potential {scoutConf(p)>=0.85?p.pot:scoutedPot(p)+"~"} · Value {money(p.value)} · </>}Wage {money(p.salary)}/yr{p.years>0?` · ${p.years}y left`:""}{p.fitness!=null&&p.fitness<100?` · ${p.fitness}% fit`:""}</div>}
+            <div className="text-xs text-slate-500 mt-0.5">{p.peakOvr&&!hideR?`Peak OVR ${p.peakOvr}`:""}{p.debutSeason!=null?` · Debut ${p.debutSeason}`:""}{p.hof?" · 🏅 Hall of Fame":""}{(p.awards||0)>0?` · ${p.awards}× POTS`:""}{(p.tots||0)>0?` · ${p.tots}× Team of the Season`:""}{(p.golden||0)>0?` · ${p.golden}× Golden Boot`:""}{(p.ballonDor||0)>0?` · 🏆 ${p.ballonDor}× Ballon d'Or`:""}{(p.caps||0)>0?` · ${p.caps} caps`:""}{(p.intlG||0)>0?` · ${p.intlG} intl goals`:""}</div>
             {(formTag(p.form)||moraleTag(p.morale))&&<div className="text-xs mt-0.5">{formTag(p.form)&&<span className={formTag(p.form).c}>{formTag(p.form).t}</span>}{formTag(p.form)&&moraleTag(p.morale)&&<span className="text-slate-600"> · </span>}{moraleTag(p.morale)&&<span className={moraleTag(p.morale).c}>{moraleTag(p.morale).t}</span>}</div>}
             {(p.release!=null||p.sellOn)&&<div className="text-xs mt-0.5 text-slate-500">{p.release!=null?`Release ${money(p.release)}`:""}{p.release!=null&&p.sellOn?" · ":""}{p.sellOn?`${p.sellOn.pct}% sell-on → ${(G.clubs[p.sellOn.toClubId]||{}).abbr||"?"}`:""}</div>}
             {(()=>{ const hs=playerHonours(G,p); if(!hs.length) return null;
               const ICON={league:"🏆",cup:"🥇",continental:"🌍"}, NAME={league:"League title",cup:"Cup",continental:CONT_CUP_NAME};
               return <div className="mt-1 flex flex-wrap gap-1.5">{["league","cup","continental"].map(t=>{ const xs=hs.filter(h=>h.type===t); if(!xs.length) return null;
                 return <span key={t} title={xs.map(h=>`${h.season} ${h.label} (${h.abbr})`).join("\n")} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-amber-500/15 border border-amber-500/40 text-amber-200"><span className="w-2 h-2 rounded-full border-2 border-amber-300 inline-block" />{xs.length}× {NAME[t]}{xs.length>1&&t!=="continental"?"s":""} <span className="text-amber-200/60">{xs.map(h=>String(h.season).slice(-2)).join(" ")}</span></span>; })}</div>; })()}
+            {!p.retired && p.teamId!==G.userTeamId && <EstValueLine G={G} p={p} />}
             {p.wantsOut&&<div className="text-xs mt-0.5 text-orange-400">✈️ Has requested a transfer</div>}
             {p.listed&&!p.wantsOut&&<div className="text-xs mt-0.5 text-indigo-300">🏷️ Transfer-listed</div>}
             {p.traits&&p.traits.length>0&&<div className="mt-1 flex flex-wrap gap-1">{p.traits.map(t=>TRAITS[t]&&<span key={t} className={"text-[11px] px-1.5 py-0.5 rounded "+(TRAITS[t].bad?"bg-red-900/40 text-red-300":"bg-[#16213a] text-slate-300")} title={TRAITS[t].bad?"Negative trait":"Special trait"}>{TRAITS[t].emoji} {TRAITS[t].name}</span>)}</div>}
@@ -14106,15 +14523,18 @@ function PlayerModal({p, G, onClose, commit, tShow}){
         </div>
         <div className="p-4 space-y-4">
           <ScoutButtons p={p} G={G} commit={commit} tShow={tShow} />
-          <FmPlayerPanel p={p} G={G} commit={commit} tShow={tShow} />
-          <div className="grid grid-cols-3 gap-2">
+          {/* attribute panel only (plus your-own-player controls, never hidden) */}
+          {!hideR && <FmPlayerPanel p={p} G={G} commit={commit} tShow={tShow} />}
+          {hideR
+            ? <button onClick={()=>setPeek(true)} className="w-full px-3 py-2 rounded bg-[#16213a] text-slate-400 text-xs">🙈 Ratings hidden (scouting by stats) — tap to show this player's</button>
+            : <div className="grid grid-cols-3 gap-2">
             {attrs.map(([k,v])=>(
               <div key={k} className="bg-[#16213a] rounded p-2 text-center">
                 <div className="text-xs text-slate-400">{k}</div>
                 <div className="text-xl font-bold tnum">{v}</div>
               </div>
             ))}
-          </div>
+          </div>}
           {!p.retired && <div>
             <div className="text-sm font-semibold mb-1">This season</div>
             {/* per-competition filter for this season's stats */}

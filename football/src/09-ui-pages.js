@@ -31,7 +31,11 @@ function ChampRing({ G, r }){
   </div>);
 }
 function PlayerPage({ pid, onClose }){
-  const ui = useUI(), G = ui.G, p = G.players[pid]; if (!p) return null;
+  const ui = useUI(), G = ui.G, p = G.players[pid];
+  // Player Finder's "Hide ratings" (11g-ui-finder.js): other teams' players show stats, not scores.
+  const [peek, setPeek] = useState(false);
+  if (!p) return null;
+  const hideR = !peek && p.tid !== G.uid && !p.ret && finderHideRatings();
   const t = T(G, p.tid), ct = p.col != null ? T(G, p.col) : (t && !t.pro ? t : null), grp = GROUP(p.pos), sv = seen(G, p), inCol = t && !t.pro, pro = p.exp != null;
   const tc = t || ct || { c1: "#334155", c2: "#e2e8f0", abbr: "FA" }, chips = awardChips(p), big = chips.filter(c => c.w >= 30), small = chips.filter(c => c.w < 30);
   const colTot = careerTotals(p, "C"), proTot = careerTotals(p, "P"), liveLvl = t ? (t.pro ? "P" : "C") : null;
@@ -67,7 +71,9 @@ function PlayerPage({ pid, onClose }){
             </div>
             {rings.length > 0 && <div className="flex flex-wrap gap-2 mt-2.5">{rings.map((r, i) => <ChampRing key={i} G={G} r={r} />)}</div>}
           </div>
-          <div className="flex gap-2 shrink-0 mr-8"><Ring v={sv.ovr} label={sv.exact ? "OVR" : "OVR?"} /><Ring v={sv.pot} label={sv.exact ? "POT" : "POT?"} color="#a78bfa" /></div>
+          {hideR
+            ? <div className="shrink-0 mr-8"><Btn onClick={() => setPeek(true)}>🙈 Show ratings</Btn></div>
+            : <div className="flex gap-2 shrink-0 mr-8"><Ring v={sv.ovr} label={sv.exact ? "OVR" : "OVR?"} /><Ring v={sv.pot} label={sv.exact ? "POT" : "POT?"} color="#a78bfa" /></div>}
         </div>
         {big.length > 0 && <div className="flex flex-wrap gap-1.5 mt-4 relative">{big.map((c, i) => <span key={i} title={c.ys.join(", ")} className={cx("px-2 py-1 rounded-md text-[11px] font-bold pop", c.w >= 80 ? "bg-amber-400 text-slate-950" : c.w >= 60 ? "bg-amber-400/20 text-amber-200 border border-amber-400/40" : "bg-white/10 text-slate-100 border border-white/10")} style={{ animationDelay: i * 40 + "ms" }}>{c.n > 1 ? c.n + "× " : ""}{c.a}{c.n === 1 ? " " + c.ys[0] : ""}</span>)}</div>}
       </div>
@@ -80,8 +86,8 @@ function PlayerPage({ pid, onClose }){
               <div className="flex gap-5">{headline(o).map(([l, v]) => <div key={l}><div className="disp text-2xl tnum">{v || 0}</div><div className="text-[10px] text-slate-400">{l}</div></div>)}</div></div>); })}
         </div>
 
-        {/* ratings */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* ratings (hidden with the Player Finder's "Hide ratings") */}
+        {!hideR && <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <Card title="Scouting report" className="md:col-span-2" right={sv.exact ? null : "Unscouted — estimates only"}>
             {sv.exact ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 items-center">
               <div className="space-y-2">{RLAB[grp].map((l, i) => <div key={l}><div className="flex justify-between text-xs mb-0.5"><span className="text-slate-300">{l}</span><span className="font-bold tnum" style={{ color: ovrColor(p.r[i]) }}>{p.r[i]}</span></div><HBar v={p.r[i] - 25} max={74} color={ovrColor(p.r[i])} h={6} /></div>)}</div>
@@ -93,7 +99,7 @@ function PlayerPage({ pid, onClose }){
             <CareerArc p={p} color={brightOf(tc)} />
             <div className="grid grid-cols-2 gap-2 mt-2 text-xs"><div className="bg-white/5 rounded-lg p-2"><div className="text-slate-400 text-[10px]">Character</div><div className="font-bold">{p.chr >= 80 ? "Leader" : p.chr >= 60 ? "Solid" : p.chr >= 40 ? "Average" : "Question marks"}</div></div><div className="bg-white/5 rounded-lg p-2"><div className="text-slate-400 text-[10px]">{pro ? "Experience" : "Enrolled"}</div><div className="font-bold">{pro ? (isRookie(G, p) ? "Rookie" : (p.exp || 1) + " yr") : p.enr || "—"}</div></div></div>
           </Card>
-        </div>
+        </div>}
 
         {/* high school */}
         {(() => { const h = hsProfile(G, p, false), kk = HS_KEY[p.pos]; return <Card title={`High school · ${p.hs}`} right={`${p.home} · Class ${h.cls}`}>
@@ -130,7 +136,7 @@ function PlayerPage({ pid, onClose }){
             </div>
           </Card>}
         </div>
-        {sv.exact && <CompareCard p={p} />}
+        {sv.exact && !hideR && <CompareCard p={p} />}
         {small.length > 0 && <div className="flex flex-wrap gap-1.5">{small.map((c, i) => <span key={i} className="px-2 py-0.5 rounded bg-white/5 text-[10px] text-slate-300">{c.n > 1 ? c.n + "× " : ""}{c.a}</span>)}</div>}
       </div>
     </Modal>

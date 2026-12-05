@@ -54,6 +54,32 @@ already have staff), scouting network, squad status (hockey has demands/promises
 club vision, training and roles. In every game the FM effects touch only the user's club and draw
 no RNG, so AI calibration and seeded harness runs are unchanged.
 
+## Player Finder (Dec 2026)
+
+Kyle: player lists only showed the top players unless you knew a name — useless for a bad team.
+Same feature, same wording in all four games ("Stats from", "Hide ratings", "Min apps/games"):
+
+| Game | Where | Notes |
+| --- | --- | --- |
+| soccer | `PlayerFinder` — Market → Players, and Transfers → Buy (with fee + Buy/⇄ buttons) | position group, age, league (all / my division / my tier or lower / nation / any division), competition (League / Cup / Continental), season, sort by rating·G·A·KP·Tkl·Int·Sv·CS. Leaders tab got "One division / Whole country / 🌍 All leagues" + competition buttons. History rows now keep a compact per-competition split (`comp`, `compactCompStats`) so past seasons can be filtered by competition from Dec 2026 on. |
+| baseball | `PlayersBrowser` (Market → Players) | season/career via `finderStats`, WAR column + sort (`finderWar`), league/division, min games. Leaders: league/division picker. New `PlayerMoves` card (salary per season — `sal`/`yrs` stamped on history rows — plus `G.tradeLog` trades). |
+| hockey | `StatsTab` (League → Stats) + `FinderBar` | season/career via `finderLine` (career rows), conference/division/club/free agents, position, age, min GP, OVR column. `p.moves` (`logPlayerMove` in `doTrade`, three-way trades, `signPlayer`; compact tuples, last 6, dropped at retirement) + `cap` on a career row only when it changed → `PlayerMoves` card. Save size is tight here: the hockey harness caps a 12-season save at 3.6 MB, and a text-string version broke it. |
+| football | `src/11g-ui-finder.js` — College and Pro → "Find players" | conference / pro division / free agents, position group, age, season/career from `p.hist`, sort by Impact (`lineValue`) or any stat. Already had `p.tx` transactions on the player page. |
+
+**Estimated value (soccer only so far, Dec 2026 — Kyle was playing soccer; port when asked):**
+`estValue(G, p)` → `{lo, mid, hi, scout, perf}`: `playerValue` run on the SCOUTED rating, blended
+with a "plays like" rating from match ratings (`perfFits`: per-division mean OVR/rating + one
+pooled slope, ~6.6 OVR per rating point). Form weighs up to half at 40+ apps. Constants
+`EST_SCOUT_K` etc. were tuned on a 14k-player save: the true value falls inside ~80% of ranges,
+and a typical range spans ~2.9×. Shown as an "Est. value" column + sort, "Bargains (value ÷ fee)" in the
+Buy tab (fee green under the range, red over it), and a 📊 line on other clubs' player cards.
+With "Hide ratings" on, the card's true "Value" is hidden too, so the estimate is all you see.
+
+"Hide ratings" is a device preference in localStorage, never in a save: `pgsoccer_finder_hide`,
+`pgbaseball_finder_hide`, `pgmh:finder_hide`, `pgfootball_finder_hide`. It hides OVR/POT and the
+attribute panels of OTHER clubs' players (your own always show); each player card has a "show
+ratings" tap. Nothing here draws RNG or changes the sim.
+
 ## Build
 
 ```bash

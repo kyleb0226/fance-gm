@@ -129,8 +129,9 @@ function CollegeTab(){
   const pool = useMemo(() => colPlayers(G), [G.week, G.year, G.phase]), prevPoll = G.pollHist[G.pollHist.length - 2];
   const order = G.col.slice().sort((a, b) => a.rkAll - b.rkAll), cfp = G.cfp;
   return (<div>
-    <SubTabs tabs={["Top 25", "Conferences", "Scores", "Leaders", "Heisman", "Awards", "Playoff & bowls", "Rivalries"]} value={tab} onChange={setTab} />
+    <SubTabs tabs={["Top 25", "Conferences", "Scores", "Leaders", "Find players", "Heisman", "Awards", "Playoff & bowls", "Rivalries"]} value={tab} onChange={setTab} />
     <div key={tab} className="page-in">
+      {tab === "Find players" && <PlayerFinder pro={false} />}
       {tab === "Top 25" && <div className="grid md:grid-cols-5 gap-3">
         <Card title={G.pollHist.length ? "The poll" : "Preseason poll"} className="md:col-span-3" pad={false}><table className="st tnum"><thead><tr><th className="l">#</th><th className="l" /><th className="l">Team</th><th>Rec</th><th className="l">Conf</th><th className="l">Last</th></tr></thead>
           <tbody>{order.slice(0, 25).map((t, i) => { const was = prevPoll ? prevPoll.indexOf(t.id) : -1, mv = prevPoll ? (was < 0 ? "new" : was - i) : 0, lr = t.res[t.res.length - 1]; return (
@@ -181,8 +182,9 @@ function CollegeTab(){
 function ProTab(){
   const ui = useUI(), G = ui.G, [tab, setTab] = useState("Standings"), pool = useMemo(() => proPlayers(G), [G.week, G.year, G.phase]), A = G.awards.pro, pp = G.pp;
   return (<div>
-    <SubTabs tabs={["Standings", "Scores", "Leaders", "Playoffs", "Awards"]} value={tab} onChange={setTab} />
+    <SubTabs tabs={["Standings", "Scores", "Leaders", "Find players", "Playoffs", "Awards"]} value={tab} onChange={setTab} />
     <div key={tab} className="page-in">
+      {tab === "Find players" && <PlayerFinder pro />}
       {tab === "Standings" && <div className="grid md:grid-cols-2 gap-3">{PRO_CONFS.map(c => <div key={c} className="space-y-2"><div className="disp text-lg">{c}</div>{PRO_DIVS.map(d => <Card key={d} title={d} pad={false}><table className="st tnum"><thead><tr><th className="l">Team</th><th>W</th><th>L</th><th>Div</th><th>PF</th><th>PA</th><th>Strk</th></tr></thead><tbody>{proStandings(G, c, d).map(t => <tr key={t.id} className={t.id === G.uid ? "bg-white/5" : ""}><td className="l"><span className="inline-flex items-center gap-2"><Badge t={t} size={15} /><TeamLink t={t} full />{pp && pp.seeds[c].includes(t.id) && <span className="text-[9px] text-emerald-400">({pp.seeds[c].indexOf(t.id) + 1})</span>}</span></td><td className="font-semibold">{t.w}</td><td>{t.l}</td><td>{t.dw}–{t.dl}</td><td>{t.pf}</td><td>{t.pa}</td><td className={t.streak > 0 ? "text-emerald-400" : "text-rose-400"}>{t.streak ? (t.streak > 0 ? "W" : "L") + Math.abs(t.streak) : "—"}</td></tr>)}</tbody></table></Card>)}</div>)}</div>}
       {tab === "Scores" && <Scores games={G.ps} maxWeek={Math.max(...G.ps.map(g => g.w))} />}
       {tab === "Leaders" && <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{LEADER_CATS.map(([l, k]) => <Leaderboard key={k} title={l} pool={pool} k={k} />)}</div>}
