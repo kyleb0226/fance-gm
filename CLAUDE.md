@@ -223,3 +223,6 @@ gitignored data. Keep it locally (it's the record of every run).
 The Gold Plan itself is in hockey and baseball only, on request, as an experiment. Football is the
 natural next port if it's kept. Soccer has no draft, and relegation already gives bad clubs a reason
 to win.
+
+## Next up
+- **Players can say no** (Dec 5 2026, not started): see `NEXT-player-refusals.md`.
