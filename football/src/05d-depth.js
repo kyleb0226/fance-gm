@@ -53,6 +53,10 @@ function negotiate(G, p, o){
   if (p.fa && rosterOf(G, G.uid).length >= 58) return { ok: false, msg: "Your roster is full." };
   const lc = s.counter, meets = lc && o.amt >= lc.amt - .005 && o.gtd >= lc.gtd - .005 && o.yrs === lc.yrs, r = meets ? 1 : offerScore(G, p, o);
   if (r >= 1 || (r >= .95 && chance(.5))) {
+    // His number is met; he still has to want to play here (05h-willjoin.js). A "no" ends this
+    // round without using up one of the four, so a better offer can still win him.
+    const yes = willJoin(G, p, G.uid, r, !p.fa);
+    if (!yes.ok) return { ok: false, refused: true, msg: yes.msg };
     if (p.fa) signFA(G, p, G.uid, o.yrs, +o.amt.toFixed(2)); else { p.c = { amt: +o.amt.toFixed(2), yrs: o.yrs }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${o.yrs} yr, ${money(o.amt)})`]); }
     p.c.gtd = +o.gtd.toFixed(2); delete G.nego[p.id];
     return { ok: true, msg: r >= 1.12 ? "His agent says yes before you finish the sentence." : "Deal. He signs." };

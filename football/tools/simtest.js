@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
-const EXPORTS = ["estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
+const EXPORTS = ["joinChance","willJoin","joinClubLevel","teamOvrCached","estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -35,6 +35,26 @@ const season = (A, G) => { let g = 0; while (G.phase === "reg" && g++ < 40) A.si
 const offseason = (A, G) => { let g = 0; while (G.phase === "off" && g++ < 10) A.advanceOff(G); };
 
 const CHECKS = {
+  // Players can say no (Dec 2026): the same good players turn a weak pro team down far more
+  // than a strong one, a better offer wins some back, and the answer is fixed for the year.
+  joinRefusals(A){
+    section("Players can say no (team level + money)");
+    const G = A.newGame({ seed: 41, mode: "pro" });
+    const lv = id => A.joinClubLevel(G, id);
+    const ids = G.pro.map(t => t.id).sort((a, b) => lv(b) - lv(a));
+    const top = ids[0], low = ids[ids.length - 1];
+    const topLv = lv(top);
+    const good = A.proPlayers(G).filter(p => p.tid !== top && p.tid !== low && p.ovr >= topLv - 2 && p.ovr <= topLv + 8);
+    const noRate = (id, pay) => good.filter(p => !A.willJoin(G, p, id, pay).ok).length / Math.max(1, good.length);
+    const pct = x => Math.round(x * 100) + "%";
+    const topNo = noRate(top, 1), lowNo = noRate(low, 1), lowPaid = noRate(low, 1.35);
+    console.log(`    levels: best ${topLv.toFixed(1)}, worst ${lv(low).toFixed(1)}; ${good.length} good players`);
+    ok(topNo > 0.03 && topNo < 0.45, `a strong team is turned down now and then (${pct(topNo)})`);
+    ok(lowNo > topNo + 0.15, `good players turn a weak team down far more (${pct(lowNo)})`);
+    ok(lowPaid < lowNo - 0.1, `an offer 35% over the ask wins some back (${pct(lowPaid)})`);
+    const p = good[0];
+    ok(A.willJoin(G, p, low, 1).ok === A.willJoin(G, p, low, 1).ok, "asking twice in a year gives the same answer");
+  },
   // Estimated value range (Dec 2026): after a pro season, the true trade value of most other
   // teams' players should sit inside the range, and the range should be narrow enough to use.
   estValue(A){

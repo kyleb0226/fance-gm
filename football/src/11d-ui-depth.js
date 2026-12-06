@@ -71,6 +71,18 @@ function SchedulePicker(){
 }
 
 /* ----------------------------- contract talks ----------------------------- */
+// "Interest: Medium · wants a winner" in contract talks, at the offer on the table.
+function JoinInterestLine({ G, p, payRatio }){
+  const own = !p.fa;
+  const it = joinInterest(joinChance(G, p, G.uid, payRatio, own));
+  return (
+    <div className="text-xs mt-2">
+      <span className="text-slate-400">Interest: </span>
+      <b style={{ color: it.color }}>{it.label}</b>
+      <span className="text-slate-500"> · {joinReason(G, p, G.uid, payRatio)}</span>
+    </div>
+  );
+}
 function NegotiateModal({ pid, onClose }){
   const ui = useUI(), G = ui.G, p = G.players[pid], ask = p ? baseAsk(G, p) : 1, [amt, setAmt] = useState(+ask.toFixed(2)), [yrs, setYrs] = useState(p ? wantYears(p) : 2), [gtd, setGtd] = useState(.3), [res, setRes] = useState(null);
   if (!p) return null;
@@ -80,6 +92,7 @@ function NegotiateModal({ pid, onClose }){
   return <Modal onClose={onClose} accent={[t.c1, t.c2]}><div className="p-5">
     <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">{signed ? "Contract talks · deal done" : `Contract talks · round ${Math.min(4, s.tries + 1)} of 4`}</div>
     <div className="flex items-center gap-3 mt-1"><Ring v={p.ovr} label="OVR" size={54} /><div><div className="disp text-3xl"><PLink p={p} /></div><div className="text-xs text-slate-400">{p.pos} · age {p.age} · asking {money(ask)} a year · wants {wantYears(p)} year{wantYears(p) > 1 ? "s" : ""}{p.fa ? " · interest in you " + faInterest(G, p, G.uid) : ""}</div></div></div>
+    {!signed && !dead && <JoinInterestLine G={G} p={p} payRatio={sc} />}
     {signed ? <div className="card p-4 mt-4 text-center pop"><div className="text-3xl">🖊️</div><div className="disp text-2xl text-emerald-400 mt-1">Signed</div><div className="text-sm text-slate-300">{res.msg} {p.c ? `${p.c.yrs} year${p.c.yrs > 1 ? "s" : ""}, ${money(p.c.amt)} a year, ${round((p.c.gtd || 0) * 100)}% guaranteed.` : ""}</div><div className="mt-3"><Btn kind="pri" onClick={onClose}>Done</Btn></div></div>
       : dead ? <div className="card p-4 mt-4 text-center"><div className="text-3xl">📵</div><div className="disp text-xl text-rose-400 mt-1">Talks are off</div><div className="text-sm text-slate-300">{(res && res.msg) || "His agent isn't taking your calls any more this year."}</div><div className="mt-3"><Btn onClick={onClose}>Close</Btn></div></div>
       : <div className="mt-4 space-y-4">

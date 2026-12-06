@@ -1761,6 +1761,10 @@ function negotiate(G, p, o){
   if (p.fa && rosterOf(G, G.uid).length >= 58) return { ok: false, msg: "Your roster is full." };
   const lc = s.counter, meets = lc && o.amt >= lc.amt - .005 && o.gtd >= lc.gtd - .005 && o.yrs === lc.yrs, r = meets ? 1 : offerScore(G, p, o);
   if (r >= 1 || (r >= .95 && chance(.5))) {
+    // His number is met; he still has to want to play here (05h-willjoin.js). A "no" ends this
+    // round without using up one of the four, so a better offer can still win him.
+    const yes = willJoin(G, p, G.uid, r, !p.fa);
+    if (!yes.ok) return { ok: false, refused: true, msg: yes.msg };
     if (p.fa) signFA(G, p, G.uid, o.yrs, +o.amt.toFixed(2)); else { p.c = { amt: +o.amt.toFixed(2), yrs: o.yrs }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${o.yrs} yr, ${money(o.amt)})`]); }
     p.c.gtd = +o.gtd.toFixed(2); delete G.nego[p.id];
     return { ok: true, msg: r >= 1.12 ? "His agent says yes before you finish the sentence." : "Deal. He signs." };
@@ -2379,6 +2383,88 @@ function estRangeText(e){
 function estApplies(G, p){
   const t = T(G, p.tid);
   return !p.ret && ((t && t.pro) || (p.fa && p.exp != null));
+}
+
+/* ===== 05h-willjoin.js ===== */
+/* ===== WILL HE JOIN? (Dec 2026) =====
+ * Kyle: players should sometimes say no, above all to a weak team, or one that only offers
+ * his asking money. Every pro contract YOU agree in contract talks (free agents and your own
+ * re-signings, negotiate() in 05d-depth.js) passes this check once his number is met; AI
+ * teams don't, so league calibration is unchanged. Same model, names and wording in all four
+ * games (soccer adds a step per division below the top). College recruiting already has its
+ * own interest model, so this is pro only.
+ *   chance = JOIN_BASE − JOIN_GAP_K × (how far he outclasses your team beyond JOIN_GAP_FREE)
+ *            + JOIN_PAY_K × (offer score − 1), clamped to JOIN_MIN…JOIN_MAX
+ * The offer score is offerScore(): money, guarantees and years against his ask (1 = his ask).
+ * The dice are a hash of player + year + team, not the RNG: asking again the same year gives
+ * the same answer, only a better offer changes it, and seeded sims draw what they drew before.
+ * Shown in NegotiateModal (11d-ui-depth.js). Test: node tools/simtest.js joinRefusals.
+ */
+const JOIN_BASE = 0.93;        // a willing player at his asking money still says no 7% of the time
+const JOIN_GAP_FREE = 3;       // he'll join a team up to 3 OVR weaker than him without fuss
+const JOIN_GAP_K = 0.055;      // each further point he outclasses you costs 5.5 points of chance
+const JOIN_GAP_MAX = 0.75;     // ...but never more than 75 points, so a big enough offer can land anyone
+const JOIN_PAY_K = 1.2;        // each 10% over his ask adds 12 points (money is the lever)
+const JOIN_OWN_BONUS = 0.08;   // your own player re-signing knows the team: a little keener
+const JOIN_MIN = 0.02, JOIN_MAX = 0.98;
+const JOIN_WIN_K = 12;         // a 12–5 team (.70) looks 2.4 OVR better than its roster
+const JOIN_BEST_PAY = 1.5;     // "a better offer might help" is judged at 50% over his ask
+
+// Win share a team shows a player: this season once 4 games are in, else last season's record.
+function joinWinShare(t){
+  if (t.w + t.l >= 4) return winPct(t);
+  const h = t.hist[t.hist.length - 1];
+  return h ? h.w / Math.max(1, h.w + h.l) : 0.5;
+}
+
+// How good a team looks to a player, in OVR points: its lineup rating plus its record.
+function joinClubLevel(G, tid){
+  const t = T(G, tid);
+  if (!t) return 60;
+  return teamOvrCached(G, t) + (joinWinShare(t) - 0.5) * JOIN_WIN_K;
+}
+
+// The chance (0…1) he says yes to team tid at an offer scoring payRatio (1 = his ask).
+function joinChance(G, p, tid, payRatio, own){
+  const gap = Math.max(0, p.ovr - joinClubLevel(G, tid) - JOIN_GAP_FREE);
+  const pay = (payRatio == null ? 1 : payRatio) - 1;
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay + (own ? JOIN_OWN_BONUS : 0);
+  return clamp(raw, JOIN_MIN, JOIN_MAX);
+}
+
+// His fixed dice for this team this year, 0…1 (FNV hash of the ids, no RNG draw).
+function joinRoll(G, p, tid){
+  const s = `join|${p.id}|${G.year}|${tid}`;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+// "High" / "Medium" / "Low" / "Not interested" plus a colour, for a chance.
+function joinInterest(chance){
+  if (chance >= 0.8) return { label: "High", color: "#4ade80" };
+  if (chance >= 0.55) return { label: "Medium", color: "#fbbf24" };
+  if (chance >= 0.25) return { label: "Low", color: "#fb923c" };
+  return { label: "Not interested", color: "#f87171" };
+}
+
+// The one-line reason behind his interest (2% under his ask is rounding, not "more money").
+function joinReason(G, p, tid, payRatio){
+  const gap = p.ovr - joinClubLevel(G, tid) - JOIN_GAP_FREE;
+  if (gap > 2 && joinWinShare(T(G, tid)) < 0.45) return "wants a winner";
+  if (gap > 2) return "wants a better team";
+  if (payRatio != null && payRatio < 0.98) return "wants more money";
+  return "keen to sign";
+}
+
+// The verdict: { ok, chance, msg } — msg says why he declined, and whether money helps.
+function willJoin(G, p, tid, payRatio, own){
+  const chance = joinChance(G, p, tid, payRatio, own);
+  const roll = joinRoll(G, p, tid);
+  if (roll < chance) return { ok: true, chance };
+  const more = roll < joinChance(G, p, tid, JOIN_BEST_PAY, own)
+    ? " A better offer might change his mind." : " He won't sign here this year at any price.";
+  return { ok: false, chance, msg: `${pname(p)} turns you down: ${joinReason(G, p, tid, payRatio)}.${more}` };
 }
 
 /* ===== 06-events.js ===== */
@@ -4031,13 +4117,27 @@ function FreeAgentPanel(){
   const ui = useUI(), G = ui.G, [f, setF] = useState("All"), room = capRoom(G, G.uid), n = rosterOf(G, G.uid).length;
   const rows = freeAgents(G).filter(p => f === "All" || p.pos === f).slice(0, 50);
   return <Card title="Free agents" right={`${money(room)} cap room · ${n} on roster`}><PosFilter value={f} onChange={setF} />
-    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(askFor(G, p, G.uid)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={askFor(G, p, G.uid) > room || n >= 58} onClick={() => { ui.act(G => signFA(G, p, G.uid, 2, askFor(G, p, G.uid))); ui.toast(`${pname(p)} signs for two years.`); }}>Sign</Btn></span>]]} /></Card>;
+    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(askFor(G, p, G.uid)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={askFor(G, p, G.uid) > room || n >= 58} onClick={() => quickSignFA(ui, p)}>Sign</Btn></span>]]} /></Card>;
+}
+// One-click signings at his asking price still have to pass "will he join?" (05h-willjoin.js).
+// Sign a free agent for two years at his ask, unless he turns you down. Returns nothing.
+function quickSignFA(ui, p){
+  const yes = willJoin(ui.G, p, ui.G.uid, 1, false);
+  if (!yes.ok) return ui.toast(yes.msg);
+  ui.act(G => signFA(G, p, G.uid, 2, askFor(G, p, G.uid)));
+  ui.toast(`${pname(p)} signs for two years.`);
+}
+// Re-sign your own player for y years at his ask, unless he'd rather leave. Returns nothing.
+function quickResign(ui, p, y){
+  const yes = willJoin(ui.G, p, ui.G.uid, 1, true);
+  if (!yes.ok) return ui.toast(yes.msg + " Try contract talks with a better offer.");
+  ui.act(G => resign(G, p, y));
 }
 function ResignPanel(){
   const ui = useUI(), G = ui.G, rows = rosterOf(G, G.uid).filter(p => p.expiring).sort((a, b) => b.ovr - a.ovr), d = depthChart(G, G.uid);
   return <Card title="Expiring contracts" right={money(capRoom(G, G.uid)) + " cap room"}>
     <div className="text-xs text-slate-400 mb-2">Anyone you don't re-sign here walks into free agency when you advance. Quick-sign at his asking price, negotiate years and guarantees, use your one franchise tag, or pick up a first-rounder's fifth-year option.</div>
-    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(askOf(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => ui.act(G => resign(G, p, y))}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
+    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(askOf(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => quickResign(ui, p, y)}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
 }
 function DraftPanel(){
   const ui = useUI(), G = ui.G, d = G.draft, [f, setF] = useState("All");
@@ -4688,6 +4788,18 @@ function SchedulePicker(){
 }
 
 /* ----------------------------- contract talks ----------------------------- */
+// "Interest: Medium · wants a winner" in contract talks, at the offer on the table.
+function JoinInterestLine({ G, p, payRatio }){
+  const own = !p.fa;
+  const it = joinInterest(joinChance(G, p, G.uid, payRatio, own));
+  return (
+    <div className="text-xs mt-2">
+      <span className="text-slate-400">Interest: </span>
+      <b style={{ color: it.color }}>{it.label}</b>
+      <span className="text-slate-500"> · {joinReason(G, p, G.uid, payRatio)}</span>
+    </div>
+  );
+}
 function NegotiateModal({ pid, onClose }){
   const ui = useUI(), G = ui.G, p = G.players[pid], ask = p ? baseAsk(G, p) : 1, [amt, setAmt] = useState(+ask.toFixed(2)), [yrs, setYrs] = useState(p ? wantYears(p) : 2), [gtd, setGtd] = useState(.3), [res, setRes] = useState(null);
   if (!p) return null;
@@ -4697,6 +4809,7 @@ function NegotiateModal({ pid, onClose }){
   return <Modal onClose={onClose} accent={[t.c1, t.c2]}><div className="p-5">
     <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">{signed ? "Contract talks · deal done" : `Contract talks · round ${Math.min(4, s.tries + 1)} of 4`}</div>
     <div className="flex items-center gap-3 mt-1"><Ring v={p.ovr} label="OVR" size={54} /><div><div className="disp text-3xl"><PLink p={p} /></div><div className="text-xs text-slate-400">{p.pos} · age {p.age} · asking {money(ask)} a year · wants {wantYears(p)} year{wantYears(p) > 1 ? "s" : ""}{p.fa ? " · interest in you " + faInterest(G, p, G.uid) : ""}</div></div></div>
+    {!signed && !dead && <JoinInterestLine G={G} p={p} payRatio={sc} />}
     {signed ? <div className="card p-4 mt-4 text-center pop"><div className="text-3xl">🖊️</div><div className="disp text-2xl text-emerald-400 mt-1">Signed</div><div className="text-sm text-slate-300">{res.msg} {p.c ? `${p.c.yrs} year${p.c.yrs > 1 ? "s" : ""}, ${money(p.c.amt)} a year, ${round((p.c.gtd || 0) * 100)}% guaranteed.` : ""}</div><div className="mt-3"><Btn kind="pri" onClick={onClose}>Done</Btn></div></div>
       : dead ? <div className="card p-4 mt-4 text-center"><div className="text-3xl">📵</div><div className="disp text-xl text-rose-400 mt-1">Talks are off</div><div className="text-sm text-slate-300">{(res && res.msg) || "His agent isn't taking your calls any more this year."}</div><div className="mt-3"><Btn onClick={onClose}>Close</Btn></div></div>
       : <div className="mt-4 space-y-4">

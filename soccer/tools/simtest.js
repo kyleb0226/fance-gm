@@ -23,6 +23,7 @@ const ROOT = path.join(__dirname, "..");
 // Everything the checks below need to reach inside the app bundle. Top-level
 // `const`/`let` don't become vm globals, so these are published via an epilogue.
 const EXPORTS = [
+  "joinChance", "willJoin", "joinClubLevel", "joinRoll", "clubStrength",
   "playerHonours",
   "newGame", "migrate", "simRound", "buildCalendar", "buildSchedule", "divRounds", "scaleSpecials",
   "rules", "setRule", "ruleValue", "applyPendingRules", "RULES_DEFAULT", "STRUCTURAL_RULES",
@@ -134,6 +135,41 @@ const seniorsOf = (G, clubId) => Object.values(G.players).filter(p => p.teamId =
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Players can say no (Dec 2026): a low-tier club is turned down far more often than a top
+  // club, money over the ask wins players back, and asking twice gives the same answer.
+  joinRefusals(A) {
+    section("Players can say no (club level + money)");
+    const G = A.newGame(0, { seed: 41 });
+    const clubs = G.clubs.filter(c => !c.out && (c.country || 0) === 0);
+    const top = clubs.filter(c => c.div === 0).sort((a, b) => b.prestige - a.prestige)[0];
+    const low = clubs.filter(c => c.div === 3).sort((a, b) => a.prestige - b.prestige)[0];
+    // Players a few points better than each club's own squad: the signings a club would chase.
+    const near = club => {
+      const s = A.clubStrength(club, G.players);
+      return Object.values(G.players).filter(p => p.teamId !== club.id && p.ovr >= s + 2 && p.ovr <= s + 8);
+    };
+    const noRate = (club, pay) => {
+      const ps = near(club);
+      return ps.filter(p => !A.willJoin(G, p, club.id, pay).ok).length / ps.length;
+    };
+    const pct = x => Math.round(x * 100) + "%";
+    const topNo = noRate(top, 1), lowNo = noRate(low, 1), lowPaid = noRate(low, 1.35);
+    const level = c => A.joinClubLevel(G, c.id).toFixed(1) + " (squad " + A.clubStrength(c, G.players) + ")";
+    console.log(`    levels: top ${level(top)}, 4th tier ${level(low)}`);
+    ok(topNo > 0.03 && topNo < 0.45, `a top club is turned down now and then by better players (${pct(topNo)})`);
+    ok(lowNo > topNo + 0.15, `a 4th-tier club is refused more by the same kind of player (${pct(lowNo)})`);
+    ok(lowPaid < lowNo - 0.1, `paying 35% over the ask wins some back (${pct(lowPaid)})`);
+    // Kyle's case: the SAME good players (top-flight level) asked by a top club and a 4th-tier one.
+    const ts = A.clubStrength(top, G.players);
+    const good = Object.values(G.players).filter(p => p.teamId !== top.id && p.teamId !== low.id
+      && p.ovr >= ts - 2 && p.ovr <= ts + 6);
+    const goodNo = c => good.filter(p => !A.willJoin(G, p, c.id, 1).ok).length / good.length;
+    ok(goodNo(low) > 0.6 && goodNo(top) < 0.3,
+      `top-flight players turn a 4th-tier club down (${pct(goodNo(low))} vs ${pct(goodNo(top))} for the top club)`);
+    const pool = near(low);
+    const p = pool[0], a1 = A.willJoin(G, p, low.id, 1).ok, a2 = A.willJoin(G, p, low.id, 1).ok;
+    ok(a1 === a2, "asking twice in a season gives the same answer");
+  },
   // A double round-robin is 38 fixtures; one leg is 19. The calendar must also keep
   // every cup and continental round on its own matchday in BOTH shapes.
   fixtures(A) {

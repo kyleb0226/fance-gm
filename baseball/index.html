@@ -6750,6 +6750,92 @@ function extensionTerms(G, p){
   return { market, salary, years, factor, refuses, discountPct: round((1-factor)*100) };
 }
 
+// ===== WILL HE JOIN? (Dec 2026) =====
+// Kyle: players should sometimes say no, above all to a weak club, or one that only offers
+// his asking money. Every contract YOU offer (free agents, extensions) passes this check
+// after his money ask is met; AI clubs don't, so league calibration is unchanged. Same model,
+// names and wording in all four games (soccer adds a step per division below the top).
+//   chance = JOIN_BASE − JOIN_GAP_K × (how far he outclasses your club beyond JOIN_GAP_FREE)
+//            + JOIN_PAY_K × (offer ÷ what he requires − 1), clamped to JOIN_MIN…JOIN_MAX
+// The dice are a hash of player + season + club, not the RNG: asking again the same season
+// gives the same answer, only more money changes it, and seeded sims draw what they drew
+// before. Test: node tools/simtest.js joinRefusals.
+const JOIN_BASE = 0.93;        // a willing player at his asking money still says no 7% of the time
+const JOIN_GAP_FREE = 3;       // he'll join a club up to 3 OVR weaker than him without fuss
+const JOIN_GAP_K = 0.055;      // each further point he outclasses you costs 5.5 points of chance
+const JOIN_GAP_MAX = 0.75;     // ...but never more than 75 points, so a big enough offer can land anyone
+const JOIN_PAY_K = 1.2;        // each 10% over his ask adds 12 points (money is the lever)
+const JOIN_OWN_BONUS = 0.08;   // your own player extending knows the club: a little keener
+const JOIN_MIN = 0.02, JOIN_MAX = 0.98;
+const JOIN_WIN_K = 12;         // a .600 club looks 1.2 OVR better than its roster, a .400 one worse
+const JOIN_MARKET_K = 5;       // a big market (factor 1.35) looks ~1.75 OVR better
+const JOIN_BEST_PAY = 1.5;     // "more money might help" is judged at 50% over his ask
+
+// How good a club looks to a player, in OVR points: its best 13, last season's record and
+// its market. Returns a number.
+function joinClubLevel(G, teamId){
+  const t = G.teams[teamId];
+  if(!t) return 60;
+  const sit = teamSituation(G, teamId);
+  return sit.strength + (sit.wp - 0.5) * JOIN_WIN_K + (marketFactor(t) - 1) * JOIN_MARKET_K;
+}
+
+// The chance (0…1) he says yes to teamId at payRatio × what he requires.
+function joinChance(G, p, teamId, payRatio, own){
+  const gap = Math.max(0, p.ovr - joinClubLevel(G, teamId) - JOIN_GAP_FREE);
+  const pay = (payRatio == null ? 1 : payRatio) - 1;
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay +
+    (own ? JOIN_OWN_BONUS : 0);
+  return clamp(raw, JOIN_MIN, JOIN_MAX);
+}
+
+// His fixed dice for this club this season, 0…1 (FNV hash of the ids, no RNG draw).
+function joinRoll(G, p, teamId){
+  const s = `join|${p.id}|${G.season}|${teamId}`;
+  let h = 2166136261;
+  for(let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+// "High" / "Medium" / "Low" / "Not interested" plus a colour, for a chance.
+function joinInterest(chance){
+  if(chance >= 0.8) return { label:"High", cls:"text-emerald-300" };
+  if(chance >= 0.55) return { label:"Medium", cls:"text-amber-200" };
+  if(chance >= 0.25) return { label:"Low", cls:"text-orange-300" };
+  return { label:"Not interested", cls:"text-rose-300" };
+}
+
+// The one-line reason behind his interest (2% under his ask is rounding, not "more money"). Returns a string.
+function joinReason(G, p, teamId, payRatio){
+  const gap = p.ovr - joinClubLevel(G, teamId) - JOIN_GAP_FREE;
+  if(gap > 2 && teamSituation(G, teamId).wp < 0.45) return "wants a winner";
+  if(gap > 2) return "wants a better club";
+  if(payRatio != null && payRatio < 0.98) return "wants more money";
+  return "keen to come";
+}
+
+// The verdict. Returns { ok, chance, msg } — msg says why he declined, and whether money helps.
+function willJoin(G, p, teamId, payRatio, own){
+  const chance = joinChance(G, p, teamId, payRatio, own);
+  const roll = joinRoll(G, p, teamId);
+  if(roll < chance) return { ok:true, chance };
+  const more = roll < joinChance(G, p, teamId, JOIN_BEST_PAY, own)
+    ? " More money might change his mind." : " He won't sign here this season at any price.";
+  return { ok:false, chance, msg:`${p.name} turns you down: ${joinReason(G, p, teamId, payRatio)}.${more}` };
+}
+
+// "Interest: Medium · wants a winner" for a player you're talking to. Returns an element.
+function JoinInterestLine({G, p, teamId, payRatio, own}){
+  const it = joinInterest(joinChance(G, p, teamId, payRatio, own));
+  return (
+    <div className="text-xs mb-2">
+      <span className="text-slate-400">Interest: </span>
+      <span className={it.cls + " font-semibold"}>{it.label}</span>
+      <span className="text-slate-500"> · {joinReason(G, p, teamId, payRatio)}</span>
+    </div>
+  );
+}
+
 /* ---- Contract negotiation modal (sign a FA / extend your own player) ---- */
 const DEFAULT_NEED = { HR:25, RBI:80, H:150, R:80, SB:25, AVG:290, W:14, SO:180, SV:30, QS:18, IP:180 };
 function ContractModal({G, p, mode, capSpace, factor, refuses, onClose, onSign, tShow, bestOffer, userSit}){
@@ -6773,12 +6859,16 @@ function ContractModal({G, p, mode, capSpace, factor, refuses, onClose, onSign, 
   const beatsMarket = !bestOffer || (userFit >= bestOffer.fit - 0.001);
   // he signs once the offer (base + half the incentives) meets his ask, fits the cap, AND beats the market
   const accepts = !refuses && +aav>=0.5 && willSign(p, +aav, years, incTotal, factor) && !capProblem && beatsMarket;
+  // money met, he still has to want to come (or stay): see WILL HE JOIN?
+  const payRatio = (+aav + 0.5*incTotal) / Math.max(0.1, required);
   const inp="bg-[#0b1220] border border-[#1d2940] rounded px-2 py-1 text-sm";
   const offer=()=>{
     if(refuses){ tShow&&tShow(`${p.name} wants to test free agency`); return; }
     if(capProblem){ tShow&&tShow(`Not enough cap space (base ${money(+aav)})`); return; }
     if(!willSign(p, +aav, years, incTotal, factor)){ tShow&&tShow(`${p.name} wants more — try ~${money(neededBase)}/yr base`); return; }
     if(!beatsMarket){ tShow&&tShow(`${p.name} prefers ${rivalTeam?rivalTeam.abbr:"another club"}'s offer — beat ${bestOffer.years}y · ${money(bestOffer.aav)}/yr`); return; }
+    const yes = willJoin(G, p, G.userTeamId, payRatio, mode!=="sign");
+    if(!yes.ok){ tShow&&tShow(yes.msg); return; }
     onSign(+aav, years, incs.map(x=>({stat:x.stat, need:+x.need, amount:+x.amount, label:(STAT_INCENTIVES[x.stat]||{}).label||"bonus"})));
   };
   return (
@@ -6792,6 +6882,7 @@ function ContractModal({G, p, mode, capSpace, factor, refuses, onClose, onSign, 
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white text-xl leading-none">×</button>
         </div>
+        <JoinInterestLine G={G} p={p} teamId={G.userTeamId} payRatio={payRatio} own={mode!=="sign"} />
         {refuses && <div className="text-sm text-red-300 bg-red-900/20 border border-red-800/40 rounded p-2 mb-2">He won't talk extension on a losing club — win more, or let him test free agency.</div>}
         {bestOffer && rivalTeam && <div className={"text-xs rounded p-2 mb-2 border "+(beatsMarket?"text-emerald-300 bg-emerald-900/15 border-emerald-800/40":"text-amber-300 bg-amber-900/15 border-amber-800/40")}>
           💰 Competing offer — <b>{rivalTeam.abbr}</b>: {bestOffer.years}y · {money(bestOffer.aav)}/yr. {beatsMarket?"Your offer is winning the bidding.":"He prefers their deal — raise your salary/years to win him over."}

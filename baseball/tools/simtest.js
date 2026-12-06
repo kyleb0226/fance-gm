@@ -21,7 +21,7 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
-const EXPORTS = [
+const EXPORTS = ["joinChance","willJoin","joinClubLevel","teamSituation",
   "estValue", "playerValue", "perfOvr",
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxOffer",
@@ -121,6 +121,37 @@ const teamGames = t => t.w + t.l;
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Players can say no (Dec 2026): a weak club is turned down more often than a strong one by
+  // the same kind of player, money over the ask wins players back, and the answer is fixed.
+  joinRefusals(A) {
+    section("Players can say no (club level + money)");
+    const G = A.newGame(0, { seed: 41 });
+    const lv = id => A.joinClubLevel(G, id);
+    const ids = G.teams.map(t => t.id).sort((a, b) => lv(b) - lv(a));
+    const top = ids[0], low = ids[ids.length - 1];
+    // The kind of signing a club chases: 2-8 OVR better than its own best 13.
+    const near = id => {
+      const s = A.teamSituation(G, id).strength;
+      return Object.values(G.players).filter(p => p.teamId !== id && p.ovr >= s + 2 && p.ovr <= s + 8);
+    };
+    const noRate = (id, pay) => {
+      const ps = near(id);
+      return ps.filter(p => !A.willJoin(G, p, id, pay).ok).length / Math.max(1, ps.length);
+    };
+    const pct = x => Math.round(x * 100) + "%";
+    const topNo = noRate(top, 1), lowNo = noRate(low, 1), lowPaid = noRate(low, 1.35);
+    console.log(`    levels: best ${lv(top).toFixed(1)}, worst ${lv(low).toFixed(1)}; `
+      + `${near(top).length} / ${near(low).length} players in range`);
+    ok(topNo > 0.03 && topNo < 0.45, `a strong club is turned down now and then (${pct(topNo)})`);
+    // Kyle's case: the SAME good players (at the best club's level) asked by a weak club.
+    const good = Object.values(G.players).filter((p) => p.teamId !== top && p.teamId !== low && !p.retired
+      && p.ovr >= A.teamSituation(G, top).strength - 2 && p.ovr <= A.teamSituation(G, top).strength + 6);
+    const goodNo = (id) => good.filter((p) => !A.willJoin(G, p, id, 1).ok).length / Math.max(1, good.length);
+    ok(goodNo(low) > goodNo(top) + 0.25, `good players turn a weak club down far more (${pct(goodNo(low))} vs ${pct(goodNo(top))})`);
+    ok(lowPaid < lowNo - 0.1, `paying 35% over the ask wins some back (${pct(lowPaid)})`);
+    const p = near(low)[0];
+    ok(A.willJoin(G, p, low, 1).ok === A.willJoin(G, p, low, 1).ok, "asking twice in a season gives the same answer");
+  },
   // Real MLB clubs (Nov 2026), and an old invented-club save converting to them.
   realTeams(A) {
     section("Real MLB clubs, affiliates, colleges and ballparks");

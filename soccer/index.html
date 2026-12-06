@@ -5178,14 +5178,17 @@ function aiSignFreeAgents(G){
   }
 }
 // Sign an out-of-contract free agent (no fee; wage only). Squad cap keeps it sane.
-function signFreeAgent(G, p){
+// extra = share over his asking wage you offer (0.2 = +20%), which can win a reluctant one over.
+function signFreeAgent(G, p, extra){
   const club = G.clubs[G.userTeamId];
   if((club.transferBan||0)>0) return { ok:false, msg:"⚖️ Your club is under a transfer ban — you can't register new signings this season." };
   const squad = Object.values(G.players).filter(x=>x.teamId===G.userTeamId && !x.youth);
   if(squad.length>=30) return { ok:false, msg:"Senior squad is full (30)." };
+  const yes = willJoin(G, p, club.id, 1 + (extra || 0));
+  if(!yes.ok) return { ok:false, msg:yes.msg };
   G.freeAgents = (G.freeAgents||[]).filter(x=>x.id!==p.id);
   logMove(G, p, "free", null, club.id, null);
-  p.teamId = club.id; p.years = rint(1,3); p.salary = wageFor(p);
+  p.teamId = club.id; p.years = rint(1,3); p.salary = round(wageFor(p) * (1 + (extra || 0)) * 10) / 10;
   G.players[p.id] = p;
   autoPickXI(club, G.players);
   logNews(G,"sign",`✍️ Signed free agent ${p.pos} ${p.name} (${p.ovr})`, club.id);
@@ -7170,6 +7173,106 @@ function completeSigning(G, p, bid, terms){
   p.years = terms.years;
   p.status = terms.status;
   return { ok:true, msg:`${p.name} signs: ${money(bid.now || 0)} now${bid.later ? `, ${money(bid.later)} next season` : ""}, ${money(terms.wage)}/yr for ${terms.years} years.` };
+}
+
+// ===== WILL HE JOIN? (Dec 2026) =====
+// Kyle: players should sometimes say no, above all to a club in a weak league or a low
+// tier, or one that only offers his asking wage. Every signing YOU make (transfer talks,
+// free agents, release clauses, renewals) passes this check; AI clubs don't, so league
+// calibration is unchanged. Same model, names and wording in all four games.
+//   chance = JOIN_BASE − JOIN_GAP_K × (how far he outclasses your club beyond JOIN_GAP_FREE)
+//            + JOIN_PAY_K × (wage offered ÷ wage asked − 1), clamped to JOIN_MIN…JOIN_MAX
+// The dice are a hash of player + season + club, not the RNG: asking again the same season
+// gives the same answer (no re-rolling a "no"), only more money changes it, and the seeded
+// match engine draws exactly what it drew before. Test: simtest "joinRefusals".
+const JOIN_BASE = 0.93;        // a willing player at his asking wage still says no 7% of the time
+const JOIN_GAP_FREE = 3;       // he'll join a club up to 3 points weaker than him without fuss
+const JOIN_GAP_K = 0.055;      // each further point he outclasses you costs 5.5 points of chance
+const JOIN_GAP_MAX = 0.75;     // ...but never more than 75 points, so a big enough offer can land anyone
+const JOIN_PAY_K = 1.2;        // each 10% over his ask adds 12 points (money is the lever)
+const JOIN_OWN_BONUS = 0.08;   // your own player re-signing knows the club: a little keener
+const JOIN_MIN = 0.02, JOIN_MAX = 0.98;
+const JOIN_TIER_PENALTY = 2;   // each division below the top counts as 2 more points of "weaker"
+const JOIN_TOP_FLIGHT = 1;     // top-flight football is its own draw
+const JOIN_PAY_STEPS = [0, 0.1, 0.2, 0.35, 0.5];   // the "pay over his ask" choices offered
+
+// How good a club looks to a player, in OVR points: squad strength, minus a step per tier
+// below the top, plus league wealth and trophies. Returns a number.
+function joinClubLevel(G, clubId){
+  const c = G.clubs[clubId];
+  if(!c) return 60;
+  const wealth = (COUNTRIES[c.country || 0] || {}).wealth || 1;
+  const hon = Math.min((c.honours || []).length, 20);
+  return clubStrength(c, G.players) - (c.div || 0) * JOIN_TIER_PENALTY +
+    (c.div === 0 ? JOIN_TOP_FLIGHT : 0) + (wealth - 1) * 10 + hon * 0.15;
+}
+
+// The chance (0…1) he says yes to clubId at payRatio × his asking wage.
+function joinChance(G, p, clubId, payRatio, own){
+  const gap = Math.max(0, p.ovr - joinClubLevel(G, clubId) - JOIN_GAP_FREE);
+  const pay = (payRatio == null ? 1 : payRatio) - 1;
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay +
+    (own ? JOIN_OWN_BONUS : 0);
+  return clamp(raw, JOIN_MIN, JOIN_MAX);
+}
+
+// His fixed dice for this club this season, 0…1 (FNV hash, no RNG draw).
+function joinRoll(G, p, clubId){
+  return hashStr(`join|${p.id}|${G.season}|${clubId}`) / 4294967296;
+}
+
+// "High" / "Medium" / "Low" / "Not interested" plus a colour, for a chance at his asking wage.
+function joinInterest(chance){
+  if(chance >= 0.8) return { label:"High", cls:"text-emerald-300" };
+  if(chance >= 0.55) return { label:"Medium", cls:"text-amber-200" };
+  if(chance >= 0.25) return { label:"Low", cls:"text-orange-300" };
+  return { label:"Not interested", cls:"text-rose-300" };
+}
+
+// The one-line reason behind his interest (2% under his ask is rounding, not "more money"). Returns a string.
+function joinReason(G, p, clubId, payRatio){
+  const c = G.clubs[clubId];
+  const gap = p.ovr - joinClubLevel(G, clubId) - JOIN_GAP_FREE;
+  if(gap > 2 && c && c.div > 0) return "wants a higher division";
+  if(gap > 2) return "wants a bigger club";
+  if(payRatio != null && payRatio < 0.98) return "wants more money";
+  return "keen to come";
+}
+
+// The verdict. Returns { ok, chance, msg } — msg says why he declined, and whether money helps.
+function willJoin(G, p, clubId, payRatio, own){
+  const chance = joinChance(G, p, clubId, payRatio, own);
+  const roll = joinRoll(G, p, clubId);
+  if(roll < chance) return { ok:true, chance };
+  const best = joinChance(G, p, clubId, 1 + JOIN_PAY_STEPS[JOIN_PAY_STEPS.length - 1], own);
+  const more = roll < best ? " More money might change his mind." : " He won't come this season at any price.";
+  return { ok:false, chance, msg:`${p.name} turns you down: ${joinReason(G, p, clubId, payRatio)}.${more}` };
+}
+
+// A small "pay over his ask" picker shared by the signing screens. Returns an element.
+function JoinPayPicker({value, onChange}){
+  return (
+    <label className="flex items-center justify-between gap-2 text-sm">
+      <span className="text-slate-300">Pay over his ask</span>
+      <select value={value} onChange={e=>onChange(Number(e.target.value))}
+        className="bg-[#0d1526] rounded px-2 py-1 text-sm">
+        {JOIN_PAY_STEPS.map(s => <option key={s} value={s}>{s ? `+${Math.round(s * 100)}%` : "none"}</option>)}
+      </select>
+    </label>
+  );
+}
+
+// "Interest: Medium · wants a bigger club" for a player you're looking at. Returns an element.
+function JoinInterestLine({G, p, clubId, payRatio, own}){
+  const ch = joinChance(G, p, clubId, payRatio, own);
+  const it = joinInterest(ch);
+  return (
+    <div className="text-xs">
+      <span className="text-slate-400">Interest: </span>
+      <span className={it.cls + " font-semibold"}>{it.label}</span>
+      <span className="text-slate-500"> · {joinReason(G, p, clubId, payRatio)}</span>
+    </div>
+  );
 }
 
 // At the turn of a season: pay last season's instalments and any add-on that was earned.
@@ -9436,8 +9539,12 @@ function RenewModal({G, p, commit, tShow, onClose}){
   const demand = wageDemand(p);
   const termPremium = { 1:1.0, 2:1.0, 3:1.04, 4:1.08, 5:1.13, 6:1.18, 7:1.24 };
   const [rel, setRel] = useState(p.release!=null ? String(p.release) : "");
+  const [extra, setExtra] = useState(0);                 // share over his demand
+  const offerFor = yrs => clamp(round(demand*termPremium[yrs]*(1+extra)*10)/10, 0.2, 40);
   const sign = yrs => {
-    p.salary = clamp(round(demand*termPremium[yrs]*10)/10, 0.2, 40);
+    const yes = willJoin(G, p, user.id, 1 + extra, true);
+    if(!yes.ok) return tShow(yes.msg);
+    p.salary = offerFor(yrs);
     p.years = yrs; p.unhappy = false; p.expiredGrace = false; p.expiredSince = null;
     const rv = parseFloat(rel);
     p.release = (rel==="" || isNaN(rv)) ? null : round(Math.max(0,rv)*10)/10;
@@ -9462,12 +9569,14 @@ function RenewModal({G, p, commit, tShow, onClose}){
           <div className="text-xs text-slate-400">Release clause (£M, blank = none)</div>
           <input value={rel} onChange={e=>setRel(e.target.value.replace(/[^0-9.]/g,""))} placeholder="none" inputMode="decimal" className="w-24 bg-[#0d1526] rounded px-2 py-1 text-sm text-right tnum" />
         </div>
+        <div className="mb-2"><JoinPayPicker value={extra} onChange={setExtra} /></div>
+        <div className="mb-2"><JoinInterestLine G={G} p={p} clubId={user.id} payRatio={1 + extra} own /></div>
         <div className="text-xs text-slate-400 mb-2">Offer a contract length (longer deals cost a small security premium):</div>
         <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
           {[1,2,3,4,5,6,7].map(yrs=>(
             <button key={yrs} onClick={()=>sign(yrs)}
               className="px-1 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold text-sm">
-              {yrs}y<div className="text-[10px] font-normal">{money(round(demand*termPremium[yrs]*10)/10)}</div>
+              {yrs}y<div className="text-[10px] font-normal">{money(offerFor(yrs))}</div>
             </button>
           ))}
         </div>
@@ -9924,6 +10033,7 @@ function SigningTalks({G, p, commit, tShow, onClose}){
   const [years, setYears] = useState(3);
   const [bonus, setBonus] = useState(0);
   const [release, setRelease] = useState(round(p.value * 2 * 10) / 10);
+  const [extra, setExtra] = useState(0);                 // share over his asking wage
   const num = (k, v) => setBid(Object.assign({}, bid, { [k]:Math.max(0, parseFloat(v) || 0) }));
   const field = (label, k, step) => (
     <label className="flex items-center justify-between gap-2 text-sm">
@@ -9937,8 +10047,11 @@ function SigningTalks({G, p, commit, tShow, onClose}){
     setAnswer(a);
     if(a.verdict === "accept") setStage("terms");
   };
-  const wage = termsDemand(p, status, years, bonus);
+  const asked = termsDemand(p, status, years, bonus);
+  const wage = round(asked * (1 + extra) * 10) / 10;
   const sign = () => {
+    const yes = willJoin(G, p, G.userTeamId, 1 + extra);
+    if(!yes.ok) return tShow(yes.msg);
     const r = completeSigning(G, p, bid, { wage, years, status, bonus, release });
     if(r.ok){ commit(G); onClose(); }
     tShow(r.msg);
@@ -9951,6 +10064,7 @@ function SigningTalks({G, p, commit, tShow, onClose}){
           <button onClick={onClose} className="text-slate-400">✕</button>
         </div>
         <div className="text-xs text-slate-400">{p.pos} · {p.age}y · rated {p.ovr} · value {money(p.value)} · they want about {money(ask)} · your budget {money(G.clubs[G.userTeamId].budget)}</div>
+        <JoinInterestLine G={G} p={p} clubId={G.userTeamId} payRatio={1 + extra} />
         {!transferWindowOpen(G) && <div className="text-sm text-amber-200">The transfer window is shut: you can talk, but nothing can be signed until it opens.</div>}
         {stage === "fee" && (
           <div className="space-y-2">
@@ -9986,7 +10100,10 @@ function SigningTalks({G, p, commit, tShow, onClose}){
               <input type="number" step="0.5" value={bonus} onChange={e=>setBonus(Math.max(0, parseFloat(e.target.value) || 0))} className="w-24 bg-[#0d1526] rounded px-2 py-1 text-right tnum" /></label>
             <label className="flex items-center justify-between text-sm"><span className="text-slate-300">Release clause (£M)</span>
               <input type="number" step="1" value={release} onChange={e=>setRelease(Math.max(0, parseFloat(e.target.value) || 0))} className="w-24 bg-[#0d1526] rounded px-2 py-1 text-right tnum" /></label>
-            <div className="text-sm">He asks for <span className="text-amber-300 font-semibold">{money(wage)}/yr</span>. Agent's fee {money(round(((bid.now || 0) + (bid.later || 0)) * AGENT_FEE * 10) / 10)}.</div>
+            <JoinPayPicker value={extra} onChange={setExtra} />
+            <div className="text-sm">
+              He asks for <span className="text-amber-300 font-semibold">{money(asked)}/yr</span>
+              {extra ? <span>; you offer <span className="text-emerald-300 font-semibold">{money(wage)}/yr</span></span> : null}. Agent's fee {money(round(((bid.now || 0) + (bid.later || 0)) * AGENT_FEE * 10) / 10)}.</div>
             <div className="text-xs text-slate-500">A bigger promised role means he takes less money, and he'll expect the football that goes with it.</div>
             <button disabled={!transferWindowOpen(G)} onClick={sign} className="w-full px-3 py-2 rounded-lg bg-emerald-500 text-slate-900 font-semibold disabled:opacity-40">Sign him</button>
           </div>
@@ -11541,7 +11658,14 @@ function Transfers({G, commit, tShow}){
   // FM layer: buying opens transfer talks (fee with the club, then personal terms)
   const [talks, setTalks] = useState(null);
   const doBuy = p => setTalks(p);
-  const doRelease = p => { if(p.release==null) return; const r=buyPlayer(G,p,p.release,{via:"release"}); if(r.ok){ commit(G); tShow(`Triggered ${p.name}'s release clause`); } else tShow(r.msg); };
+  const doRelease = p => {
+    if(p.release==null) return;
+    const yes = willJoin(G, p, G.userTeamId, 1);   // the clause binds his club, not him
+    if(!yes.ok) return tShow(yes.msg);
+    const r=buyPlayer(G,p,p.release,{via:"release"});
+    if(r.ok){ commit(G); tShow(`Triggered ${p.name}'s release clause`); }
+    else tShow(r.msg);
+  };
   const doSell = p => {
     const fee=round(p.value*0.9*10)/10;
     // always sell to an actual AI club so the player stays in the world
@@ -11566,7 +11690,13 @@ function Transfers({G, commit, tShow}){
   };
   const doLoanOut = p => { const r=loanOutAuto(G,p); if(r.ok){ commit(G); tShow(`${p.name} out on loan`); } else tShow(r.msg); };
   const doLoanIn = p => { const r=loanIn(G,p); if(r.ok){ commit(G); tShow(`${p.name} in on loan`); } else tShow(r.msg); };
-  const doLoanBuy = p => { const r=loanToBuy(G,p); if(r.ok){ commit(G); tShow(`${p.name} loaned with an obligation to buy (${money(r.fee)})`); } else tShow(r.msg); };
+  const doLoanBuy = p => {
+    const yes = willJoin(G, p, G.userTeamId, 1);   // he moves for good, so he has to want to come
+    if(!yes.ok) return tShow(yes.msg);
+    const r=loanToBuy(G,p);
+    if(r.ok){ commit(G); tShow(`${p.name} loaned with an obligation to buy (${money(r.fee)})`); }
+    else tShow(r.msg);
+  };
   const [swapTarget, setSwapTarget] = useState(null);   // AI player you want; opens the swap builder
   const doSwap = (myP, cash) => { const r=proposeSwap(G, myP.id, swapTarget.id, cash); if(r.ok){ commit(G); tShow(`Swap complete — ${swapTarget.name} signed`); setSwapTarget(null); } else tShow(r.msg); };
   // loan-out candidates: your own players (not already loaned), youngest/fringe first
@@ -11757,6 +11887,11 @@ function SwapModal({G, target, squad, onSwap, onClose}){
 }
 
 /* ----------------------------- free agents ----------------------------- */
+// The Interest cell of a free agent row (at the pay you're offering). Returns an element.
+function FaInterestCell({G, p, extra}){
+  const it = joinInterest(joinChance(G, p, G.userTeamId, 1 + extra));
+  return <span className={it.cls} title={joinReason(G, p, G.userTeamId, 1 + extra)}>{it.label}</span>;
+}
 function FreeAgents({G, commit, tShow}){
   const [q, setQ] = useState("");
   const [rq, setRq] = useState("");
@@ -11764,7 +11899,8 @@ function FreeAgents({G, commit, tShow}){
   let fa = (G.freeAgents||[]).slice();
   if(q) fa = fa.filter(p=>p.name.toLowerCase().includes(q.toLowerCase()));
   fa.sort((a,b)=>b.ovr-a.ovr);
-  const sign = p => { const r=signFreeAgent(G,p); if(r.ok){ commit(G); tShow(`Signed ${p.name}`); } else tShow(r.msg); };
+  const [extra, setExtra] = useState(0);
+  const sign = p => { const r=signFreeAgent(G,p,extra); if(r.ok){ commit(G); tShow(`Signed ${p.name}`); } else tShow(r.msg); };
 
   // Retired players — can be coaxed out of retirement (penalty: -3 OVR, 60% fitness, 1-yr contract)
   const unretire = p => {
@@ -11789,11 +11925,12 @@ function FreeAgents({G, commit, tShow}){
 
   return (
     <div className="space-y-3">
-      <Card><div className="font-semibold">Free Agents</div><div className="text-sm text-slate-400">Out-of-contract players. No fee — you only pay wages.</div></Card>
+      <Card><div className="font-semibold">Free Agents</div><div className="text-sm text-slate-400">Out-of-contract players. No fee — you only pay wages. Good players may not fancy your club: paying over the ask can change their minds.</div>
+        <div className="mt-2 max-w-xs"><JoinPayPicker value={extra} onChange={setExtra} /></div></Card>
       <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search free agents…" className="w-full bg-[#16213a] rounded px-3 py-2 text-sm" />
       <Card className="p-0 overflow-x-auto">
         <table className="w-full text-sm">
-          <thead><tr className="text-slate-500 text-xs border-b border-[#1d2940]"><th className="text-left p-2">Player</th><th className="p-2">Pos</th><th className="p-2">OVR</th><th className="p-2">Age</th><th className="p-2">Wage</th><th className="p-2"></th></tr></thead>
+          <thead><tr className="text-slate-500 text-xs border-b border-[#1d2940]"><th className="text-left p-2">Player</th><th className="p-2">Pos</th><th className="p-2">OVR</th><th className="p-2">Age</th><th className="p-2">Wage</th><th className="p-2">Interest</th><th className="p-2"></th></tr></thead>
           <tbody>
             {fa.slice(0,120).map(p=>(
               <tr key={p.id} className="border-b border-[#15203a]">
@@ -11801,11 +11938,12 @@ function FreeAgents({G, commit, tShow}){
                 <td className="p-2 text-center"><PosTag p={p} /></td>
                 <td className="p-2 text-center"><ScoutOvrPill p={p} /></td>
                 <td className="p-2 text-center tnum">{p.age}</td>
-                <td className="p-2 text-center tnum">{money(wageFor(p))}</td>
+                <td className="p-2 text-center tnum">{money(wageFor(p) * (1 + extra))}</td>
+                <td className="p-2 text-center text-xs"><FaInterestCell G={G} p={p} extra={extra} /></td>
                 <td className="p-2 text-center"><button onClick={()=>sign(p)} className="px-2 py-1 rounded bg-emerald-500 text-slate-900 text-xs font-semibold">Sign</button></td>
               </tr>
             ))}
-            {!fa.length && <tr><td colSpan="6" className="p-4 text-center text-slate-500">No free agents available.</td></tr>}
+            {!fa.length && <tr><td colSpan="7" className="p-4 text-center text-slate-500">No free agents available.</td></tr>}
           </tbody>
         </table>
       </Card>

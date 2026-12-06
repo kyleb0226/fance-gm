@@ -8141,6 +8141,10 @@ function extendPlayer(G, pid, amt, yrs, opts) {
   const want = extensionAsk(G, pid, p.teamId, yrs, opts);
   if (amt < want * 0.82) return { ok: false, want, why: "not interested at that number" };
   if (amt < want) return { ok: false, counter: want, counterYrs: yrs, why: `he wants $${want}M × ${yrs}` };
+  if (p.teamId === G.userTeam) {
+    const yes = willJoin(G, p, p.teamId, amt / want, true);
+    if (!yes.ok) return { ok: false, want, why: yes.why };
+  }
   // The extension replaces his existing deal, so only the DIFFERENCE is new money.
   if (R.hardCap && capHit(G, p.teamId) - effectiveCap(G, p) + amt > R.capAmount)
     return { ok: false, why: "no cap space for that" };
@@ -8330,12 +8334,118 @@ function askingPrice(G, pid, teamId, yrs, opts) {
   }
   return round1(Math.max(MIN_SALARY, want - bonusDeferral(G, p, opts)));
 }
+/* ===== WILL HE JOIN? (Dec 2026) =====
+ * Kyle: players should sometimes say no, above all to a weak club, or one that only offers
+ * his asking money. Every contract YOU offer (free agents in negotiate, extensions) passes
+ * this check once his number is met; AI clubs don't, so league calibration is unchanged. Same
+ * model, names and wording in all four games (soccer adds a step per division below the top).
+ *   chance = JOIN_BASE − JOIN_GAP_K × (how far he outclasses your club beyond JOIN_GAP_FREE)
+ *            + JOIN_PAY_K × (offer ÷ his ask − 1), clamped to JOIN_MIN…JOIN_MAX
+ * The dice are a hash of player + season + club, not rnd(G): asking again the same season
+ * gives the same answer, only more money changes it, and seeded sims draw what they drew
+ * before. Test: node tools/simtest.js joinRefusals.
+ */
+const JOIN_BASE = 0.93;        // a willing player at his asking money still says no 7% of the time
+const JOIN_GAP_FREE = 3;       // he'll join a club up to 3 OVR weaker than him without fuss
+const JOIN_GAP_K = 0.055;      // each further point he outclasses you costs 5.5 points of chance
+const JOIN_GAP_MAX = 0.75;     // ...but never more than 75 points, so a big enough offer can land anyone
+const JOIN_PAY_K = 1.2;        // each 10% over his ask adds 12 points (money is the lever)
+const JOIN_OWN_BONUS = 0.08;   // your own player extending knows the club: a little keener
+const JOIN_MIN = 0.02, JOIN_MAX = 0.98;
+const JOIN_WIN_K = 12;         // a .600 points share looks 1.2 OVR better than the roster
+const JOIN_CUP_BONUS = 1;      // a club that has lifted the Cup looks a point better
+const JOIN_BEST_PAY = 1.5;     // "more money might help" is judged at 50% over his ask
+const JOIN_PAY_STEPS = [0, 0.1, 0.2, 0.35];   // the "pay over his ask" choices on re-signing
+
+// Share of available points a club has taken this season (0.5 until 10 games in).
+function joinPointsShare(t) {
+  const gp = (t.w || 0) + (t.l || 0) + (t.otl || 0);
+  return gp >= 10 ? (t.pts || 0) / (2 * gp) : 0.5;
+}
+
+// How good a club looks to a player, in OVR points: its best 18, its record and its Cups.
+function joinClubLevel(G, teamId) {
+  const t = G.teams[teamId];
+  if (!t) return 60;
+  return teamStrength(G, teamId) + (joinPointsShare(t) - 0.5) * JOIN_WIN_K
+    + (t.cupWins > 0 ? JOIN_CUP_BONUS : 0);
+}
+
+// The chance (0…1) he says yes to teamId at payRatio × his ask.
+function joinChance(G, p, teamId, payRatio, own) {
+  const gap = Math.max(0, p.ovr - joinClubLevel(G, teamId) - JOIN_GAP_FREE);
+  const pay = (payRatio == null ? 1 : payRatio) - 1;
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay +
+    (own ? JOIN_OWN_BONUS : 0);
+  return clamp(raw, JOIN_MIN, JOIN_MAX);
+}
+
+// His fixed dice for this club this season, 0…1 (FNV hash of the ids, no RNG draw).
+function joinRoll(G, p, teamId) {
+  const s = `join|${p.id}|${G.year}|${teamId}`;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+// "High" / "Medium" / "Low" / "Not interested" plus a colour, for a chance.
+function joinInterest(chance) {
+  if (chance >= 0.8) return { label: "High", cls: "text-emerald-300" };
+  if (chance >= 0.55) return { label: "Medium", cls: "text-amber-200" };
+  if (chance >= 0.25) return { label: "Low", cls: "text-orange-300" };
+  return { label: "Not interested", cls: "text-rose-300" };
+}
+
+// The one-line reason behind his interest (2% under his ask is rounding, not "more money").
+function joinReason(G, p, teamId, payRatio) {
+  const gap = p.ovr - joinClubLevel(G, teamId) - JOIN_GAP_FREE;
+  if (gap > 2 && joinPointsShare(G.teams[teamId]) < 0.45) return "wants a winner";
+  if (gap > 2) return "wants a better club";
+  if (payRatio != null && payRatio < 0.98) return "wants more money";
+  return "keen to come";
+}
+
+// The verdict: { ok, chance, why } — why says he declined, and whether money helps.
+function willJoin(G, p, teamId, payRatio, own) {
+  const chance = joinChance(G, p, teamId, payRatio, own);
+  const roll = joinRoll(G, p, teamId);
+  if (roll < chance) return { ok: true, chance };
+  const more = roll < joinChance(G, p, teamId, JOIN_BEST_PAY, own)
+    ? " More money might change his mind." : " He won't sign here this season at any price.";
+  const why = `${fullName(p)} turns you down: ${joinReason(G, p, teamId, payRatio)}.${more}`;
+  return { ok: false, chance, why };
+}
+
+// The small interest tag on a re-signing row (at the pay you're offering).
+function ResignInterest({ G, p, extra }) {
+  const it = joinInterest(joinChance(G, p, G.userTeam, 1 + extra, true));
+  const why = joinReason(G, p, G.userTeam, 1 + extra);
+  return <span className={`text-[10px] ${it.cls}`} title={why}>{it.label}</span>;
+}
+
+// "Interest: Medium · wants a winner" for a player you're talking to.
+function JoinInterestLine({ G, p, teamId, payRatio, own }) {
+  const it = joinInterest(joinChance(G, p, teamId, payRatio, own));
+  return (
+    <div className="text-xs">
+      <span className="text-slate-400">Interest: </span>
+      <span className={`${it.cls} font-semibold`}>{it.label}</span>
+      <span className="text-slate-500"> · {joinReason(G, p, teamId, payRatio)}</span>
+    </div>
+  );
+}
+
 function negotiate(G, pid, teamId, amt, yrs, opts) {
   const p = G.players[pid];
   if (!p) return { ok: false, why: "no such player" };
   const want = askingPrice(G, pid, teamId, yrs, opts);
   const ntc = !!(opts && opts.ntc && valuesNtc(G, p));
-  if (amt >= want) return { ok: true, want, ntc };
+  if (amt >= want) {
+    // Money met: your own club still has to be somewhere he wants to play.
+    const yes = teamId === G.userTeam ? willJoin(G, p, teamId, amt / want) : { ok: true };
+    if (!yes.ok) return { ok: false, want, ntc, why: yes.why };
+    return { ok: true, want, ntc };
+  }
   // Close offers get one counter; insulting ones get a flat no.
   if (amt >= want * 0.82) return { ok: false, counter: want, counterYrs: yrs, ntc, why: `he wants $${want}M × ${yrs}` };
   return { ok: false, want, ntc, why: "not interested at that number" };
@@ -11672,6 +11782,7 @@ function RosterTab({ G, setG, openPlayer, notify, onCompare }) {
   const [showFarm, setShowFarm] = useState(false);
   // The signing bonus offered on every extension below, until you change it.
   const [exSb, setExSb] = useState(0);
+  const [exExtra, setExExtra] = useState(0);   // share over his ask on re-signings (WILL HE JOIN?)
   const upd = (fn) => { const g2 = migrate(JSON.parse(JSON.stringify(G))); const r = fn(g2); setG(g2); return r; };
   const roster = rosterOf(G, G.userTeam, true).filter((p) => (showFarm ? p.farm : !p.farm));
   const hit = capHit(G, G.userTeam), space = capSpace(G, G.userTeam);
@@ -11761,7 +11872,7 @@ function RosterTab({ G, setG, openPlayer, notify, onCompare }) {
   // simply "meet it" — haggling lives in the negotiation screen for free agents.
   const resign = (p, yrs) => {
     const opts = { sb: exSb };
-    const ask = extensionAsk(G, p.id, G.userTeam, yrs, opts);
+    const ask = round1(extensionAsk(G, p.id, G.userTeam, yrs, opts) * (1 + exExtra));
     const r = upd((g) => extendPlayer(g, p.id, ask, yrs, opts));
     notify(r.ok
       ? `${fullName(p)} re-signed — $${ask}M × ${yrs}${contractTermsLabel(G, p)}.`
@@ -11931,6 +12042,14 @@ function RosterTab({ G, setG, openPlayer, notify, onCompare }) {
                 </span>
               </div>
             ) : null}
+            <div className="flex flex-wrap items-center gap-2 text-xs pb-1">
+              <span className="text-slate-400">Pay over his ask</span>
+              {JOIN_PAY_STEPS.map((v) => (
+                <button key={v} onClick={() => setExExtra(v)}
+                  className={`px-2 py-0.5 rounded ${exExtra === v ? "bg-sky-600 text-white" : "bg-[#16233c] text-slate-300"}`}>{v === 0 ? "None" : `+${Math.round(v * 100)}%`}</button>
+              ))}
+              <span className="text-slate-600">a player who'd rather leave can be talked round with money</span>
+            </div>
             {expiring.map((p) => {
               const left = p.contract.yrs;
               const early = extendEarlyYears(p);
@@ -11945,6 +12064,7 @@ function RosterTab({ G, setG, openPlayer, notify, onCompare }) {
                     {shortName(p)} <span className="text-slate-500">({p.age}, {p.ovr})</span>
                   </span>
                   {p.farm ? <span className="text-[10px] text-slate-500">farm</span> : null}
+                  <ResignInterest G={G} p={p} extra={exExtra} />
                   <span className={`text-[10px] ${left <= 1 ? "text-amber-300" : "text-slate-500"}`}>
                     {left <= 1 ? "expiring" : `${left}y left · +${Math.round(early * EXTEND_EARLY_PREMIUM * 100)}% early`}
                   </span>
@@ -11954,7 +12074,7 @@ function RosterTab({ G, setG, openPlayer, notify, onCompare }) {
                     <button key={y} className={`${btnGhost} text-xs px-2 py-1 whitespace-nowrap`}
                       title={`${y} years in total — ${y - left} new on top of the ${left} he has left`}
                       onClick={() => resign(p, y)}>
-                      {y}y · ${extensionAsk(G, p.id, G.userTeam, y, { sb: exSb })}M
+                      {y}y · ${round1(extensionAsk(G, p.id, G.userTeam, y, { sb: exSb }) * (1 + exExtra))}M
                     </button>
                   ))}
                 </div>
@@ -13605,6 +13725,8 @@ function FreeAgencyTab({ G, setG, notify, openPlayer }) {
               <div><span className="text-slate-400">Overall </span>{p.ovr} <span className="text-slate-500">/ {p.pot}</span></div>
               <div><span className="text-slate-400">He's asking </span>${askingPrice(G, p.id, G.userTeam, yrs, terms)}M × {yrs}</div>
             </div>
+            <JoinInterestLine G={G} p={p} teamId={G.userTeam}
+              payRatio={amt / Math.max(0.1, askingPrice(G, p.id, G.userTeam, yrs, terms))} />
             <ContractTerms G={G} p={p} yrs={yrs} ntc={ntc} sb={sb} pb={pb}
               setNtc={(v) => { setNtc(v); setCounter(null); }}
               setSb={(v) => { setSb(v); setCounter(null); }}

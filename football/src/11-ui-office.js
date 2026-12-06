@@ -56,13 +56,27 @@ function FreeAgentPanel(){
   const ui = useUI(), G = ui.G, [f, setF] = useState("All"), room = capRoom(G, G.uid), n = rosterOf(G, G.uid).length;
   const rows = freeAgents(G).filter(p => f === "All" || p.pos === f).slice(0, 50);
   return <Card title="Free agents" right={`${money(room)} cap room · ${n} on roster`}><PosFilter value={f} onChange={setF} />
-    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(askFor(G, p, G.uid)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={askFor(G, p, G.uid) > room || n >= 58} onClick={() => { ui.act(G => signFA(G, p, G.uid, 2, askFor(G, p, G.uid))); ui.toast(`${pname(p)} signs for two years.`); }}>Sign</Btn></span>]]} /></Card>;
+    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(askFor(G, p, G.uid)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={askFor(G, p, G.uid) > room || n >= 58} onClick={() => quickSignFA(ui, p)}>Sign</Btn></span>]]} /></Card>;
+}
+// One-click signings at his asking price still have to pass "will he join?" (05h-willjoin.js).
+// Sign a free agent for two years at his ask, unless he turns you down. Returns nothing.
+function quickSignFA(ui, p){
+  const yes = willJoin(ui.G, p, ui.G.uid, 1, false);
+  if (!yes.ok) return ui.toast(yes.msg);
+  ui.act(G => signFA(G, p, G.uid, 2, askFor(G, p, G.uid)));
+  ui.toast(`${pname(p)} signs for two years.`);
+}
+// Re-sign your own player for y years at his ask, unless he'd rather leave. Returns nothing.
+function quickResign(ui, p, y){
+  const yes = willJoin(ui.G, p, ui.G.uid, 1, true);
+  if (!yes.ok) return ui.toast(yes.msg + " Try contract talks with a better offer.");
+  ui.act(G => resign(G, p, y));
 }
 function ResignPanel(){
   const ui = useUI(), G = ui.G, rows = rosterOf(G, G.uid).filter(p => p.expiring).sort((a, b) => b.ovr - a.ovr), d = depthChart(G, G.uid);
   return <Card title="Expiring contracts" right={money(capRoom(G, G.uid)) + " cap room"}>
     <div className="text-xs text-slate-400 mb-2">Anyone you don't re-sign here walks into free agency when you advance. Quick-sign at his asking price, negotiate years and guarantees, use your one franchise tag, or pick up a first-rounder's fifth-year option.</div>
-    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(askOf(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => ui.act(G => resign(G, p, y))}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
+    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(askOf(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => quickResign(ui, p, y)}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
 }
 function DraftPanel(){
   const ui = useUI(), G = ui.G, d = G.draft, [f, setF] = useState("All");

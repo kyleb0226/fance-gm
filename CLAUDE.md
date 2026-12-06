@@ -224,5 +224,29 @@ The Gold Plan itself is in hockey and baseball only, on request, as an experimen
 natural next port if it's kept. Soccer has no draft, and relegation already gives bad clubs a reason
 to win.
 
-## Next up
-- **Players can say no** (Dec 5 2026, not started): see `NEXT-player-refusals.md`.
+## Players can say no (Dec 2026)
+
+Kyle: players should sometimes refuse, above all a club in a weak league or low tier, or one that
+only pays the asking wage. Every signing the USER makes passes `willJoin(G, p, teamId, payRatio,
+own)` once his money is met; AI clubs never do, so league calibration is untouched. Same block,
+names and wording in all four games (`// ===== WILL HE JOIN? =====`; football `src/05h-willjoin.js`):
+
+- chance = 0.93 − min(0.75, 0.055 × (his OVR − club level − 3)) + 1.2 × (pay ÷ ask − 1)
+  (+0.08 for your own player re-signing), clamped 2–98%. So a good fit still says no ~7% of the
+  time, and +10% pay adds 12 points.
+- **Club level** (OVR units): soccer = `clubStrength` − 2 per division below the top, +1 top
+  flight, + league wealth, + trophies. Baseball = best-13 strength + record + market. Hockey =
+  best-18 strength + points share + Cup. Football (pro only; recruiting has its own model) =
+  `teamOvrCached` + win share.
+- The dice are an FNV hash of player + season + club, not the RNG. Asking again the same season
+  gives the same answer, only more money changes it, and seeded runs are unchanged.
+- **UI:** an "Interest: High / Medium / Low / Not interested · reason" line, and a refusal toast
+  that says whether more money could help.
+  - Soccer: Transfers talks (terms stage), Free Agents (column + "Pay over his ask"), release
+    clauses, renewals.
+  - Baseball: ContractModal (sign and extend; the salary box is the lever).
+  - Hockey: FA negotiation, plus a re-signing "Pay over his ask" row.
+  - Football: contract talks (the offer score is the pay ratio).
+- **Tests:** `node <game>/tools/simtest.js joinRefusals`. A strong club is refused now and then,
+  the same good players turn a weak or low-tier club down far more, 35% over the ask wins most
+  back, and the answer is fixed.
