@@ -83,6 +83,21 @@ function JoinInterestLine({ G, p, payRatio }){
     </div>
   );
 }
+// "Agent: name · style · Relationship: mood" for the player card and contract talks.
+function AgentLine({ G, p }){
+  const a = agentOf(p);
+  const rel = agentRelation(G, p);
+  const tone = rel >= 12 ? "#4ade80" : rel <= -12 ? "#f87171" : "#cbd5e1";
+  return (
+    <div className="text-xs mt-1" title={a.style.blurb + " Your deals with one client count with the others."}>
+      <span className="text-slate-400">🤝 Agent: </span>
+      <span className="text-slate-200">{a.name}</span>
+      <span className="text-slate-500"> · {a.style.label} · Relationship: </span>
+      <b style={{ color: tone }}>{agentMood(rel)}</b>
+      <span className="text-slate-500">{agentAskNote(G, p)}</span>
+    </div>
+  );
+}
 function NegotiateModal({ pid, onClose }){
   const ui = useUI(), G = ui.G, p = G.players[pid], ask = p ? baseAsk(G, p) : 1, [amt, setAmt] = useState(+ask.toFixed(2)), [yrs, setYrs] = useState(p ? wantYears(p) : 2), [gtd, setGtd] = useState(.3), [res, setRes] = useState(null);
   if (!p) return null;
@@ -93,6 +108,7 @@ function NegotiateModal({ pid, onClose }){
     <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">{signed ? "Contract talks · deal done" : `Contract talks · round ${Math.min(4, s.tries + 1)} of 4`}</div>
     <div className="flex items-center gap-3 mt-1"><Ring v={p.ovr} label="OVR" size={54} /><div><div className="disp text-3xl"><PLink p={p} /></div><div className="text-xs text-slate-400">{p.pos} · age {p.age} · asking {money(ask)} a year · wants {wantYears(p)} year{wantYears(p) > 1 ? "s" : ""}{p.fa ? " · interest in you " + faInterest(G, p, G.uid) : ""}</div></div></div>
     {!signed && !dead && <JoinInterestLine G={G} p={p} payRatio={sc} />}
+    <AgentLine G={G} p={p} />
     {signed ? <div className="card p-4 mt-4 text-center pop"><div className="text-3xl">🖊️</div><div className="disp text-2xl text-emerald-400 mt-1">Signed</div><div className="text-sm text-slate-300">{res.msg} {p.c ? `${p.c.yrs} year${p.c.yrs > 1 ? "s" : ""}, ${money(p.c.amt)} a year, ${round((p.c.gtd || 0) * 100)}% guaranteed.` : ""}</div><div className="mt-3"><Btn kind="pri" onClick={onClose}>Done</Btn></div></div>
       : dead ? <div className="card p-4 mt-4 text-center"><div className="text-3xl">📵</div><div className="disp text-xl text-rose-400 mt-1">Talks are off</div><div className="text-sm text-slate-300">{(res && res.msg) || "His agent isn't taking your calls any more this year."}</div><div className="mt-3"><Btn onClick={onClose}>Close</Btn></div></div>
       : <div className="mt-4 space-y-4">

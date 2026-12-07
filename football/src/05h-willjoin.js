@@ -40,7 +40,9 @@ function joinClubLevel(G, tid){
 function joinChance(G, p, tid, payRatio, own){
   const gap = Math.max(0, p.ovr - joinClubLevel(G, tid) - JOIN_GAP_FREE);
   const pay = (payRatio == null ? 1 : payRatio) - 1;
-  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay + (own ? JOIN_OWN_BONUS : 0);
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) +
+    JOIN_PAY_K * agentPayLever(G, p, tid) * pay + (own ? JOIN_OWN_BONUS : 0) +
+    agentChanceShift(G, p, tid);
   return clamp(raw, JOIN_MIN, JOIN_MAX);
 }
 
@@ -66,6 +68,7 @@ function joinReason(G, p, tid, payRatio){
   if (gap > 2 && joinWinShare(T(G, tid)) < 0.45) return "wants a winner";
   if (gap > 2) return "wants a better team";
   if (payRatio != null && payRatio < 0.98) return "wants more money";
+  if (agentChanceShift(G, p, tid) <= -0.02) return "his agent is unhappy with you";
   return "keen to sign";
 }
 

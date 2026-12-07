@@ -70,6 +70,7 @@ function PlayerPage({ pid, onClose }){
               {!pro && <span>GPA {p.gpa.toFixed(2)}</span>}
             </div>
             {p.tid !== G.uid && estApplies(G, p) && <EstValueLine G={G} p={p} />}
+            {G.mode === "pro" && !p.ret && (p.fa || (t && t.pro)) && <AgentLine G={G} p={p} />}
             {rings.length > 0 && <div className="flex flex-wrap gap-2 mt-2.5">{rings.map((r, i) => <ChampRing key={i} G={G} r={r} />)}</div>}
           </div>
           {hideR

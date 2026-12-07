@@ -25,6 +25,8 @@ const ROOT = path.join(__dirname, "..");
 const EXPORTS = [
   "weeklyNewGame", "weeklyBrief", "weeklyProgress", "saveGame", "listSlots",
   "joinChance", "willJoin", "joinClubLevel", "joinRoll", "clubStrength",
+  "agentOf", "agentRelation", "agentOffer", "agentRelease", "agentsSeasonDrift", "agentAskMult",
+  "agentChanceShift", "signFreeAgent",
   "playerHonours",
   "newGame", "migrate", "simRound", "buildCalendar", "buildSchedule", "divRounds", "scaleSpecials",
   "rules", "setRule", "ruleValue", "applyPendingRules", "RULES_DEFAULT", "STRUCTURAL_RULES",
@@ -165,6 +167,79 @@ const CHECKS = {
     const text = W.shareText(G.weekly);
     ok(text.includes("2026-W50") && text.includes(W.resultCode(G.weekly)), "the share text carries week and code");
     console.log(text.replace(/^/gm, "    "));
+  },
+
+  // Player agents (Dec 2026): how you treat one client moves the agent's other clients, within
+  // bounds, for your club only; AI results and old saves are untouched.
+  agents(A) {
+    section("Player agents (relationship, price, AI untouched)");
+    const G = A.newGame(0, { seed: 41 });
+    const me = G.userTeamId, other = me + 1;
+    // clients of one agent whose chance is mid-range, so a nudge in either direction can show
+    const byAgent = {};
+    Object.values(G.players).filter(p => p.teamId !== me).forEach(p => {
+      const c = A.joinChance(G, p, me, 1);
+      if (c > 0.2 && c < 0.75) (byAgent[A.agentOf(p).i] = byAgent[A.agentOf(p).i] || []).push(p);
+    });
+    const group = Object.values(byAgent).sort((x, y) => y.length - x.length)[0] || [];
+    ok(group.length >= 3, `one agent has several clients to test with (${group.length})`);
+    const [a, b] = group;
+    const base = A.joinChance(G, b, me, 1), elsewhere = A.joinChance(G, b, other, 1);
+    ok(A.agentRelation(G, b) === 0 && A.agentAskMult(G, b) === 1, "a new career starts neutral");
+
+    A.agentOffer(G, a, 0.8, false);
+    const sour = A.joinChance(G, b, me, 1);
+    ok(A.agentRelation(G, b) < 0 && sour < base,
+      `lowballing one client lowers another's chance (${base.toFixed(2)} → ${sour.toFixed(2)})`);
+    ok(A.agentAskMult(G, b) > 1, "and he asks a little more");
+    ok(A.agentAskMult(G, a) === 1, "the lowballed player's own price doesn't move mid-talks");
+    const once = A.agentRelation(G, b);
+    A.agentOffer(G, a, 0.8, false);
+    ok(A.agentRelation(G, b) === once, "repeating the same lowball doesn't stack");
+    ok(A.joinChance(G, b, other, 1) === elsewhere, "other clubs are unaffected");
+
+    delete G.agentRel;
+    A.agentOffer(G, a, 1, true);
+    const warm = A.joinChance(G, b, me, 1);
+    ok(warm > base && A.agentAskMult(G, b) < 1, `a fair deal raises it (${base.toFixed(2)} → ${warm.toFixed(2)})`);
+
+    delete G.agentRel;
+    Object.values(G.players).filter(p => A.agentOf(p).i === A.agentOf(a).i).slice(0, 60)
+      .forEach(p => A.agentRelease(G, p));
+    ok(A.agentRelation(G, a) >= -100, `the relationship is bounded (${A.agentRelation(G, a)})`);
+    ok(Math.abs(A.agentChanceShift(G, a, me)) <= 0.25 && A.agentAskMult(G, a) <= 1.1,
+      `so are its effects (chance ${A.agentChanceShift(G, a, me).toFixed(2)}, ask x${A.agentAskMult(G, a).toFixed(3)})`);
+    const before = A.agentRelation(G, a);
+    A.agentsSeasonDrift(G);
+    ok(A.agentRelation(G, a) > before && A.agentRelation(G, a) < 0, "it fades toward neutral each season");
+
+    // a real lowball through the free-agent screen's own function
+    delete G.agentRel;
+    const fa = G.freeAgents[0];
+    A.signFreeAgent(G, fa, -0.2);
+    ok(A.agentRelation(G, fa) < 0, "a lowball free-agent offer is remembered");
+
+    // AI results: the same seed plays the same league with or without a sour book
+    const play = book => {
+      A.setRng(A.mulberry32(777));
+      const W = A.newGame(0, { seed: 8 });
+      if (book) W.agentRel = { club: W.userTeamId, season: W.season, v: book, done: {} };
+      A.setRng(A.mulberry32(778));
+      for (let i = 0; i < 6; i++) A.simRound(W);
+      A.setRng(null);
+      return W.clubs.map(c => `${c.pts}:${c.gf}:${c.ga}`).join(",");
+    };
+    const sourBook = {};
+    for (let i = 0; i < 36; i++) sourBook[i] = -100;
+    ok(play(null) === play(sourBook), "AI results are unchanged by your relationships");
+
+    // an old save has no book at all
+    const old = JSON.parse(JSON.stringify(A.newGame(0, { seed: 5 })));
+    delete old.agentRel;
+    A.migrate(old);
+    const p = Object.values(old.players)[0];
+    ok(!old.agentRel && A.agentRelation(old, p) === 0 && A.joinChance(old, p, old.userTeamId, 1) > 0,
+      "an old save loads with neutral relationships");
   },
 
   // Players can say no (Dec 2026): a low-tier club is turned down far more often than a top

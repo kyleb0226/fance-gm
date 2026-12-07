@@ -115,7 +115,7 @@ function TeamTab(){
         <Card title="Medical report"><MedReport tid={t.id} /></Card>
         {pro && <Card title="Salary cap"><div className="flex justify-between text-xs mb-1"><span>{money(payroll(G, t.id))} committed</span><span className="text-slate-400">{money(capOf(G))} cap</span></div><HBar v={payroll(G, t.id)} max={capOf(G)} color={capRoom(G, t.id) < 0 ? "#f87171" : "var(--acc)"} h={10} /><div className="text-xs mt-1 text-slate-300">{money(Math.abs(capRoom(G, t.id)))} {capRoom(G, t.id) < 0 ? "over" : "of room"}</div></Card>}
       </div></div>}
-      {tab === "Roster" && <div className="space-y-3"><Card pad><RosterTable G={G} tid={t.id} onRelease={pro ? p => { if (confirm(`Release ${pname(p)}? He becomes a free agent.`)) ui.act(G => releaseP(G, p)); } : null} /></Card><RedshirtCard /></div>}
+      {tab === "Roster" && <div className="space-y-3"><Card pad><RosterTable G={G} tid={t.id} onRelease={pro ? p => { if (confirm(`Release ${pname(p)}? He becomes a free agent.`)) ui.act(G => { agentRelease(G, p); releaseP(G, p); }); } : null} /></Card><RedshirtCard /></div>}
       {tab === "Staff & facilities" && <StaffTab />}
       {tab === "Schedule" && <div className="grid md:grid-cols-2 gap-3"><Card><ScheduleList G={G} tid={t.id} /></Card>{!pro && <Card title="Poll position"><RankChart hist={t.rkHist} color={brightOf(t)} /></Card>}</div>}
       {tab === "Program" && <div className="text-center py-6"><Btn kind="pri" onClick={() => ui.openTeam(t.id)}>Open the full {t.pro ? t.nick : t.name} page — history, trophy case{t.pro ? "" : ", pro alumni"}</Btn></div>}
