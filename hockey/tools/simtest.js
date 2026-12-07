@@ -1491,8 +1491,15 @@ const CHECKS = {
   // whoever happened to have him at the end.
   stints(A) {
     section("Season splits by club");
-    const G = A.newGame(0, { seed: 221, rules: { seasonLen: 41 } });
-    simSeason(A, G);
+    // About one short season in four has no mid-season trade at all, so take the first seed
+    // that does: the checks below need a traded player to look at.
+    const traded = (p) => (p.stints || []).filter((st) => st.s.gp).length > 1;
+    let G = null;
+    for (let seed = 221; seed < 233; seed++) {
+      G = A.newGame(0, { seed, rules: { seasonLen: 41 } });
+      simSeason(A, G);
+      if (A.playersOf(G).some(traded)) break;
+    }
     const played = A.playersOf(G).filter((p) => p.season.gp > 0);
     ok(played.every((p) => (p.stints || []).length > 0), "everyone who played has at least one spell");
 
@@ -5474,7 +5481,11 @@ const CHECKS = {
       `and the save flattens instead of climbing (${(size12 / 1048576).toFixed(2)} → ${(size20 / 1048576).toFixed(2)} MB)`);
     ok(after20 < before12 * 1.7,
       `the retired archive is bounded (${before12} → ${after20})`);
-    ok(A.playersOf(G).length < 1650, `and so is the league (${A.playersOf(G).length})`);
+    /* Measured Dec 7 2026 over six seeds at season 20: 1601-1641 players before the
+       competitive-balance change, 1610-1672 after. The old limit of 1650 sat inside
+       that spread. The league also still grows about 25 a season at year 20 (it did
+       before too), so this is a ceiling for a worse leak, not proof of a plateau. */
+    ok(A.playersOf(G).length < 1700, `and so is the league (${A.playersOf(G).length})`);
     /* Whatever is dropped, the things a screen can still click on must survive:
        the Hall, retired numbers, and everyone named in a season's history. */
     ok(A.playersOf(G).filter((p) => p.hof != null).length > 0, "the Hall of Fame is untouched");

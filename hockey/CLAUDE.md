@@ -1097,6 +1097,16 @@ Things that were wrong and are now pinned:
   shutouts and 30-goal counts. **Re-measure the club picker's outlook quartiles whenever this
   changes** — narrowing it moved every one of them.
 
+**Competitive balance (Dec 7 2026).** The best club averaged 62 wins in a career's first season.
+`RATING_EDGE`, `GOALIE_SKILL_SV` and `SHOOTER_SKILL_SV` set how much a rating gap is worth in a
+game; change them (not the tier spread, which needs the outlook bands re-measured) and check with
+`node lab/hockey-balance.js` (8 seeds × 6 seasons, about 3 minutes). Before → after: best club
+59.9 → 57.2 wins, 60+ wins in 27 → 11 of 48 seasons, last place 56 → 61 points, goals 3.07 → 3.09.
+Later career years run a bit tighter than the NHL (points spread 12 against about 16) because
+roster strengths converge over time.
+Ice-time totals are rounded to hundredths as they add up (`addMinutes`): the long decimals alone
+were about 84 KB of a save. Round anything new that accumulates.
+
 Known and still out of band (a future pass): too many 20/30-goal scorers, no hit/PIM specialists
 (leaders too low) while blocks over-concentrate (leader too high), top-pair ice time reaching 33
 minutes, empty-net goals low, and home-ice advantage effectively nil (~50% against a real 52–55%).

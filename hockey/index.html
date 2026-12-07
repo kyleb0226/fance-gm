@@ -2936,6 +2936,19 @@ function jelledNote(chem) {
   return names.length ? `${names.join(", ")} fully jelled` : "";
 }
 
+/* ===== COMPETITIVE BALANCE =====
+   How much a rating gap is worth on the ice. At full strength (1.0, 0.0016, 0.0013) the best of
+   32 clubs averaged 62 wins and passed 60 in most seasons; the NHL's best averages about 56.
+   Measure any change with `node lab/hockey-balance.js`. */
+const RATING_EDGE = 0.4;          // power applied to offence ÷ defence when setting shot volume
+const GOALIE_SKILL_SV = 0.0011;   // save percentage gained per point of goalie quality above 55
+const SHOOTER_SKILL_SV = 0.0009;  // save percentage lost per point of shooting above 55
+
+/* Shot-volume multiplier for one unit against another: 1 when evenly matched. */
+function matchupEdge(off, def) {
+  return Math.pow(off / def, RATING_EDGE);
+}
+
 /* Offensive and defensive strength of a unit, on a ~0.7–1.4 scale. */
 function lineOff(G, ids) {
   const ps = ids.map((id) => G.players[id]).filter(Boolean);
@@ -3877,7 +3890,7 @@ function resolveShots(G, ctx, shots, offIds, defIds, gid, strength) {
      At .9032 the league produced 2.77 goals a night against a real 3.0-3.1 —
      shots and shooting percentage were both in band, but their product was low,
      which showed up as 239 shutouts a season against an NHL 90-190. */
-  let base = 0.8948 + (gq - 55) * 0.0016 - tired * 0.015;
+  let base = 0.8948 + (gq - 55) * GOALIE_SKILL_SV - tired * 0.015;
   if (strength === "pp") base -= 0.028;
   const gBox = ctx.gBox, sBox = ctx.sBox;
   if (!gBox.players[gid]) return;   // no dressed goaltender — nothing to resolve against
@@ -3932,7 +3945,7 @@ function resolveShots(G, ctx, shots, offIds, defIds, gid, strength) {
 
     const cell = pickCell(G, shooter, gp);
     const exposed = hole && cell.key === hole.key ? 0.032 : 0;
-    const quality = (shooter.r.sht - 55) * 0.0013 + (rnd(G) - 0.5) * 0.02;
+    const quality = (shooter.r.sht - 55) * SHOOTER_SKILL_SV + (rnd(G) - 0.5) * 0.02;
     const saveP = clamp(base + zone.save + cell.save - exposed - quality, 0.55, 0.99);
     sBox.sog++; sh.sog++;
     gBox.players[gid].sa++;
@@ -4136,7 +4149,7 @@ function simGame(G, homeId, awayId, opts) {
         // ~30 shots per 60 at even strength for an average team.
         const sys = systemOf(myT), oppSys = systemOf(oppT);
         // Our system pushes our own volume; theirs decides how much they allow.
-        const rate = (30.5 / 60) * (off / def) * momentum[side.box.teamId] * legs[side.box.teamId]
+        const rate = (30.5 / 60) * matchupEdge(off, def) * momentum[side.box.teamId] * legs[side.box.teamId]
           * sys.off * oppSys.def * rivalHeat * homeEdge(G, side.isHome, side.box.teamId);
         const shots = Math.max(0, Math.round(gauss(G, rate * m, Math.sqrt(Math.max(0.4, rate * m)) * 0.9)));
         resolveShots(G,
@@ -4196,7 +4209,7 @@ function simGame(G, homeId, awayId, opts) {
       if (m <= 0) return;
       // The kill rotates on its own schedule, so pair unit i against kill unit i.
       const pkUnit = pkSets[Math.min(ui, pkSets.length - 1)];
-      const rate = (52 / 60) * (lineOff(G, unit) / unitDef(G, pkUnit, side.oppLines.D[0]))
+      const rate = (52 / 60) * matchupEdge(lineOff(G, unit), unitDef(G, pkUnit, side.oppLines.D[0]))
         * (1 + (ppC.pp - 55) * 0.0035) * (1 - (pkC.pk - 55) * 0.0030);
       const shots = Math.max(0, Math.round(gauss(G, rate * m, Math.sqrt(Math.max(0.4, rate * m)))));
       resolveShots(G, { off: 1, ppOff: 1, sBox: side.box, gBox: side.opp, oppBox: side.opp, events: ev, shots: shotLog },
@@ -4341,6 +4354,12 @@ function simGame(G, homeId, awayId, opts) {
 
 /* --------------------------- writing a result down ------------------------- */
 
+/* Adds ice time to a season total, kept to a hundredth of a minute (under a second). Unrounded,
+   every total carried a dozen meaningless decimals: about 80 KB of a long career's save. */
+function addMinutes(total, more) {
+  return Math.round((total + more) * 100) / 100;
+}
+
 function applyGame(G, res, opts) {
   opts = opts || {};
   const R = rules(G);
@@ -4408,7 +4427,7 @@ function applyGame(G, res, opts) {
       const dest = opts.playoff ? (p.po = p.po || blankStats(p.pos)) : p.season;
       const targets = opts.playoff ? [dest] : [dest, stintFor(p, tid)];
       targets.forEach((d) => {
-        d.gp++; d.toi += s.toi;
+        d.gp++; d.toi = addMinutes(d.toi, s.toi);
         if (p.pos === "G") {
           d.sa += s.sa; d.sv += s.sv; d.ga += s.ga; d.starts++;
           d.sosa += s.sosa || 0; d.sosv += s.sosv || 0;
