@@ -7296,7 +7296,10 @@ function ContractModal({G, p, mode, capSpace, factor, refuses, onClose, onSign, 
             {refuses?"Refusing":accepts?"✅ He'll sign":capProblem?"⛔ Over budget":`💬 Wants ~${money(neededBase)}/yr`}
           </div>
         </div>
-        <button onClick={offer} disabled={!accepts} className="w-full py-2 bg-emerald-500 text-slate-900 rounded-lg font-bold disabled:opacity-40 disabled:cursor-not-allowed">
+        {/* A short offer can still be made: he turns it down and his agent remembers it. */}
+        <button onClick={offer} disabled={refuses || capProblem || !(+aav>=0.5)}
+          className={"w-full py-2 bg-emerald-500 text-slate-900 rounded-lg font-bold "+
+            "disabled:opacity-40 disabled:cursor-not-allowed"+(accepts?"":" opacity-60")}>
           {mode==="sign"?"Sign Contract":"Offer Extension"}
         </button>
       </div>
