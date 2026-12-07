@@ -17,4 +17,4 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 - [x] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [x] browser check at http://127.0.0.1:8150/
 - [x] all four harnesses pass (soccer 326, baseball 228, hockey 1804, football 215), docs, local commits
-- [ ] push to main: waiting for Kyle (public deploy; see ~/SETUP-TODO.md)
+- [x] push to main (Kyle approved Dec 7)
