@@ -250,3 +250,29 @@ names and wording in all four games (`// ===== WILL HE JOIN? =====`; football `s
 - **Tests:** `node <game>/tools/simtest.js joinRefusals`. A strong club is refused now and then,
   the same good players turn a weak or low-tier club down far more, 35% over the ask wins most
   back, and the answer is fixed.
+
+## Weekly challenge (Dec 2026, all four games)
+
+Same club, same problem and one clear goal for everyone in a given week, seeded from the ISO week
+(UTC), with no server. Menu card "🏆 Weekly Challenge", banner while playing, copyable result text.
+
+- **Shared half:** `shared/weekly.js` (week, seed, `withSeed`, score, result code, card + banner).
+  `build.js` inlines it into each game, so the card only appears in a build (`dist/`, iOS).
+- **Game half:** a `WEEKLY CHALLENGE` section in each game (football: `src/05i-weekly.js`):
+  `weeklyBrief`, `weeklyNewGame`, `weeklyHandicap`, `weeklyTarget`, `weeklyJudge`.
+- **Setup is seeded, the season is not.** Replays are allowed; the share text shows the attempt number.
+- **Saves:** its own key, never a slot: `pgweekly_slot` (soccer, baseball, football IndexedDB) and
+  `pgmh:weekly` (hockey). This device's attempts and best score: `pgweekly_record_<sport>`.
+  Saves backup/restore does not carry a challenge across devices.
+- **Score:** 500 for meeting the goal + up to 500 for the finish.
+
+| Game | Club | Problems | Goal, judged at |
+| --- | --- | --- | --- |
+| soccer | weaker half of a top-5 nation's top two tiers | −9 points, injuries, fire sale | league place, `finalizeSeason` |
+| baseball | weaker half of MLB | suspensions, injuries, fire sale | record rank, `enterPlayoffs` |
+| hockey | weaker half of the NHL | −10 points, injuries, fire sale | points rank, `endRegularSeason` |
+| football | weaker half of the NFL (pro only) | quarterback crisis, injuries, fire sale | wins, end of week 17 |
+
+- **Changing a problem list, a generator or a club list changes the current week's setup**, so people
+  on different versions would compare different challenges. Ship such changes between weeks if it matters.
+- **Test:** `node <game>/tools/simtest.js weekly` (same week twice = identical world; slots untouched).
