@@ -23,6 +23,7 @@ const ROOT = path.join(__dirname, "..");
 // Everything the checks below need to reach inside the app bundle. Top-level
 // `const`/`let` don't become vm globals, so these are published via an epilogue.
 const EXPORTS = [
+  "weeklyNewGame", "weeklyBrief", "weeklyProgress", "saveGame", "listSlots",
   "joinChance", "willJoin", "joinClubLevel", "joinRoll", "clubStrength",
   "playerHonours",
   "newGame", "migrate", "simRound", "buildCalendar", "buildSchedule", "divRounds", "scaleSpecials",
@@ -107,8 +108,12 @@ function loadGame() {
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  // The weekly challenge's shared half, which build.js inlines into the page.
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "..", "shared", "weekly.js"), "utf8"), sandbox);
   vm.runInContext(code, sandbox, { filename: "app-src.js" });
   const A = sandbox.__APP__;
+  A.PGMWeekly = sandbox.PGMWeekly;
+  A.localStorage = sandbox.localStorage;
   const missing = EXPORTS.filter(n => A[n] === undefined);
   if (missing.length) console.log(`  \x1b[33m! not exported: ${missing.join(", ")}\x1b[0m`);
   return A;
@@ -135,6 +140,33 @@ const seniorsOf = (G, clubId) => Object.values(G.players).filter(p => p.teamId =
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Weekly challenge (Dec 2026): one week = one setup, kept apart from the save slots.
+  weekly(A) {
+    section("Weekly challenge");
+    const W = A.PGMWeekly;
+    ok(W.weekId(new Date("2026-12-07T12:00:00Z")) === "2026-W50", "ISO week of 7 Dec 2026 is 2026-W50");
+    ok(W.weekId(new Date("2027-01-01T12:00:00Z")) === "2026-W53", "1 Jan 2027 still belongs to 2026-W53");
+    const fingerprint = week => JSON.stringify(A.weeklyNewGame(week, 1));
+    const first = fingerprint("2026-W50");
+    A.newGame(5);   // unrelated play in between must not change the week's setup
+    ok(fingerprint("2026-W50") === first, "the same week gives exactly the same world, twice");
+    ok(fingerprint("2026-W51") !== first, "another week gives another world");
+    const weeks = Array.from({ length: 52 }, (_, i) => A.weeklyBrief("2027-W" + String(i + 1).padStart(2, "0")));
+    ok(new Set(weeks.map(b => b.team)).size > 20, "a year of weeks rotates through many clubs");
+    ok(new Set(weeks.map(b => b.problemId)).size === 3, "every problem comes up in a year");
+    const G = A.weeklyNewGame("2026-W50", 2);
+    A.localStorage.setItem("pgsoccer_slots", "[]");
+    A.saveGame(G);
+    ok(A.listSlots().length === 0, "saving a challenge adds nothing to the save slots");
+    simSeason(A, G);
+    const r = G.weekly.result;
+    ok(!!r && r.score >= 0 && r.score <= 1000, `the season ends with a locked result (${r && r.line})`);
+    ok(r && r.met === r.score >= 500, "500 or more points means the goal was met");
+    const text = W.shareText(G.weekly);
+    ok(text.includes("2026-W50") && text.includes(W.resultCode(G.weekly)), "the share text carries week and code");
+    console.log(text.replace(/^/gm, "    "));
+  },
+
   // Players can say no (Dec 2026): a low-tier club is turned down far more often than a top
   // club, money over the ask wins players back, and asking twice gives the same answer.
   joinRefusals(A) {

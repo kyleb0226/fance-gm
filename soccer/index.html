@@ -110,7 +110,13 @@ function poisson(lambda){
 // Player-id generator. Resets to 1 each page load, but ids persist in the save; after
 // loading we MUST resume past the highest existing id (uid.atLeast in migrate) or newly
 // generated players (youth, FA fill) reuse low ids and overwrite existing players.
-const uid = (() => { let i = 1; const f = () => i++; f.atLeast = n => { if(Number.isFinite(n) && n >= i) i = n + 1; }; return f; })();
+const uid = (() => {
+  let i = 1;
+  const f = () => i++;
+  f.atLeast = n => { if(Number.isFinite(n) && n >= i) i = n + 1; };
+  f.reset = () => { i = 1; };   // only before building a brand-new world (the weekly challenge)
+  return f;
+})();
 
 /* ----------------------------- name pools ------------------------------ */
 const FIRST = ["Jack","Harry","Mason","Leo","Oliver","Diego","Carlos","Mateo","Luca","Andre","Marco","Kai","Liam","Noah","Ethan","Hugo","Felix","Omar","Yusuf","Malik","Rafael","Pedro","Bruno","Joao","Nico","Sergio","Pablo","Lorenzo","Matteo","Adam","Reece","Callum","Dylan","Connor","Ryan","Tyler","Aaron","Cole","Owen","Finn","Theo","Isaac","Elias","Gabriel","Samuel","Julian","Sebastian","Adrian","Ivan","Viktor","Lukas","Tomas","Stefan","Mathis","Enzo","Karim","Idris","Tariq","Amir","Kofi","Kwame","Sol","Ezra","Reuben","Jude","Phil","Bukayo","Declan","Mohammed","Hakim","Sami","Anton","Dmitri","Pavel","Milan","Luka","Marko","Ante","Goran","Niko","Henrik","Erik","Bjorn","Sven","Lars","Mika","Aleksi","Jonas","Pierre","Olivier","Cedric","Bastien","Remy","Thiago","Vinicius","Gustavo","Caio","Rodrigo","Santiago","Cristian","Maxim","Daniel","Victor","Marcus","Anders","Jamal","Kylian","Ousmane","Riyad","Nabil","Youssef"];
@@ -3856,6 +3862,7 @@ function finalizeSeason(G){
   runLeaguePlayoffs(G, _spareggi);   // every promotion/relegation + play-off, by each league's own format
   evaluateBoardSeasonEnd(G);
   G.phase = "offseason";
+  weeklyJudge(G);   // weekly challenge: lock the result while the final table still stands
   openRuleVote(G);   // the clubs' rule-change ballot for this offseason (if votes are on)
 }
 // End-of-season verdict: did the manager meet the owner's expectation? Adjust
@@ -7583,6 +7590,7 @@ function updateSlotIndex(G){
 }
 async function saveGame(G){
   try{
+    if(G.weekly) return await weeklySave(G);   // the weekly challenge never takes a save slot
     if(!G.slotId) G.slotId = "s" + Date.now() + Math.floor(Math.random()*999);
     let ok=false;
     try{
@@ -7863,8 +7871,153 @@ function exportSave(G){
 }
 function importSave(file, onLoad){
   const r = new FileReader();
-  r.onload = e=>{ try{ const g=migrate(JSON.parse(e.target.result)); if(g&&Array.isArray(g.clubs)) onLoad(g); else alert("Not a valid Fance GM Soccer save."); }catch(err){ alert("Couldn't read that save file."); } };
+  r.onload = e=>{ try{ const g=migrate(JSON.parse(e.target.result)); delete g.weekly;   // an imported file is always an ordinary career
+    if(g&&Array.isArray(g.clubs)) onLoad(g); else alert("Not a valid Fance GM Soccer save."); }catch(err){ alert("Couldn't read that save file."); } };
   r.readAsText(file);
+}
+
+// ===== WEEKLY CHALLENGE =====
+// The same club, problem and goal for everyone in a given week (shared/weekly.js has the week
+// seed, result text and UI). One season; saved apart from the save slots under "pgweekly_slot".
+// Harness: node soccer/tools/simtest.js weekly
+const WEEKLY_KEY = "pgweekly_slot";
+const WEEKLY_NATIONS = 5;   // England, Spain, Germany, Italy, France: the leagues most people know
+
+const WEEKLY_PROBLEMS = [
+  { id:"deduction", name:"Points deduction",
+    text:"The league has docked you 9 points before a ball is kicked." },
+  { id:"injuries", name:"Injury crisis",
+    text:"Your four best players are injured for the first 10 weeks." },
+  { id:"firesale", name:"Fire sale",
+    text:"The owner has sold your three best players to a rival." },
+];
+
+// The week's club: a top-flight or second-tier side from the weaker half of its league.
+function weeklyClubId(week){
+  const nation = PGMWeekly.pickFor(week, "soccer", "nation", [...Array(WEEKLY_NATIONS).keys()]);
+  const div = PGMWeekly.pickFor(week, "soccer", "div", [0, 0, 1]);
+  const league = ALL_CLUB_DEFS
+    .map((def, id) => ({ def, id }))
+    .filter(x => x.def.country === nation && x.def.div === div);
+  const byPrestige = league.slice().sort((a, b) => (a.def.prestige||0) - (b.def.prestige||0) || a.id - b.id);
+  const weakerHalf = byPrestige.slice(0, Math.ceil(byPrestige.length / 2));
+  return PGMWeekly.pickFor(week, "soccer", "club", weakerHalf).id;
+}
+
+// What the menu card shows. Cheap: no world is built.
+function weeklyBrief(week){
+  const def = ALL_CLUB_DEFS[weeklyClubId(week)];
+  const problem = PGMWeekly.pickFor(week, "soccer", "problem", WEEKLY_PROBLEMS);
+  return {
+    week, team: def.name, problemName: problem.name, problemText: problem.text,
+    problemId: problem.id,
+    goalText: `A league finish in the ${divName(def.country, def.div)} (the exact place shows when you start)`,
+  };
+}
+
+// Applies the week's problem to the user's club.
+function weeklyHandicap(G, problemId){
+  const club = G.clubs[G.userTeamId];
+  const best = Object.values(G.players)
+    .filter(p => p.teamId === club.id && !p.youth)
+    .sort((a, b) => b.ovr - a.ovr || a.id - b.id);
+  if(problemId === "deduction") club.pts -= 9;
+  if(problemId === "injuries") best.slice(0, 4).forEach(p => injure(p, 10));
+  if(problemId === "firesale"){
+    const rival = G.clubs
+      .filter(c => !c.out && c.id !== club.id && c.country === club.country && c.div === club.div)
+      .sort((a, b) => b.prestige - a.prestige || a.id - b.id)[0];
+    best.slice(0, 3).forEach(p => { p.teamId = rival.id; });
+    autoPickXI(rival, G.players);
+  }
+  autoPickXI(club, G.players);
+}
+
+// The position to reach: where the full squad ranks in its league, plus some slack for the
+// problem (15% of the league, 3 places in a 20-club one). Never below "four off the bottom".
+function weeklyTarget(G){
+  const club = G.clubs[G.userTeamId];
+  const league = G.clubs.filter(c => !c.out && c.country === club.country && c.div === club.div);
+  const mine = clubStrength(club, G.players);
+  const rank = 1 + league.filter(c => clubStrength(c, G.players) > mine).length;
+  const slack = Math.round(league.length * 0.15);
+  return clamp(rank + slack, 3, league.length - 4);
+}
+
+// Builds this week's career. The same week always gives the same world.
+function weeklyNewGame(week, attempt){
+  const brief = weeklyBrief(week);
+  const seed = PGMWeekly.seedFor(week, "soccer");
+  const G = PGMWeekly.withSeed(seed, () => {
+    uid.reset();
+    setRng(null);   // point the game's generator at the seeded Math.random
+    const g = newGame(weeklyClubId(week), { ruleVotes:false });
+    const target = weeklyTarget(g);
+    weeklyHandicap(g, brief.problemId);
+    g.weekly = {
+      sport:"soccer", week, attempt, clubId:g.userTeamId, team:brief.team, target,
+      problemName:brief.problemName, problemText:brief.problemText,
+      goalText:`Finish ${nth(target)} or better in the ${divName(g.clubs[g.userTeamId].country, g.clubs[g.userTeamId].div)}`,
+      result:null,
+    };
+    return g;
+  });
+  setRng(null);   // back to the real Math.random for the season itself
+  G.settings.jobSecurity = false;   // the challenge is one season at one club
+  G.slotId = null;
+  return G;
+}
+
+// Locks the result when the season ends. Called by finalizeSeason.
+function weeklyJudge(G){
+  const w = G.weekly;
+  if(!w || w.result) return;
+  const club = G.clubs[w.clubId];
+  const size = tableFor(G, club.div, club.country||0).length;
+  const pos = leaguePos(G, club);
+  const stayed = G.userTeamId === w.clubId;
+  const met = stayed && pos <= w.target;
+  const line = stayed ? `finished ${nth(pos)} of ${size} on ${club.pts} points` : "left the club";
+  const quality = stayed ? (size - pos) / (size - 1) : 0;
+  w.result = { met, line, score: PGMWeekly.score(met, quality), attempt: w.attempt };
+  PGMWeekly.saveResult(w.sport, w.week, w.result);
+}
+
+// One line for the banner while the season is on.
+function weeklyProgress(G){
+  const club = G.clubs[G.weekly.clubId];
+  return club.pld ? `Now ${nth(leaguePos(G, club))} after ${club.pld} games` : "The season has not started";
+}
+
+// The challenge's own storage: IndexedDB first, localStorage if that is unavailable.
+async function weeklySave(G){
+  try{ await idbSet(WEEKLY_KEY, G); return true; }catch(e){}
+  try{ localStorage.setItem(WEEKLY_KEY, encodeSave(G)); return true; }catch(e){ return false; }
+}
+async function weeklyLoad(){
+  let raw = null;
+  try{ raw = await idbGet(WEEKLY_KEY); }catch(e){}
+  if(raw == null){ try{ raw = localStorage.getItem(WEEKLY_KEY); }catch(e){} }
+  if(raw == null) return null;
+  const g = (typeof raw === "object") ? raw : decodeSave(raw);
+  return g ? migrate(g) : null;
+}
+
+// The menu card: builds a new attempt or reloads the saved one, then hands G to onPlay.
+function WeeklyEntry({onPlay}){
+  const [busy, setBusy] = useState(false);
+  if(typeof PGMWeekly === "undefined") return null;   // only present in a build (shared/weekly.js)
+  const brief = weeklyBrief(PGMWeekly.weekId());
+  const start = () => {
+    setBusy(true);
+    // Let "Building…" paint before the world generator takes over the page.
+    setTimeout(() => {
+      const attempt = PGMWeekly.startAttempt("soccer", brief.week);
+      onPlay(weeklyNewGame(brief.week, attempt));
+    }, 30);
+  };
+  const resume = () => weeklyLoad().then(g => { if(g) onPlay(g); else alert("No saved attempt found."); });
+  return <PGMWeekly.Card sport="soccer" brief={brief} busy={busy} onStart={start} onResume={resume} />;
 }
 
 /* ----------------------------- new game -------------------------------- */
@@ -7937,7 +8090,8 @@ function App(){
   const openSlot = id => { loadSlot(id).then(g=>{ if(g){ setG(g); setTab("hub"); setScreen("play"); } else tShow("Couldn't load that save."); }); };
   const toMenu = () => { flushSave(); if(G) saveGame(G); setG(null); setScreen("menu"); };
 
-  if(screen==="menu") return <MainMenu onLoad={openSlot} onNew={()=>setScreen("splash")} />;
+  const playWeekly = g => { commit(g); setTab("hub"); setScreen("play"); };
+  if(screen==="menu") return <MainMenu onLoad={openSlot} onNew={()=>setScreen("splash")} onWeekly={playWeekly} />;
   if(screen==="splash" || !G) return <Splash onStart={(id,opts)=>{
     const g=newGame(id,Object.assign({ruleVotes:true},opts)); g.slotId=null;
     if(opts && opts.shuffle) shuffleSquads(g);
@@ -8006,6 +8160,7 @@ function App(){
       </nav>
 
       <main className="p-4 max-w-6xl mx-auto">
+        {G.weekly && typeof PGMWeekly!=="undefined" && <PGMWeekly.Banner weekly={G.weekly} progress={weeklyProgress(G)} />}
         {tab==="hub" && <Hub G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="inbox" && <InboxView G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="squad" && <Squad G={G} commit={commit} tShow={tShow} />}
@@ -8564,7 +8719,7 @@ function PosTag({p}){
 }
 
 /* ----------------------------- menu / splash --------------------------- */
-function MainMenu({onLoad, onNew}){
+function MainMenu({onLoad, onNew, onWeekly}){
   const [slots, setSlots] = useState(listSlots());
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-6">
@@ -8572,6 +8727,7 @@ function MainMenu({onLoad, onNew}){
       <div className="text-slate-400 mb-6">Soccer — manage your club to glory</div>
       <div className="w-full max-w-md space-y-3">
         <button onClick={onNew} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-900 font-bold">New Franchise</button>
+        <WeeklyEntry onPlay={onWeekly} />
         {slots.length>0 && <div className="text-slate-400 text-sm mt-4 mb-1">Your saves</div>}
         {slots.map(s=>(
           <div key={s.id} className="flex items-center gap-2 bg-[#101a30] border border-[#1d2940] rounded-xl p-3">

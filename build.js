@@ -48,6 +48,10 @@ function copyGame(slug) {
   const index = path.join(dest, "index.html");
   if (!fs.existsSync(index)) throw new Error(`${slug}: no index.html`);
   edit(index, s => s.replace(/<\/body>(?![\s\S]*<\/body>)/, homeButton(IOS ? "../index.html" : "../") + "</body>"));
+  // The weekly challenge's shared half (week seed, result text, card and banner), inlined for
+  // the same reason as the theme: one file per game, working offline.
+  const weekly = fs.readFileSync(path.join(ROOT, "shared", "weekly.js"), "utf8");
+  edit(index, s => s.replace("</head>", () => `<script id="pgm-weekly">\n${weekly}</script>\n</head>`));
   // The house look (football's) is laid over the other games here rather than in their sources:
   // theme/pgm-theme.css + .js are inlined, so each game still ships as one file and works offline.
   if (slug !== "football") {
