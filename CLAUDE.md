@@ -251,6 +251,28 @@ names and wording in all four games (`// ===== WILL HE JOIN? =====`; football `s
   the same good players turn a weak or low-tier club down far more, 35% over the ask wins most
   back, and the answer is fixed.
 
+## Player agents (Dec 2026, all four games)
+
+Every player has a named agent, each agent has many clients, and agents remember how the USER's
+club treats them. Engine block `// ===== PLAYER AGENTS =====` is the same in all four games
+(football: `src/05j-agents.js`, pro careers only); change all four together.
+
+- **Who:** 36 invented names; `agentOf(p)` hashes the player id. Nothing is stored on players.
+- **Styles** scale reactions only (a neutral relationship changes no price): Hard bargainer
+  (takes lowballs harder, moves price more), Loyal (moves the signing chance more, fades slowest),
+  Money first (cares less about history; money itself moves their client 25% more).
+- **Saved:** only `G.agentRel = {club, season, v: {agent: -100…100}, done: {playerId: [worst, best]}}`.
+  A manager who moves club starts neutral. Old saves have none, so they load neutral.
+- **Events:** an offer under 92% of the ask −10 to −35; signing at 98%+ +10 to +25; release,
+  buyout or termination −25 (×style). A player counts once each way per season, so re-signing him
+  repeatedly can't farm goodwill. His own deals this season never change HIS price or chance.
+- **Effect:** `joinChance` ± up to 25 points, asking money ± up to 10%, then fades each season.
+- **User only:** no RNG draws, AI clubs unaffected, weekly challenge worlds unchanged.
+- **UI:** "🤝 Agent: name · style · Relationship: word" on the player card and contract screens.
+- **To make a lowball possible** (new with this feature): soccer's and hockey's "Your offer vs his
+  ask" picker has −20% / −10%, and baseball's offer button stays pressable when the money is short.
+- **Test:** `node <game>/tools/simtest.js agents`.
+
 ## Weekly challenge (Dec 2026, all four games)
 
 Same club, same problem and one clear goal for everyone in a given week, seeded from the ISO week
