@@ -24,4 +24,4 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 - [x] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [x] hockey (last; another session is editing `hockey/`)
 - [x] browser check (127.0.0.1:8167)
-- [ ] all four full harnesses, docs in CLAUDE.md, commit. No push, no merge.
+- [x] all four harnesses pass (soccer 339, baseball 241, football 229, hockey 1819), docs, local commits. Not pushed, not merged.
