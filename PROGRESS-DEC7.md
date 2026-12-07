@@ -12,7 +12,7 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 ## Steps
 - [x] shared/weekly.js + build.js
 - [x] soccer: setup, save routing, UI, harness check `weekly`
-- [ ] baseball
+- [x] baseball
 - [ ] hockey
 - [ ] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [ ] browser check at http://127.0.0.1:8150/

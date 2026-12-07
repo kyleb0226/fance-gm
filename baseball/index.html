@@ -71,7 +71,13 @@ const money = m => (m >= 1 ? "$" + m.toFixed(1) + "M" : "$" + round(m * 1000) + 
 // freshly generated players (draft, AAA refill, FA fill) reuse low ids and silently
 // OVERWRITE existing players in the G.players dict. That was the "my players keep
 // disappearing every season" bug (your oldest = lowest-id starters got clobbered first).
-const uid = (() => { let i = 1; const f = () => i++; f.atLeast = n => { if(Number.isFinite(n) && n >= i) i = n + 1; }; return f; })();
+const uid = (() => {
+  let i = 1;
+  const f = () => i++;
+  f.atLeast = n => { if(Number.isFinite(n) && n >= i) i = n + 1; };
+  f.reset = () => { i = 1; };   // only before building a brand-new world (the weekly challenge)
+  return f;
+})();
 
 /* ----------------------------- league rules ----------------------------- */
 // Every rule the commissioner can bend, in one place. `G.rules` holds the active
@@ -2605,6 +2611,7 @@ function updateSlotIndex(G){
 // structured-clones it, far cheaper than JSON+LZ on a deep franchise.
 async function saveGame(G){
   if(!G) return false;
+  if(G.weekly) return weeklySave(G);   // the weekly challenge never takes a save slot
   if(!G.slotId) G.slotId = "s"+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36);
   updateSlotIndex(G);
   try{
@@ -2934,10 +2941,159 @@ function importSave(file, onLoad){
   const r = new FileReader();
   r.onload = e=>{
     try{ const g = migrate(JSON.parse(e.target.result));
+      if(g) delete g.weekly;   // an imported file is always an ordinary career
       if(g && Array.isArray(g.teams)){ onLoad(g); } else { alert("That file isn't a valid Fance GM save."); }
     }catch(err){ alert("Couldn't read that save file."); }
   };
   r.readAsText(file);
+}
+
+// ===== WEEKLY CHALLENGE =====
+// The same club, problem and goal for everyone in a given week (shared/weekly.js has the week
+// seed, result text and UI). One regular season; saved apart from the save slots under
+// "pgweekly_slot". Harness: node baseball/tools/simtest.js weekly
+const WEEKLY_KEY = "pgweekly_slot";
+
+const WEEKLY_PROBLEMS = [
+  { id:"suspensions", name:"Suspensions",
+    text:"Your three best hitters are suspended for the first 50 days." },
+  { id:"injuries", name:"Injury crisis",
+    text:"Your four best players are on the injured list for the first 60 days." },
+  { id:"firesale", name:"Fire sale",
+    text:"Ownership has traded your three best players to a division rival." },
+];
+
+function weeklyClubId(week){
+  return PGMWeekly.pickFor(week, "baseball", "club", TEAM_DEFS.map((d, i) => i));
+}
+
+// What the menu card shows. Cheap: no world is built.
+function weeklyBrief(week){
+  const [city, nick, , , , full] = TEAM_DEFS[weeklyClubId(week)];
+  const problem = PGMWeekly.pickFor(week, "baseball", "problem", WEEKLY_PROBLEMS);
+  return {
+    week, team: full || `${city} ${nick}`, problemName: problem.name, problemText: problem.text,
+    problemId: problem.id,
+    goalText: "A top record in the majors (the exact rank shows when you start)",
+  };
+}
+
+// A club's quality for ranking: the average rating of its 13 best players.
+function weeklyStrength(G, teamId){
+  const best = rosterOf(G, teamId).map(p => p.ovr).sort((a, b) => b - a).slice(0, 13);
+  return best.reduce((sum, v) => sum + v, 0) / (best.length || 1);
+}
+
+// Applies the week's problem to the user's club.
+function weeklyHandicap(G, problemId){
+  const club = G.teams[G.userTeamId];
+  const best = rosterOf(G, club.id).sort((a, b) => b.ovr - a.ovr || a.id - b.id);
+  if(problemId === "suspensions"){
+    best.filter(p => !p.isP).slice(0, 3).forEach(p => { p.susp = { days:50, desc:"league suspension" }; });
+  }
+  if(problemId === "injuries"){
+    best.slice(0, 4).forEach(p => {
+      const list = p.isP ? INJ_PIT : INJ_HIT;
+      p.injury = { days:60, desc:list[0], season:G.season };
+    });
+  }
+  if(problemId === "firesale"){
+    const rival = G.teams
+      .filter(t => t.id !== club.id && t.league === club.league && t.division === club.division)
+      .sort((a, b) => weeklyStrength(G, b.id) - weeklyStrength(G, a.id) || a.id - b.id)[0];
+    best.slice(0, 3).forEach(p => { p.teamId = rival.id; });
+    autoSetLineups(rival, G.players);
+  }
+  autoSetLineups(club, G.players);
+}
+
+// The rank to reach: where the full roster ranks among all clubs, plus five places of slack
+// for the problem. Never better than 3rd, never worse than 25th.
+function weeklyTarget(G){
+  const mine = weeklyStrength(G, G.userTeamId);
+  const rank = 1 + G.teams.filter(t => weeklyStrength(G, t.id) > mine).length;
+  return clamp(rank + 5, 3, G.teams.length - 5);
+}
+
+// Builds this week's career. The same week always gives the same world.
+function weeklyNewGame(week, attempt){
+  const brief = weeklyBrief(week);
+  const seed = PGMWeekly.seedFor(week, "baseball");
+  const G = PGMWeekly.withSeed(seed, () => {
+    uid.reset();
+    setRng(null);   // point the game's generator at the seeded Math.random
+    const g = newGame(weeklyClubId(week), { ruleVotes:false });
+    const target = weeklyTarget(g);
+    weeklyHandicap(g, brief.problemId);
+    g.weekly = {
+      sport:"baseball", week, attempt, clubId:g.userTeamId, team:brief.team, target,
+      problemName:brief.problemName, problemText:brief.problemText,
+      goalText:`Finish with one of the ${target} best records in the majors`,
+      result:null,
+    };
+    return g;
+  });
+  setRng(null);   // back to the real Math.random for the season itself
+  G.slotId = null;
+  return G;
+}
+
+// Rank of the challenge club by winning percentage; clubs level with it share the rank.
+function weeklyRank(G){
+  const club = G.teams[G.weekly.clubId];
+  return 1 + G.teams.filter(t => pct(t) > pct(club)).length;
+}
+
+// Locks the result when the regular season ends. Called by enterPlayoffs.
+function weeklyJudge(G){
+  const w = G.weekly;
+  if(!w || w.result) return;
+  const club = G.teams[w.clubId];
+  const stayed = G.userTeamId === w.clubId;
+  const rank = weeklyRank(G);
+  const met = stayed && rank <= w.target;
+  const line = stayed ? `went ${club.w}-${club.l}, ${ordinal(rank)} best record` : "left the club";
+  const quality = stayed ? (G.teams.length - rank) / (G.teams.length - 1) : 0;
+  w.result = { met, line, score: PGMWeekly.score(met, quality), attempt: w.attempt };
+  PGMWeekly.saveResult(w.sport, w.week, w.result);
+}
+
+// One line for the banner while the season is on.
+function weeklyProgress(G){
+  const club = G.teams[G.weekly.clubId];
+  if(!(club.w + club.l)) return "The season has not started";
+  return `Now ${club.w}-${club.l}, ${ordinal(weeklyRank(G))} best record`;
+}
+
+// The challenge's own storage: IndexedDB first, localStorage if that is unavailable.
+async function weeklySave(G){
+  try{ await idbSet(WEEKLY_KEY, G); return true; }
+  catch(e){ return writeKey(WEEKLY_KEY, G); }
+}
+async function weeklyLoad(){
+  let raw = null;
+  try{ raw = await idbGet(WEEKLY_KEY); }catch(e){}
+  if(raw == null){ try{ raw = localStorage.getItem(WEEKLY_KEY); }catch(e){} }
+  if(raw == null) return null;
+  const g = (typeof raw === "object") ? raw : decodeSaveStr(raw);
+  return g ? migrate(g) : null;
+}
+
+// The menu card: builds a new attempt or reloads the saved one, then hands G to onPlay.
+function WeeklyEntry({onPlay}){
+  const [busy, setBusy] = useState(false);
+  if(typeof PGMWeekly === "undefined") return null;   // only present in a build (shared/weekly.js)
+  const brief = weeklyBrief(PGMWeekly.weekId());
+  const start = () => {
+    setBusy(true);
+    // Let "Building…" paint before the world generator takes over the page.
+    setTimeout(() => {
+      const attempt = PGMWeekly.startAttempt("baseball", brief.week);
+      onPlay(weeklyNewGame(brief.week, attempt));
+    }, 30);
+  };
+  const resume = () => weeklyLoad().then(g => { if(g) onPlay(g); else alert("No saved attempt found."); });
+  return <PGMWeekly.Card sport="baseball" brief={brief} busy={busy} onStart={start} onResume={resume} />;
 }
 
 /* ----------------------------- new game -------------------------------- */
@@ -3031,7 +3187,8 @@ function App(){
     return ()=>window.removeEventListener("keydown", onKey);
   }, []);
 
-  if(screen==="menu") return <MainMenu onLoad={openSlot} onNew={()=>setScreen("splash")} />;
+  const playWeekly = g => { commit(g); setTab("hub"); setScreen("play"); };
+  if(screen==="menu") return <MainMenu onLoad={openSlot} onNew={()=>setScreen("splash")} onWeekly={playWeekly} />;
   if(screen==="splash" || !G) return <Splash onStart={(id,opts)=>{
     const g=newGame(id,Object.assign({ruleVotes:true},opts)); g.slotId=null;
     if(opts && opts.fantasy){ startFantasyDraft(g); fantasyAutoUntilUser(g); }
@@ -3114,6 +3271,7 @@ function App(){
       </nav>
 
       <main className="p-4 max-w-6xl mx-auto">
+        {G.weekly && typeof PGMWeekly!=="undefined" && <PGMWeekly.Banner weekly={G.weekly} progress={weeklyProgress(G)} />}
         {tab==="hub" && <Hub G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="inbox" && <InboxView G={G} commit={commit} tShow={tShow} setTab={setTab} />}
         {tab==="roster" && <Roster G={G} team={user} commit={commit} />}
@@ -4039,7 +4197,7 @@ function FantasyDraftScreen({G, commit, tShow}){
 /* ----------------------------- Main Menu ------------------------------- */
 // Title screen: lists every saved franchise (most-recent first = "Continue"), load/delete,
 // or start a new one. Going here from the header autosaves the active game first.
-function MainMenu({onLoad, onNew}){
+function MainMenu({onLoad, onNew, onWeekly}){
   const [slots,setSlots]=useState(()=>listSlots());
   const del = id => { if(confirm("Delete this saved franchise? This can't be undone.")){ deleteSlot(id); setSlots(listSlots()); } };
   const fmtDate = ts => { try{ return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric"}); }catch(e){ return ""; } };
@@ -4050,6 +4208,7 @@ function MainMenu({onLoad, onNew}){
         <div className="text-slate-400 text-sm mt-1">Baseball — your franchises</div>
       </div>
       <div className="w-full max-w-lg space-y-3">
+        <WeeklyEntry onPlay={onWeekly} />
         {slots.length===0 && <Card><div className="text-sm text-slate-400 text-center py-3">No saved franchises yet — start one below.</div></Card>}
         {slots.map((s,i)=>(
           <Card key={s.id} className={i===0?"border-emerald-700/50":""}>
@@ -8518,6 +8677,7 @@ function updateMoraleAndStatus(G){
 function enterPlayoffs(G){
   finishBACup(G);     // make sure the season's BA Cup has a winner before the season closes
   evalOwnerMandate(G);   // grade the user's owner mandate while standings are final
+  weeklyJudge(G);        // weekly challenge: lock the result on the final standings
   computeAwards(G);   // hand out hardware while season stats are still live
   recordFranchiseRecords(G);   // update each club's all-time record book before stats reset
   accumulateAllTime(G);        // grow each club's career all-time leaderboards (before stats reset)

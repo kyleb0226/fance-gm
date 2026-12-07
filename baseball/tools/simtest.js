@@ -21,7 +21,7 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
-const EXPORTS = ["joinChance","willJoin","joinClubLevel","teamSituation",
+const EXPORTS = ["weeklyNewGame","weeklyBrief","saveGame","listSlots","joinChance","willJoin","joinClubLevel","teamSituation",
   "estValue", "playerValue", "perfOvr",
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxOffer",
@@ -94,8 +94,12 @@ function loadGame() {
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  // The weekly challenge's shared half, which build.js inlines into the page.
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "..", "shared", "weekly.js"), "utf8"), sandbox);
   vm.runInContext(code, sandbox, { filename: "app-src.js" });
   const A = sandbox.__APP__;
+  A.PGMWeekly = sandbox.PGMWeekly;
+  A.localStorage = sandbox.localStorage;
   const missing = EXPORTS.filter(n => A[n] === undefined);
   if (missing.length) console.log(`  \x1b[33m! not exported: ${missing.join(", ")}\x1b[0m`);
   return A;
@@ -121,6 +125,31 @@ const teamGames = t => t.w + t.l;
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Weekly challenge (Dec 2026): one week = one setup, kept apart from the save slots.
+  weekly(A) {
+    section("Weekly challenge");
+    const fingerprint = week => JSON.stringify(A.weeklyNewGame(week, 1));
+    const first = fingerprint("2026-W50");
+    A.newGame(5);   // unrelated play in between must not change the week's setup
+    ok(fingerprint("2026-W50") === first, "the same week gives exactly the same world, twice");
+    ok(fingerprint("2026-W51") !== first, "another week gives another world");
+    const weeks = Array.from({ length: 52 }, (_, i) => A.weeklyBrief("2027-W" + String(i + 1).padStart(2, "0")));
+    ok(new Set(weeks.map(b => b.team)).size > 15, "a year of weeks rotates through many clubs");
+    ok(new Set(weeks.map(b => b.problemId)).size === 3, "every problem comes up in a year");
+    // All three problems can be set up and played to a result.
+    const byProblem = new Map(weeks.map(b => [b.problemId, b.week]));
+    A.localStorage.setItem("pocketgm_slots", "[]");
+    for (const [problem, week] of byProblem) {
+      const G = A.weeklyNewGame(week, 2);
+      A.saveGame(G);
+      simRegularSeason(A, G);
+      if (G.phase === "regular") A.enterPlayoffs(G);
+      const r = G.weekly.result;
+      ok(!!r && r.met === r.score >= 500, `${problem}: ${G.weekly.team}, ${G.weekly.goalText} → ${r && r.line}`);
+    }
+    ok(A.listSlots().length === 0, "saving a challenge adds nothing to the save slots");
+  },
+
   // Players can say no (Dec 2026): a weak club is turned down more often than a strong one by
   // the same kind of player, money over the ask wins players back, and the answer is fixed.
   joinRefusals(A) {
