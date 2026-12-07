@@ -21,7 +21,9 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 
 // Everything the checks below need to reach inside the app bundle.
-const EXPORTS = ["weeklyNewGame","weeklyBrief","saveGame","listSlots","joinChance","willJoin","joinClubLevel","teamSituation",
+const EXPORTS = [
+  "agentOf", "agentRelation", "agentOffer", "agentRelease", "agentsSeasonDrift", "agentAskMult", "agentChanceShift", "joinChance", "migrate",
+  "weeklyNewGame","weeklyBrief","saveGame","listSlots","joinChance","willJoin","joinClubLevel","teamSituation",
   "estValue", "playerValue", "perfOvr",
   // Football Manager layer (Dec 2026)
   "inboxList", "inboxAdd", "inboxReply", "inboxSync", "inboxBlocking", "inboxWaiting", "inboxPresser", "inboxOffer",
@@ -148,6 +150,77 @@ const CHECKS = {
       ok(!!r && r.met === r.score >= 500, `${problem}: ${G.weekly.team}, ${G.weekly.goalText} → ${r && r.line}`);
     }
     ok(A.listSlots().length === 0, "saving a challenge adds nothing to the save slots");
+  },
+
+  // Player agents (Dec 2026): how you treat one client moves the agent's other clients, within
+  // bounds, for your club only; AI results and old saves are untouched.
+  agents(A) {
+    section("Player agents (relationship, price, AI untouched)");
+    const G = A.newGame(29, { seed: 41 });
+    const me = G.userTeamId, other = G.userTeamId === 0 ? 1 : 0;
+    const players = Object.values(G.players).filter(p => !p.retired && p.teamId !== me);
+    // clients of one agent whose chance is mid-range, so a nudge in either direction can show
+    const byAgent = {};
+    players.forEach(p => {
+      const c = A.joinChance(G, p, me, 1);
+      if (c > 0.2 && c < 0.75) (byAgent[A.agentOf(p).i] = byAgent[A.agentOf(p).i] || []).push(p);
+    });
+    const group = Object.values(byAgent).sort((x, y) => y.length - x.length)[0] || [];
+    ok(group.length >= 2, `one agent has several clients to test with (${group.length})`);
+    const [a, b] = group;
+    const base = A.joinChance(G, b, me, 1), elsewhere = A.joinChance(G, b, other, 1);
+    ok(A.agentRelation(G, b) === 0 && A.agentAskMult(G, b) === 1, "a new career starts neutral");
+
+    A.agentOffer(G, a, 0.8, false);
+    const sour = A.joinChance(G, b, me, 1);
+    ok(A.agentRelation(G, b) < 0 && sour < base,
+      `lowballing one client lowers another's chance (${base.toFixed(2)} → ${sour.toFixed(2)})`);
+    ok(A.agentAskMult(G, b) > 1, "and he asks a little more");
+    ok(A.agentAskMult(G, a) === 1, "the lowballed player's own price doesn't move mid-talks");
+    const once = A.agentRelation(G, b);
+    A.agentOffer(G, a, 0.8, false);
+    ok(A.agentRelation(G, b) === once, "repeating the same lowball doesn't stack");
+    ok(A.joinChance(G, b, other, 1) === elsewhere, "other clubs are unaffected");
+
+    delete G.agentRel;
+    A.agentOffer(G, a, 1, true);
+    const warm = A.joinChance(G, b, me, 1);
+    ok(warm > base && A.agentAskMult(G, b) < 1, `a fair deal raises it (${base.toFixed(2)} → ${warm.toFixed(2)})`);
+
+    delete G.agentRel;
+    players.filter(p => A.agentOf(p).i === A.agentOf(a).i).slice(0, 60).forEach(p => A.agentRelease(G, p));
+    ok(A.agentRelation(G, a) >= -100, `the relationship is bounded (${A.agentRelation(G, a)})`);
+    ok(Math.abs(A.agentChanceShift(G, a, me)) <= 0.25 && A.agentAskMult(G, a) <= 1.1,
+      `so are its effects (chance ${A.agentChanceShift(G, a, me).toFixed(2)}, ask x${A.agentAskMult(G, a).toFixed(3)})`);
+    const before = A.agentRelation(G, a);
+    A.agentsSeasonDrift(G);
+    ok(A.agentRelation(G, a) > before && A.agentRelation(G, a) < 0, "it fades toward neutral each season");
+
+    // AI results: the same dice play the same league with or without a sour book
+    const play = sour => {
+      const real = Math.random;
+      let n = 777;
+      Math.random = () => { n = (n * 48271) % 2147483647; return n / 2147483647; };
+      try {
+        const W = A.newGame(0, { seed: 8 });
+        if (sour) {
+          const v = {};
+          for (let i = 0; i < 36; i++) v[i] = -100;
+          W.agentRel = { club: W.userTeamId, season: W.season, v, done: {} };
+        }
+        for (let i = 0; i < 12; i++) A.simDay(W);
+        return W.teams.map(t => `${t.w}:${t.rs}:${t.ra}`).join(',');
+      } finally { Math.random = real; }
+    };
+    ok(play(false) === play(true), "AI results are unchanged by your relationships");
+
+    // an old save has no book at all
+    const old = JSON.parse(JSON.stringify(A.newGame(3, { seed: 6 })));
+    delete old.agentRel;
+    A.migrate(old);
+    const p = Object.values(old.players)[0];
+    ok(!old.agentRel && A.agentRelation(old, p) === 0 && A.joinChance(old, p, old.userTeamId, 1) > 0,
+      "an old save loads with neutral relationships");
   },
 
   // Players can say no (Dec 2026): a weak club is turned down more often than a strong one by

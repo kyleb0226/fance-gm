@@ -19,8 +19,8 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 - Soccer's (and hockey's) pay picker gains -20% / -10%, or there is no way to lowball.
 
 ## Steps
-- [ ] soccer: engine, UI, harness check `agents`
-- [ ] baseball
+- [x] soccer: engine, UI, harness check `agents`
+- [x] baseball
 - [ ] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [ ] hockey (last; another session is editing `hockey/`)
 - [ ] browser check (127.0.0.1, NOT port 8150)
