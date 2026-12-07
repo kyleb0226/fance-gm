@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, "..");
 
 // Top-level const/let don't become vm globals, so the epilogue publishes these.
 const EXPORTS = [
+  "weeklyNewGame", "weeklyBrief", "saveGame", "slotMeta",
   "joinChance", "willJoin", "joinClubLevel", "teamStrength", "negotiate", "askingPrice",
   "estValue", "marketValue",
   // Football Manager layer (Dec 2026)
@@ -174,9 +175,12 @@ function loadGame() {
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  // The weekly challenge's shared half, which build.js inlines into the page.
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "..", "shared", "weekly.js"), "utf8"), sandbox);
   vm.runInContext(code, sandbox, { filename: "app-src.js" });
 
   const A = sandbox.__APP__;
+  A.PGMWeekly = sandbox.PGMWeekly;
   const missing = EXPORTS.filter((n) => A[n] === undefined);
   if (missing.length) console.log(`  \x1b[33m! not exported: ${missing.join(", ")}\x1b[0m`);
   return A;
@@ -211,6 +215,33 @@ function gamesPerTeam(G) {
 
 /* --------------------------------- checks -------------------------------- */
 const CHECKS = {
+  // Weekly challenge (Dec 2026): one week = one setup, kept apart from the save slots.
+  weekly(A) {
+    section("Weekly challenge");
+    const fingerprint = (week) => JSON.stringify(A.weeklyNewGame(week, 1));
+    const first = fingerprint("2026-W50");
+    A.newGame(5);   // unrelated play in between must not change the week's setup
+    ok(fingerprint("2026-W50") === first, "the same week gives exactly the same world, twice");
+    ok(fingerprint("2026-W51") !== first, "another week gives another world");
+    const weeks = Array.from({ length: 52 }, (_, i) => A.weeklyBrief("2027-W" + String(i + 1).padStart(2, "0")));
+    ok(new Set(weeks.map((b) => b.team)).size > 15, "a year of weeks rotates through many clubs");
+    ok(new Set(weeks.map((b) => b.problemId)).size === 3, "every problem comes up in a year");
+    // All three problems can be set up and played to a result.
+    const byProblem = new Map(weeks.map((b) => [b.problemId, b.week]));
+    for (const [problem, week] of byProblem) {
+      const G = A.weeklyNewGame(week, 2);
+      A.saveGame(G, 0);
+      A.simDays(G, G.schedule.length);
+      const r = G.weekly.result;
+      ok(!!r && r.met === r.score >= 500, `${problem}: ${G.weekly.team}, ${G.weekly.goalText} → ${r && r.line}`);
+      if (problem === "deduction") {
+        const t = G.teams[G.weekly.clubId];
+        ok(t.pts === t.w * 2 + t.otl - 10, `the 10-point deduction is still there at the end (${t.pts} points)`);
+      }
+    }
+    ok(A.slotMeta(0) === null, "saving a challenge takes no save slot");
+  },
+
   // Real NHL clubs (Nov 2026), and an old invented-club save converting to them.
   realTeams(A) {
     section("Real NHL clubs");

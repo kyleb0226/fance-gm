@@ -2963,11 +2963,35 @@ const WEEKLY_PROBLEMS = [
     text:"Ownership has traded your three best players to a division rival." },
 ];
 
-function weeklyClubId(week){
-  return PGMWeekly.pickFor(week, "baseball", "club", TEAM_DEFS.map((d, i) => i));
+// Builds the week's untouched world with `userTeamId` in charge. The same week always gives
+// the same rosters, whichever club you run.
+function weeklyWorld(week, userTeamId){
+  const seed = PGMWeekly.seedFor(week, "baseball");
+  const G = PGMWeekly.withSeed(seed, () => {
+    uid.reset();
+    setRng(null);   // point the game's generator at the seeded Math.random
+    return newGame(userTeamId, { ruleVotes:false });
+  });
+  setRng(null);   // back to the real Math.random
+  return G;
 }
 
-// What the menu card shows. Cheap: no world is built.
+// The week's club comes from the weaker half of that week's world, so there is something to
+// overcome.
+const weeklyClubs = {};   // week -> club id, because the menu asks on every redraw
+function weeklyClubId(week){
+  if(weeklyClubs[week] == null){
+    const probe = weeklyWorld(week, 0);
+    const weakestFirst = probe.teams
+      .map(t => t.id)
+      .sort((a, b) => weeklyStrength(probe, a) - weeklyStrength(probe, b) || a - b);
+    const weakerHalf = weakestFirst.slice(0, Math.ceil(weakestFirst.length / 2));
+    weeklyClubs[week] = PGMWeekly.pickFor(week, "baseball", "club", weakerHalf);
+  }
+  return weeklyClubs[week];
+}
+
+// What the menu card shows.
 function weeklyBrief(week){
   const [city, nick, , , , full] = TEAM_DEFS[weeklyClubId(week)];
   const problem = PGMWeekly.pickFor(week, "baseball", "problem", WEEKLY_PROBLEMS);
@@ -3018,22 +3042,16 @@ function weeklyTarget(G){
 // Builds this week's career. The same week always gives the same world.
 function weeklyNewGame(week, attempt){
   const brief = weeklyBrief(week);
-  const seed = PGMWeekly.seedFor(week, "baseball");
-  const G = PGMWeekly.withSeed(seed, () => {
-    uid.reset();
-    setRng(null);   // point the game's generator at the seeded Math.random
-    const g = newGame(weeklyClubId(week), { ruleVotes:false });
-    const target = weeklyTarget(g);
-    weeklyHandicap(g, brief.problemId);
-    g.weekly = {
-      sport:"baseball", week, attempt, clubId:g.userTeamId, team:brief.team, target,
-      problemName:brief.problemName, problemText:brief.problemText,
-      goalText:`Finish with one of the ${target} best records in the majors`,
-      result:null,
-    };
-    return g;
-  });
-  setRng(null);   // back to the real Math.random for the season itself
+  const G = weeklyWorld(week, weeklyClubId(week));
+  const target = weeklyTarget(G);
+  // The handicap draws nothing at random, so it needs no seed.
+  weeklyHandicap(G, brief.problemId);
+  G.weekly = {
+    sport:"baseball", week, attempt, clubId:G.userTeamId, team:brief.team, target,
+    problemName:brief.problemName, problemText:brief.problemText,
+    goalText:`Finish with one of the ${target} best records in the majors`,
+    result:null,
+  };
   G.slotId = null;
   return G;
 }

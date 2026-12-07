@@ -3057,6 +3057,160 @@ function restFor(G, teamId) {
 
 /* -------------------------------- new game -------------------------------- */
 
+// ===== WEEKLY CHALLENGE =====
+// The same club, problem and goal for everyone in a given week (shared/weekly.js has the week
+// seed, result text and UI). One regular season; saved apart from the three save slots under
+// "pgmh:weekly". Harness: node hockey/tools/simtest.js weekly
+const WEEKLY_KEY = "pgmh:weekly";
+
+const WEEKLY_PROBLEMS = [
+  { id:"deduction", name:"Points deduction",
+    text:"The league has docked you 10 points before opening night." },
+  { id:"injuries", name:"Injury crisis",
+    text:"Your four best players are injured for the first 25 days." },
+  { id:"firesale", name:"Fire sale",
+    text:"Ownership has traded your three best players to a division rival." },
+];
+
+// The week's club comes from the weaker half of that week's world, so there is something to
+// overcome. Rosters don't depend on which club you run, so a throwaway world can be ranked.
+const weeklyClubs = {};   // week -> club id, because the menu asks on every redraw
+function weeklyClubId(week) {
+  if (weeklyClubs[week] == null) {
+    const seed = PGMWeekly.seedFor(week, "hockey");
+    const probe = PGMWeekly.withSeed(seed, () => newGame(0, { seed, ruleVotes: false }));
+    const weakestFirst = probe.teams
+      .map((t) => t.id)
+      .sort((a, b) => teamStrength(probe, a) - teamStrength(probe, b) || a - b);
+    const weakerHalf = weakestFirst.slice(0, Math.ceil(weakestFirst.length / 2));
+    weeklyClubs[week] = PGMWeekly.pickFor(week, "hockey", "club", weakerHalf);
+  }
+  return weeklyClubs[week];
+}
+
+// What the menu card shows.
+function weeklyBrief(week) {
+  const def = TEAMS[weeklyClubId(week)];
+  const problem = PGMWeekly.pickFor(week, "hockey", "problem", WEEKLY_PROBLEMS);
+  return {
+    week, team: `${def.city} ${def.name}`, problemName: problem.name, problemText: problem.text,
+    problemId: problem.id,
+    goalText: "A top league finish (the exact rank shows when you start)",
+  };
+}
+
+// Applies the week's problem to the user's club.
+function weeklyHandicap(G, problemId) {
+  const club = G.teams[G.userTeam];
+  const best = rosterOf(G, club.id).slice().sort((a, b) => b.ovr - a.ovr || a.id - b.id);
+  if (problemId === "deduction") club.pts -= 10;
+  if (problemId === "injuries") {
+    best.slice(0, 4).forEach((p) => { p.inj = 25; p.injDesc = "upper body"; });
+  }
+  if (problemId === "firesale") {
+    const rival = G.teams
+      .filter((t) => t.id !== club.id && t.div === club.div)
+      .sort((a, b) => teamStrength(G, b.id) - teamStrength(G, a.id) || a.id - b.id)[0];
+    best.slice(0, 3).forEach((p) => { p.teamId = rival.id; });
+    rival.lines = autoLines(G, rival.id);
+  }
+  club.lines = autoLines(G, club.id);
+}
+
+// The rank to reach: where the full roster ranks among all clubs, plus five places of slack
+// for the problem. Never better than 3rd, never worse than six off the bottom.
+function weeklyTarget(G) {
+  const mine = teamStrength(G, G.userTeam);
+  const rank = 1 + G.teams.filter((t) => teamStrength(G, t.id) > mine).length;
+  return clamp(rank + 5, 3, G.teams.length - 6);
+}
+
+// Builds this week's career. The same week always gives the same world: hockey's generator
+// runs entirely off the seed it is given.
+function weeklyNewGame(week, attempt) {
+  const brief = weeklyBrief(week);
+  const seed = PGMWeekly.seedFor(week, "hockey");
+  return PGMWeekly.withSeed(seed, () => {
+    const G = newGame(weeklyClubId(week), { seed, ruleVotes: false });
+    const target = weeklyTarget(G);
+    weeklyHandicap(G, brief.problemId);
+    G.weekly = {
+      sport: "hockey", week, attempt, clubId: G.userTeam, team: brief.team, target,
+      problemName: brief.problemName, problemText: brief.problemText,
+      goalText: `Finish ${ordinal(target)} or better in the league on points`,
+      result: null,
+    };
+    return G;
+  });
+}
+
+// League rank of the challenge club on points; clubs level with it share the rank.
+function weeklyRank(G) {
+  const club = G.teams[G.weekly.clubId];
+  return 1 + G.teams.filter((t) => t.pts > club.pts).length;
+}
+
+// Locks the result when the regular season ends. Called by endRegularSeason.
+function weeklyJudge(G) {
+  const w = G.weekly;
+  if (!w || w.result) return;
+  const club = G.teams[w.clubId];
+  const stayed = G.userTeam === w.clubId;
+  const rank = weeklyRank(G);
+  const met = stayed && rank <= w.target;
+  const record = `${club.w}-${club.l}-${club.otl}, ${club.pts} points`;
+  const line = stayed ? `went ${record}, ${ordinal(rank)} of ${G.teams.length}` : "left the club";
+  const quality = stayed ? (G.teams.length - rank) / (G.teams.length - 1) : 0;
+  w.result = { met, line, score: PGMWeekly.score(met, quality), attempt: w.attempt };
+  PGMWeekly.saveResult(w.sport, w.week, w.result);
+}
+
+// One line for the banner while the season is on.
+function weeklyProgress(G) {
+  const club = G.teams[G.weekly.clubId];
+  return club.gp ? `Now ${ordinal(weeklyRank(G))} after ${club.gp} games` : "The season has not started";
+}
+
+// The challenge's own storage. IndexedDB first, so it never takes localStorage room that the
+// three save slots rely on.
+function weeklySave(G) {
+  let payload;
+  try { payload = JSON.stringify({ at: Date.now(), data: G }); } catch (e) { return false; }
+  idbPut(WEEKLY_KEY, payload).catch(() => {
+    try { localStorage.setItem(WEEKLY_KEY, payload); } catch (e) {}
+  });
+  return true;
+}
+function weeklyLoad() {
+  const local = () => unwrap(localStorage.getItem(WEEKLY_KEY));
+  return idbGet(WEEKLY_KEY)
+    .catch(() => null)
+    .then((v) => {
+      const best = unwrap(v) || local();
+      return best ? migrate(best.g) : null;
+    });
+}
+
+// The menu card: builds a new attempt or reloads the saved one, then hands G to onPlay.
+function WeeklyEntry({ onPlay }) {
+  const [busy, setBusy] = useState(false);
+  if (typeof PGMWeekly === "undefined") return null;   // only present in a build (shared/weekly.js)
+  const brief = weeklyBrief(PGMWeekly.weekId());
+  const start = () => {
+    setBusy(true);
+    // Let "Building…" paint before the world generator takes over the page.
+    setTimeout(() => {
+      const attempt = PGMWeekly.startAttempt("hockey", brief.week);
+      onPlay(weeklyNewGame(brief.week, attempt));
+    }, 30);
+  };
+  const resume = () => weeklyLoad().then((g) => {
+    if (g) onPlay(g);
+    else window.alert("No saved attempt found.");
+  });
+  return <PGMWeekly.Card sport="hockey" brief={brief} busy={busy} onStart={start} onResume={resume} />;
+}
+
 function newGame(userTeam, opts) {
   opts = opts || {};
   const G = {
@@ -5307,6 +5461,7 @@ function endRegularSeason(G) {
   const field = new Set();
   G.playoffs.rounds[0].forEach((s) => { field.add(s.hi); field.add(s.lo); });
   field.forEach((id) => G.teams[id].playoffApps++);
+  weeklyJudge(G);   // weekly challenge: lock the result on the final standings
   if (!field.has(G.userTeam)) news(G, "You missed the playoffs.", "bad");
   else news(G, "You're in the playoffs.", "good");
   return G;
@@ -9298,6 +9453,7 @@ function idbDel(key) {
    be lost to an in-flight IndexedDB transaction; IndexedDB is the one with room
    to spare if the save outgrows the 5MB quota. */
 function saveGame(G, slot) {
+  if (G.weekly) return weeklySave(G);   // the weekly challenge never takes a save slot
   const t = G.teams[G.userTeam];
   const at = Date.now();
   let payload;
@@ -11235,6 +11391,8 @@ function Splash({ onStart }) {
         <h1 className="text-2xl sm:text-3xl font-bold">Fance GM <span className="text-sky-400">Hockey</span></h1>
         <p className="text-slate-400 text-sm mt-1">32 clubs, a hard cap, four lines and a Cup.</p>
       </div>
+
+      <WeeklyEntry onPlay={(g) => onStart({ weekly: g })} />
 
       <Section title="Continue" className="p-4">
         <div className="grid sm:grid-cols-3 gap-2 pt-1">
@@ -16684,6 +16842,7 @@ function importSave(file, done) {
         done(null, "That doesn't look like a Fance GM save.");
         return;
       }
+      delete g.weekly;   // an imported file is always an ordinary career
       done(migrate(g), null);
     } catch (e) { done(null, "That file couldn't be read."); }
   };
@@ -17082,6 +17241,7 @@ function App() {
   const notify = useCallback((m) => setToast(m), []);
 
   const start = (opts) => {
+    if (opts.weekly) { setG(opts.weekly); return; }
     if (opts.load != null) {
       Promise.resolve(loadGame(opts.load)).then((g) => { if (g) { setSlot(opts.load); setG(g); } });
       return;
@@ -17248,6 +17408,8 @@ function App() {
       </div>
 
       <div className="max-w-6xl mx-auto p-3">
+        {G.weekly && typeof PGMWeekly !== "undefined"
+          ? <PGMWeekly.Banner weekly={G.weekly} progress={weeklyProgress(G)} /> : null}
         {tab === "home" && <HomeTab G={G} setG={setG} go={go} openPlayer={setPlayer} />}
         {tab === "inbox" && <InboxTab G={G} setG={setG} go={go} />}
         {tab === "roster" && <RosterTab G={G} setG={setG} openPlayer={setPlayer} notify={notify} onCompare={(a, b) => setCompare({ a, b })} />}
@@ -17286,14 +17448,16 @@ function App() {
         <Modal title="Save slots" onClose={() => setShowSlots(false)}>
           <div className="space-y-2">
             <div className="text-sm text-slate-400">
-              You're playing slot {slot + 1}. Saves live in IndexedDB and fall back to local storage.
+              {G.weekly
+                ? "You're playing the weekly challenge, which saves on its own and takes no slot."
+                : `You're playing slot ${slot + 1}. Saves live in IndexedDB and fall back to local storage.`}
             </div>
             {[0, 1, 2].map((s) => (
               <div key={s} className="flex items-center gap-2">
                 <div className="flex-1"><SlotCard slot={s} meta={slotMeta(s)}
                   onLoad={(x) => { Promise.resolve(loadGame(x)).then((g) => { if (g) { setSlot(x); setG(g); setShowSlots(false); } }); }}
                   onDelete={(x) => { deleteSlot(x); setShowSlots(false); }} /></div>
-                {s !== slot ? <button className={btnGhost} onClick={() => { setSlot(s); saveGame(G, s); notify(`Now saving to slot ${s + 1}.`); }}>Save here</button> : null}
+                {s !== slot && !G.weekly ? <button className={btnGhost} onClick={() => { setSlot(s); saveGame(G, s); notify(`Now saving to slot ${s + 1}.`); }}>Save here</button> : null}
               </div>
             ))}
           </div>
