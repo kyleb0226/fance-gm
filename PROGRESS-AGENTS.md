@@ -21,7 +21,7 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 ## Steps
 - [x] soccer: engine, UI, harness check `agents`
 - [x] baseball
-- [ ] football (edit `football/src/`, then `node football/tools/assemble.js`)
+- [x] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [ ] hockey (last; another session is editing `hockey/`)
 - [ ] browser check (127.0.0.1, NOT port 8150)
 - [ ] all four full harnesses, docs in CLAUDE.md, commit. No push, no merge.

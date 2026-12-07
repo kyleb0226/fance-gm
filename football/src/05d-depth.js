@@ -43,7 +43,8 @@ function toggleWish(G, tid){ G.ncWish = G.ncWish || []; const i = G.ncWish.index
 
 /* ----------------------------- contract talks (pro) ----------------------------- */
 const wantYears = p => p.age <= 28 ? 4 : p.age <= 30 ? 3 : p.age <= 32 ? 2 : 1;
-const baseAsk = (G, p) => p.fa ? askFor(G, p, G.uid) : askOf(G, p);
+// What he asks YOU: the market ask, moved by your standing with his agent (05j-agents.js).
+const baseAsk = (G, p) => +((p.fa ? askFor(G, p, G.uid) : askOf(G, p)) * agentAskMult(G, p)).toFixed(2);
 // How the player's side scores an offer against what he's asking: 1.0 or better gets signed.
 function offerScore(G, p, o){ return o.amt * (1 + (o.gtd - .3) * .35) * (1 - Math.abs(o.yrs - wantYears(p)) * .045) / baseAsk(G, p); }
 function negotiate(G, p, o){
@@ -56,12 +57,14 @@ function negotiate(G, p, o){
     // His number is met; he still has to want to play here (05h-willjoin.js). A "no" ends this
     // round without using up one of the four, so a better offer can still win him.
     const yes = willJoin(G, p, G.uid, r, !p.fa);
+    agentOffer(G, p, r, yes.ok);
     if (!yes.ok) return { ok: false, refused: true, msg: yes.msg };
     if (p.fa) signFA(G, p, G.uid, o.yrs, +o.amt.toFixed(2)); else { p.c = { amt: +o.amt.toFixed(2), yrs: o.yrs }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${o.yrs} yr, ${money(o.amt)})`]); }
     p.c.gtd = +o.gtd.toFixed(2); delete G.nego[p.id];
     return { ok: true, msg: r >= 1.12 ? "His agent says yes before you finish the sentence." : "Deal. He signs." };
   }
   s.tries++;
+  agentOffer(G, p, r, false);   // a lowball is remembered
   if (s.tries >= 4 || (r < .72 && chance(.6))) { s.walked = true; return { ok: false, walked: true, msg: r < .72 ? "Insulted, his agent hangs up. Talks are over for this year." : "Four rounds in, his side walks away from the table." }; }
   const wy = wantYears(p), ask = baseAsk(G, p), c = { yrs: wy, gtd: .4, amt: +(ask * (1 - .035 * s.tries) / (1 + (.4 - .3) * .35)).toFixed(2) };
   s.counter = c;

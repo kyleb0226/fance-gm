@@ -84,7 +84,7 @@ function jobOffers(G){
 }
 
 /* --- pro roster moves --- */
-function resign(G, p, yrs){ p.c = { amt: askOf(G, p), yrs: yrs || 3 }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${yrs || 3} yr, ${money(p.c.amt)})`]); }
+function resign(G, p, yrs, amt){ p.c = { amt: amt || askOf(G, p), yrs: yrs || 3 }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${yrs || 3} yr, ${money(p.c.amt)})`]); }
 function releaseP(G, p){ if (p.c && p.c.gtd) { G.dead = G.dead || {}; G.dead[p.tid] = +((G.dead[p.tid] || 0) + p.c.amt * p.c.gtd).toFixed(2); } p.tx.push([G.year, `Released by the ${T(G, p.tid).nick}`]); toFA(G, p); }
 function signFA(G, p, tid, yrs, amt){ const t = T(G, tid); if (G.phase === "off" && p.lastT != null && p.lastT !== tid && p.exp) { const v = playerVal(p); G.faNet = G.faNet || {}; G.faNet[p.lastT] = (G.faNet[p.lastT] || 0) - v; G.faNet[tid] = (G.faNet[tid] || 0) + v; } p.c = { amt: amt || askOf(G, p), yrs: yrs || 2 }; delete p.fa; delete p.expiring; moveP(G, p, tid); if (p.exp == null) p.exp = 0; p.tx.push([G.year, `Signed with the ${t.nick} (${p.c.yrs} yr, ${money(p.c.amt)})`]); }
 const freeAgents = G => Object.values(G.players).filter(p => p.fa).sort((a, b) => b.ovr - a.ovr);
@@ -271,6 +271,7 @@ function advanceOff(G){
     progression(G); fillProRosters(G, true);
     Object.values(G.players).forEach(p => { if (p.ret && !notable(p)) delete G.players[p.id]; if (p.tx.length > 14) p.tx.splice(0, p.tx.length - 14); });
     resolveRuleVote(G);   // an unanswered rule ballot is decided without you; passes stage into pendingRules
+    agentsSeasonDrift(G);
     G._ros = null; G._ovr = null; G.year++; startSeason(G); return;
   }
   G.offStep++;

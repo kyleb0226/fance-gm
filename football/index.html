@@ -1176,7 +1176,7 @@ function jobOffers(G){
 }
 
 /* --- pro roster moves --- */
-function resign(G, p, yrs){ p.c = { amt: askOf(G, p), yrs: yrs || 3 }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${yrs || 3} yr, ${money(p.c.amt)})`]); }
+function resign(G, p, yrs, amt){ p.c = { amt: amt || askOf(G, p), yrs: yrs || 3 }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${yrs || 3} yr, ${money(p.c.amt)})`]); }
 function releaseP(G, p){ if (p.c && p.c.gtd) { G.dead = G.dead || {}; G.dead[p.tid] = +((G.dead[p.tid] || 0) + p.c.amt * p.c.gtd).toFixed(2); } p.tx.push([G.year, `Released by the ${T(G, p.tid).nick}`]); toFA(G, p); }
 function signFA(G, p, tid, yrs, amt){ const t = T(G, tid); if (G.phase === "off" && p.lastT != null && p.lastT !== tid && p.exp) { const v = playerVal(p); G.faNet = G.faNet || {}; G.faNet[p.lastT] = (G.faNet[p.lastT] || 0) - v; G.faNet[tid] = (G.faNet[tid] || 0) + v; } p.c = { amt: amt || askOf(G, p), yrs: yrs || 2 }; delete p.fa; delete p.expiring; moveP(G, p, tid); if (p.exp == null) p.exp = 0; p.tx.push([G.year, `Signed with the ${t.nick} (${p.c.yrs} yr, ${money(p.c.amt)})`]); }
 const freeAgents = G => Object.values(G.players).filter(p => p.fa).sort((a, b) => b.ovr - a.ovr);
@@ -1363,6 +1363,7 @@ function advanceOff(G){
     progression(G); fillProRosters(G, true);
     Object.values(G.players).forEach(p => { if (p.ret && !notable(p)) delete G.players[p.id]; if (p.tx.length > 14) p.tx.splice(0, p.tx.length - 14); });
     resolveRuleVote(G);   // an unanswered rule ballot is decided without you; passes stage into pendingRules
+    agentsSeasonDrift(G);
     G._ros = null; G._ovr = null; G.year++; startSeason(G); return;
   }
   G.offStep++;
@@ -1751,7 +1752,8 @@ function toggleWish(G, tid){ G.ncWish = G.ncWish || []; const i = G.ncWish.index
 
 /* ----------------------------- contract talks (pro) ----------------------------- */
 const wantYears = p => p.age <= 28 ? 4 : p.age <= 30 ? 3 : p.age <= 32 ? 2 : 1;
-const baseAsk = (G, p) => p.fa ? askFor(G, p, G.uid) : askOf(G, p);
+// What he asks YOU: the market ask, moved by your standing with his agent (05j-agents.js).
+const baseAsk = (G, p) => +((p.fa ? askFor(G, p, G.uid) : askOf(G, p)) * agentAskMult(G, p)).toFixed(2);
 // How the player's side scores an offer against what he's asking: 1.0 or better gets signed.
 function offerScore(G, p, o){ return o.amt * (1 + (o.gtd - .3) * .35) * (1 - Math.abs(o.yrs - wantYears(p)) * .045) / baseAsk(G, p); }
 function negotiate(G, p, o){
@@ -1764,12 +1766,14 @@ function negotiate(G, p, o){
     // His number is met; he still has to want to play here (05h-willjoin.js). A "no" ends this
     // round without using up one of the four, so a better offer can still win him.
     const yes = willJoin(G, p, G.uid, r, !p.fa);
+    agentOffer(G, p, r, yes.ok);
     if (!yes.ok) return { ok: false, refused: true, msg: yes.msg };
     if (p.fa) signFA(G, p, G.uid, o.yrs, +o.amt.toFixed(2)); else { p.c = { amt: +o.amt.toFixed(2), yrs: o.yrs }; delete p.expiring; p.tx.push([G.year, `Re-signed with the ${T(G, p.tid).nick} (${o.yrs} yr, ${money(o.amt)})`]); }
     p.c.gtd = +o.gtd.toFixed(2); delete G.nego[p.id];
     return { ok: true, msg: r >= 1.12 ? "His agent says yes before you finish the sentence." : "Deal. He signs." };
   }
   s.tries++;
+  agentOffer(G, p, r, false);   // a lowball is remembered
   if (s.tries >= 4 || (r < .72 && chance(.6))) { s.walked = true; return { ok: false, walked: true, msg: r < .72 ? "Insulted, his agent hangs up. Talks are over for this year." : "Four rounds in, his side walks away from the table." }; }
   const wy = wantYears(p), ask = baseAsk(G, p), c = { yrs: wy, gtd: .4, amt: +(ask * (1 - .035 * s.tries) / (1 + (.4 - .3) * .35)).toFixed(2) };
   s.counter = c;
@@ -2428,7 +2432,9 @@ function joinClubLevel(G, tid){
 function joinChance(G, p, tid, payRatio, own){
   const gap = Math.max(0, p.ovr - joinClubLevel(G, tid) - JOIN_GAP_FREE);
   const pay = (payRatio == null ? 1 : payRatio) - 1;
-  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) + JOIN_PAY_K * pay + (own ? JOIN_OWN_BONUS : 0);
+  const raw = JOIN_BASE - Math.min(JOIN_GAP_MAX, JOIN_GAP_K * gap) +
+    JOIN_PAY_K * agentPayLever(G, p, tid) * pay + (own ? JOIN_OWN_BONUS : 0) +
+    agentChanceShift(G, p, tid);
   return clamp(raw, JOIN_MIN, JOIN_MAX);
 }
 
@@ -2454,6 +2460,7 @@ function joinReason(G, p, tid, payRatio){
   if (gap > 2 && joinWinShare(T(G, tid)) < 0.45) return "wants a winner";
   if (gap > 2) return "wants a better team";
   if (payRatio != null && payRatio < 0.98) return "wants more money";
+  if (agentChanceShift(G, p, tid) <= -0.02) return "his agent is unhappy with you";
   return "keen to sign";
 }
 
@@ -2621,6 +2628,177 @@ function WeeklyEntry({ onPlay }) {
   const failed = () => alert("No saved attempt found.");
   const resume = () => weeklyLoad().then(g => (g ? onPlay(g) : failed())).catch(failed);
   return <PGMWeekly.Card sport="football" brief={brief} busy={busy} onStart={start} onResume={resume} />;
+}
+
+/* ===== 05j-agents.js ===== */
+/* ===== 05j-agents.js =====
+ * Player agents (pro careers only). Engine here; AgentLine is in 11d-ui-depth.js. The user's
+ * offers are recorded in negotiate() (05d), the one-click signings (11-ui-office), releases
+ * (10-ui-tabs) and the holdout story event (06-events); the yearly fade is in advanceOff.
+ */
+// ===== PLAYER AGENTS (Dec 2026) =====
+// Every player has a named agent, and each agent has many clients across the league. Agents
+// remember how YOUR club treats their clients: lowball offers and releases sour them, fair or
+// generous signings warm them, and it fades back toward neutral each season. The relationship
+// nudges your chance of signing the agent's OTHER clients (see WILL HE JOIN?) and what they ask.
+// Same block, names and wording in all four games. AI clubs are never affected.
+//   - Who represents a player is a hash of his id: nothing is stored on players, no RNG draw.
+//   - The save only holds your relationship numbers:
+//     G.agentRel = { club, season, v: {agent: -100…100}, done: {playerId: [worst, best]} }
+// Test: node tools/simtest.js agents
+const AGENT_NAMES = [
+  "Marco Bellini", "Dana Whitlock", "Sven Aalberg", "Priya Raman", "Tony Marchetti", "Ines Carvalho",
+  "Gordon Pike", "Yuki Tanabe", "Leon Fischer", "Rosa Delgado", "Mikhail Orlov", "Claire Dubois",
+  "Sam Okafor", "Henrik Vass", "Nadia Haddad", "Frank Mulroney", "Lucia Ferri", "Pieter de Wolf",
+  "Ange Moreau", "Carl Brandt", "Teresa Quintana", "Viktor Sorin", "Maya Lindqvist", "Joe Castellano",
+  "Amir Soltani", "Beth Harrington", "Rafael Pinto", "Greta Holm", "Dmitri Kovac", "Olu Adeyemi",
+  "Nils Eriksen", "Paula Moretti", "Hugh Callahan", "Sofia Anand", "Bruno Keller", "Jade Mercer",
+];
+// Styles only scale how an agent REACTS, so a neutral relationship changes no price.
+//   sour / warm: how hard a bad / good deal lands. chance / price: how far the relationship
+//   moves the signing chance / the ask. forget: share of it that fades each season.
+//   pay: how much money itself moves his client (offers above or below the ask).
+const AGENT_STYLES = {
+  hard:  { label: "Hard bargainer", blurb: "Takes a low offer badly and prices it in.",
+           sour: 1.5, warm: 0.75, chance: 1.0, price: 1.25, forget: 0.25, pay: 1.0 },
+  loyal: { label: "Loyal", blurb: "Remembers who treated clients well, for a long time.",
+           sour: 1.0, warm: 1.25, chance: 1.25, price: 0.75, forget: 0.15, pay: 1.0 },
+  money: { label: "Money first", blurb: "History matters less than the number on the table.",
+           sour: 1.0, warm: 1.0, chance: 0.6, price: 1.0, forget: 0.35, pay: 1.25 },
+};
+const AGENT_STYLE_KEYS = ["hard", "loyal", "money"];
+const AGENT_REL_MAX = 100;     // relationship runs from -100 (sour) to +100
+const AGENT_CHANCE_K = 0.2;    // a full relationship moves the signing chance 20 points (x style)
+const AGENT_PRICE_K = 0.08;    // ...and the asking money 8% (x style): at most 10% either way
+const AGENT_LOWBALL = 0.92;    // an offer under 92% of the ask is a lowball
+const AGENT_FAIR = 0.98;       // signing at 98%+ of the ask is fair (2% under is rounding)
+const AGENT_RELEASE = 25;      // cutting a client loose costs this much goodwill
+const AGENT_FADED = 3;         // anything smaller than this is forgotten at the season's end
+
+// Which club's treatment is being remembered, and the season it is.
+function agentClub(G) { return G.uid; }
+function agentSeason(G) { return G.year; }
+
+// FNV hash of a string, as the agent dice (not the game's RNG).
+function agentHash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// The style of agent number i.
+function agentStyle(i) { return AGENT_STYLES[AGENT_STYLE_KEYS[i % AGENT_STYLE_KEYS.length]]; }
+
+// His agent: { i, name, style }.
+function agentOf(p) {
+  const i = agentHash("agent|" + p.id) % AGENT_NAMES.length;
+  return { i, name: AGENT_NAMES[i], style: agentStyle(i) };
+}
+
+// Keeps a relationship number inside its limits.
+function agentClamp(v) { return Math.max(-AGENT_REL_MAX, Math.min(AGENT_REL_MAX, v)); }
+
+// Your club's book of relationships, or null if there is none yet. A manager who moves to a new
+// club starts from neutral there.
+function agentBook(G) {
+  const book = G.agentRel;
+  return book && book.club === agentClub(G) ? book : null;
+}
+
+// The same book, created if needed and with this season's deal list.
+function agentBookForWrite(G) {
+  if (!agentBook(G)) G.agentRel = { club: agentClub(G), season: agentSeason(G), v: {}, done: {} };
+  const book = G.agentRel;
+  if (book.season !== agentSeason(G)) { book.season = agentSeason(G); book.done = {}; }
+  return book;
+}
+
+// Your relationship with his agent, as shown on screen.
+function agentRelation(G, p) {
+  const book = agentBook(G);
+  return (book && book.v[agentOf(p).i]) || 0;
+}
+
+// The relationship as it applies to HIM: his own deals this season are left out, so a
+// negotiation never moves its own goalposts. They count with the agent's other clients.
+function agentRelationFor(G, p) {
+  const book = agentBook(G);
+  if (!book) return 0;
+  const own = book.season === agentSeason(G) && book.done[p.id];
+  const mine = own ? own[0] + own[1] : 0;
+  return agentClamp(agentRelation(G, p) - mine);
+}
+
+// Books one good (+) or bad (-) deal. A player counts at most once each way per season, so
+// repeating the same offer or re-signing him over and over can't farm goodwill.
+function agentRecord(G, p, delta) {
+  const book = agentBookForWrite(G);
+  const agent = agentOf(p);
+  const scaled = Math.round(delta * (delta < 0 ? agent.style.sour : agent.style.warm));
+  const was = book.done[p.id] || [0, 0];
+  const now = [Math.min(was[0], scaled), Math.max(was[1], scaled)];
+  const change = now[0] + now[1] - was[0] - was[1];
+  if (!change) return;
+  book.done[p.id] = now;
+  const value = agentClamp((book.v[agent.i] || 0) + change);
+  if (value) book.v[agent.i] = value;
+  else delete book.v[agent.i];
+}
+
+// Call after every offer YOU make. ratio = offer ÷ his ask; signed = did he agree.
+function agentOffer(G, p, ratio, signed) {
+  if (ratio < AGENT_LOWBALL) {
+    // 10 points for a small lowball, rising to 35 at 20% under
+    agentRecord(G, p, -(10 + Math.min(25, (AGENT_LOWBALL - ratio) * 200)));
+  } else if (signed && ratio >= AGENT_FAIR) {
+    // 10 points for a fair deal, rising to 25 at 30% over
+    agentRecord(G, p, 10 + Math.min(15, Math.max(0, ratio - 1) * 50));
+  }
+}
+
+// Call when YOU release one of an agent's clients.
+function agentRelease(G, p) { agentRecord(G, p, -AGENT_RELEASE); }
+
+// At the turn of a season every relationship drifts back toward neutral.
+function agentsSeasonDrift(G) {
+  const book = agentBook(G);
+  if (!book) return;
+  Object.keys(book.v).forEach(i => {
+    const kept = Math.trunc(book.v[i] * (1 - agentStyle(Number(i)).forget));
+    if (Math.abs(kept) < AGENT_FADED) delete book.v[i];
+    else book.v[i] = kept;
+  });
+  book.done = {};
+}
+
+// How much the relationship adds to (or takes from) the chance he joins teamId.
+function agentChanceShift(G, p, teamId) {
+  if (teamId !== agentClub(G)) return 0;
+  return AGENT_CHANCE_K * (agentRelationFor(G, p) / AGENT_REL_MAX) * agentOf(p).style.chance;
+}
+
+// How strongly money itself moves him when teamId is bidding.
+function agentPayLever(G, p, teamId) { return teamId === agentClub(G) ? agentOf(p).style.pay : 1; }
+
+// What to multiply his asking money by when he deals with you (1 = no change).
+function agentAskMult(G, p) {
+  return 1 - AGENT_PRICE_K * (agentRelationFor(G, p) / AGENT_REL_MAX) * agentOf(p).style.price;
+}
+
+// "Very good" … "Sour" for a relationship number.
+function agentMood(rel) {
+  if (rel >= 45) return "Very good";
+  if (rel >= 12) return "Good";
+  if (rel > -12) return "Neutral";
+  if (rel > -45) return "Strained";
+  return "Sour";
+}
+
+// " · asks 5% more" when the relationship moves his price, else "".
+function agentAskNote(G, p) {
+  const pct = Math.round((agentAskMult(G, p) - 1) * 100);
+  if (!pct) return "";
+  return ` · asks ${Math.abs(pct)}% ${pct > 0 ? "more" : "less"}`;
 }
 
 /* ===== 06-events.js ===== */
@@ -2791,7 +2969,7 @@ const EV = {
   /* ---------- pro only ---------- */
   holdout: { mode: "pro", when: G => { const p = uRos(G).filter(p => p.c && p.c.yrs <= 1 && p.ovr >= 82).sort((a, b) => b.ovr - a.ovr)[0]; return p ? { pid: p.id } : null; },
     title: () => "Contract year", body: (G, c) => `${pname(P_(G, c))} is in the last year of his deal and his agent is going public. He wants an extension before he takes another snap.`,
-    opts: [{ l: "Extend him now", d: "+3 years at a 12% raise", fx: (G, c) => { const p = P_(G, c); p.c = { amt: +(askOf(G, p) * 1.12).toFixed(2), yrs: 4 }; moraleUp(G, .8); story(G, p, "Signed a contract extension after a public standoff."); p.tx.push([G.year, `Signed an extension with the ${userTeam(G).nick}`]); return `Done: 4 years, ${money(p.c.amt)} per.`; } },
+    opts: [{ l: "Extend him now", d: "+3 years at a 12% raise", fx: (G, c) => { const p = P_(G, c); p.c = { amt: +(askOf(G, p) * agentAskMult(G, p) * 1.12).toFixed(2), yrs: 4 }; agentOffer(G, p, 1.12, true); moraleUp(G, .8); story(G, p, "Signed a contract extension after a public standoff."); p.tx.push([G.year, `Signed an extension with the ${userTeam(G).nick}`]); return `Done: 4 years, ${money(p.c.amt)} per.`; } },
       { l: "Hold firm until the offseason", d: "He might sit", fx: (G, c) => { const p = P_(G, c); if (chance(.4)) { p.inj = 2; story(G, p, "Sat out two games in a contract dispute."); return "He 'tweaks a hamstring.' Two weeks."; } bump(G, p, 1); story(G, p, "Played through a contract dispute with a chip on his shoulder."); return "He plays angry. It's working (+1)."; } }] },
   rookiewall: { mode: "pro", when: G => { const p = someStarter(G, p => isRookie(G, p)); return p && G.week >= 9 ? { pid: p.id } : null; },
     title: () => "The rookie wall", body: (G, c) => `${pname(P_(G, c))} has never played this many games in a season. The tape shows tired legs.`,
@@ -3485,6 +3663,7 @@ function PlayerPage({ pid, onClose }){
               {!pro && <span>GPA {p.gpa.toFixed(2)}</span>}
             </div>
             {p.tid !== G.uid && estApplies(G, p) && <EstValueLine G={G} p={p} />}
+            {G.mode === "pro" && !p.ret && (p.fa || (t && t.pro)) && <AgentLine G={G} p={p} />}
             {rings.length > 0 && <div className="flex flex-wrap gap-2 mt-2.5">{rings.map((r, i) => <ChampRing key={i} G={G} r={r} />)}</div>}
           </div>
           {hideR
@@ -3843,7 +4022,7 @@ function TeamTab(){
         <Card title="Medical report"><MedReport tid={t.id} /></Card>
         {pro && <Card title="Salary cap"><div className="flex justify-between text-xs mb-1"><span>{money(payroll(G, t.id))} committed</span><span className="text-slate-400">{money(capOf(G))} cap</span></div><HBar v={payroll(G, t.id)} max={capOf(G)} color={capRoom(G, t.id) < 0 ? "#f87171" : "var(--acc)"} h={10} /><div className="text-xs mt-1 text-slate-300">{money(Math.abs(capRoom(G, t.id)))} {capRoom(G, t.id) < 0 ? "over" : "of room"}</div></Card>}
       </div></div>}
-      {tab === "Roster" && <div className="space-y-3"><Card pad><RosterTable G={G} tid={t.id} onRelease={pro ? p => { if (confirm(`Release ${pname(p)}? He becomes a free agent.`)) ui.act(G => releaseP(G, p)); } : null} /></Card><RedshirtCard /></div>}
+      {tab === "Roster" && <div className="space-y-3"><Card pad><RosterTable G={G} tid={t.id} onRelease={pro ? p => { if (confirm(`Release ${pname(p)}? He becomes a free agent.`)) ui.act(G => { agentRelease(G, p); releaseP(G, p); }); } : null} /></Card><RedshirtCard /></div>}
       {tab === "Staff & facilities" && <StaffTab />}
       {tab === "Schedule" && <div className="grid md:grid-cols-2 gap-3"><Card><ScheduleList G={G} tid={t.id} /></Card>{!pro && <Card title="Poll position"><RankChart hist={t.rkHist} color={brightOf(t)} /></Card>}</div>}
       {tab === "Program" && <div className="text-center py-6"><Btn kind="pri" onClick={() => ui.openTeam(t.id)}>Open the full {t.pro ? t.nick : t.name} page — history, trophy case{t.pro ? "" : ", pro alumni"}</Btn></div>}
@@ -4274,27 +4453,27 @@ function FreeAgentPanel(){
   const ui = useUI(), G = ui.G, [f, setF] = useState("All"), room = capRoom(G, G.uid), n = rosterOf(G, G.uid).length;
   const rows = freeAgents(G).filter(p => f === "All" || p.pos === f).slice(0, 50);
   return <Card title="Free agents" right={`${money(room)} cap room · ${n} on roster`}><PosFilter value={f} onChange={setF} />
-    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(askFor(G, p, G.uid)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={askFor(G, p, G.uid) > room || n >= 58} onClick={() => quickSignFA(ui, p)}>Sign</Btn></span>]]} /></Card>;
+    <PTable rows={rows} empty="No free agents at that position." cols={[["Interest", p => <InterestBar v={faInterest(G, p, G.uid)} />], ["Asking", p => money(baseAsk(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1"><Btn small onClick={() => ui.openInterview(p.id)}>Meet</Btn><NegoBtn p={p} /><Btn small kind="pri" disabled={baseAsk(G, p) > room || n >= 58} onClick={() => quickSignFA(ui, p)}>Sign</Btn></span>]]} /></Card>;
 }
 // One-click signings at his asking price still have to pass "will he join?" (05h-willjoin.js).
 // Sign a free agent for two years at his ask, unless he turns you down. Returns nothing.
 function quickSignFA(ui, p){
   const yes = willJoin(ui.G, p, ui.G.uid, 1, false);
   if (!yes.ok) return ui.toast(yes.msg);
-  ui.act(G => signFA(G, p, G.uid, 2, askFor(G, p, G.uid)));
+  ui.act(G => { signFA(G, p, G.uid, 2, baseAsk(G, p)); agentOffer(G, p, 1, true); });
   ui.toast(`${pname(p)} signs for two years.`);
 }
 // Re-sign your own player for y years at his ask, unless he'd rather leave. Returns nothing.
 function quickResign(ui, p, y){
   const yes = willJoin(ui.G, p, ui.G.uid, 1, true);
   if (!yes.ok) return ui.toast(yes.msg + " Try contract talks with a better offer.");
-  ui.act(G => resign(G, p, y));
+  ui.act(G => { resign(G, p, y, baseAsk(G, p)); agentOffer(G, p, 1, true); });
 }
 function ResignPanel(){
   const ui = useUI(), G = ui.G, rows = rosterOf(G, G.uid).filter(p => p.expiring).sort((a, b) => b.ovr - a.ovr), d = depthChart(G, G.uid);
   return <Card title="Expiring contracts" right={money(capRoom(G, G.uid)) + " cap room"}>
     <div className="text-xs text-slate-400 mb-2">Anyone you don't re-sign here walks into free agency when you advance. Quick-sign at his asking price, negotiate years and guarantees, use your one franchise tag, or pick up a first-rounder's fifth-year option.</div>
-    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(askOf(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => quickResign(ui, p, y)}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
+    <PTable rows={rows} empty={G.offStep > 1 ? "Re-signing is closed for this year." : "Nobody on your roster is out of contract."} cols={[["Role", p => d[p.pos].indexOf(p) < STARTERS[p.pos] ? "Starter" : "Depth"], ["Asking", p => money(baseAsk(G, p)) + "/yr"], ["", p => <span className="inline-flex gap-1">{[1, 3].map(y => <Btn key={y} small kind={y === 3 ? "pri" : undefined} onClick={() => quickResign(ui, p, y)}>{y} yr</Btn>)}<NegoBtn p={p} /><TagBtns p={p} /></span>]]} /></Card>;
 }
 function DraftPanel(){
   const ui = useUI(), G = ui.G, d = G.draft, [f, setF] = useState("All");
@@ -4452,7 +4631,7 @@ function InterviewModal({ pid, onClose }){
           <div className="space-y-2.5">{TRAITS.map(([k]) => <div key={k} className="text-sm"><div className="text-slate-400 italic">"{IV_Q[k][0]}"</div><div className="text-slate-200 mt-0.5 pl-3 border-l-2" style={{ borderColor: acc[0] }}>{IV_Q[k][1][trait(p, k) - 1]}</div></div>)}</div>
           {p.recruit || p.portal ? <div className="card p-3"><div className="text-[10px] uppercase tracking-widest text-slate-500">What matters most to him</div><div className="font-bold mt-0.5">{PRIOS[prioOf(p)]}</div><div className="flex items-center gap-2 mt-2 text-xs text-slate-400">Interest in {userTeam(G).name}: <InterestBar v={recruitInterest(G, p)} /></div><div className="flex items-center gap-1.5 mt-2 text-xs text-slate-400">Leaders: {recruitLeaders(G, p).map(([x]) => <Badge key={x.id} t={x} size={14} />)}</div>
             <div className="mt-3 flex items-center gap-2"><Btn small kind="pri" disabled={G.pitchLeft <= 0 || (G.pitches[p.id] || 0) >= 3} onClick={() => ui.act(G => pitch(G, p))}>Pitch him ({G.pitches[p.id] || 0}/3)</Btn><span className="text-[11px] text-slate-500">Pitches land harder now that you know what he wants.</span></div><PromiseBtn p={p} /></div> : null}
-          {fa && G.mode === "pro" ? <div className="card p-3 text-sm"><div className="flex items-center gap-2">Interest in the {userTeam(G).nick}: <InterestBar v={faInterest(G, p, G.uid)} /></div><div className="text-xs text-slate-400 mt-1">He's asking {money(askFor(G, p, G.uid))} a year from you (market rate {money(askOf(G, p))}). Players who'd rather be elsewhere charge a premium.</div></div> : null}
+          {fa && G.mode === "pro" ? <div className="card p-3 text-sm"><div className="flex items-center gap-2">Interest in the {userTeam(G).nick}: <InterestBar v={faInterest(G, p, G.uid)} /></div><div className="text-xs text-slate-400 mt-1">He's asking {money(baseAsk(G, p))} a year from you (market rate {money(askOf(G, p))}). Players who'd rather be elsewhere charge a premium.</div></div> : null}
           {prospect && <div className="text-xs text-slate-400">Work ethic changes how fast a young player develops. {trait(p, "we") >= 4 ? "This one will get everything out of his talent." : trait(p, "we") <= 2 ? "This one may never reach his ceiling." : ""}</div>}
         </div>}
     </Modal>
@@ -4957,6 +5136,21 @@ function JoinInterestLine({ G, p, payRatio }){
     </div>
   );
 }
+// "Agent: name · style · Relationship: mood" for the player card and contract talks.
+function AgentLine({ G, p }){
+  const a = agentOf(p);
+  const rel = agentRelation(G, p);
+  const tone = rel >= 12 ? "#4ade80" : rel <= -12 ? "#f87171" : "#cbd5e1";
+  return (
+    <div className="text-xs mt-1" title={a.style.blurb + " Your deals with one client count with the others."}>
+      <span className="text-slate-400">🤝 Agent: </span>
+      <span className="text-slate-200">{a.name}</span>
+      <span className="text-slate-500"> · {a.style.label} · Relationship: </span>
+      <b style={{ color: tone }}>{agentMood(rel)}</b>
+      <span className="text-slate-500">{agentAskNote(G, p)}</span>
+    </div>
+  );
+}
 function NegotiateModal({ pid, onClose }){
   const ui = useUI(), G = ui.G, p = G.players[pid], ask = p ? baseAsk(G, p) : 1, [amt, setAmt] = useState(+ask.toFixed(2)), [yrs, setYrs] = useState(p ? wantYears(p) : 2), [gtd, setGtd] = useState(.3), [res, setRes] = useState(null);
   if (!p) return null;
@@ -4967,6 +5161,7 @@ function NegotiateModal({ pid, onClose }){
     <div className="text-[10px] uppercase tracking-[.3em] text-slate-400">{signed ? "Contract talks · deal done" : `Contract talks · round ${Math.min(4, s.tries + 1)} of 4`}</div>
     <div className="flex items-center gap-3 mt-1"><Ring v={p.ovr} label="OVR" size={54} /><div><div className="disp text-3xl"><PLink p={p} /></div><div className="text-xs text-slate-400">{p.pos} · age {p.age} · asking {money(ask)} a year · wants {wantYears(p)} year{wantYears(p) > 1 ? "s" : ""}{p.fa ? " · interest in you " + faInterest(G, p, G.uid) : ""}</div></div></div>
     {!signed && !dead && <JoinInterestLine G={G} p={p} payRatio={sc} />}
+    <AgentLine G={G} p={p} />
     {signed ? <div className="card p-4 mt-4 text-center pop"><div className="text-3xl">🖊️</div><div className="disp text-2xl text-emerald-400 mt-1">Signed</div><div className="text-sm text-slate-300">{res.msg} {p.c ? `${p.c.yrs} year${p.c.yrs > 1 ? "s" : ""}, ${money(p.c.amt)} a year, ${round((p.c.gtd || 0) * 100)}% guaranteed.` : ""}</div><div className="mt-3"><Btn kind="pri" onClick={onClose}>Done</Btn></div></div>
       : dead ? <div className="card p-4 mt-4 text-center"><div className="text-3xl">📵</div><div className="disp text-xl text-rose-400 mt-1">Talks are off</div><div className="text-sm text-slate-300">{(res && res.msg) || "His agent isn't taking your calls any more this year."}</div><div className="mt-3"><Btn onClick={onClose}>Close</Btn></div></div>
       : <div className="mt-4 space-y-4">
