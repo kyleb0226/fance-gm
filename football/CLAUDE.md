@@ -22,6 +22,7 @@ filename order (the game still ships as one file like the other Fance GM games).
 | `10b-ui-viz` | big visuals: `CareerArc`, `RadarVs`, `PollRace`, `HeismanRace`, `BracketTree`, `Timeline`, `RecruitMap`, `FieldDepth`, `DraftNight`, `CapCharts`, `TradePanel` |
 | `11c-ui-more` | `GameDay`, `LiveCalls`, `StaffTab`, `MedReport`, `RedshirtCard`, `NilBar`, `IncomingOffers`, `CombineBoard`, `AllStarCard`, `WhatIf`, `GreatestTeams`, `CompareCard`, `SeasonCardBtn` |
 | `05g-estvalue` | estimated trade-value range (`estValue`, `estApplies`): seen() ratings + per-game Impact form; display only |
+| `05i-weekly` | weekly challenge (pro only): `weeklyNewGame`, `weeklyJudge` (called by `simWeek` at the end of the pro regular season), own save key `pgweekly_slot`; UI half in `../shared/weekly.js` |
 | `05h-willjoin` | players can say no: `willJoin`/`joinChance` (team level + offer score, hashed dice), checked in `negotiate()` for your talks only |
 | `05f-rules` | the rule book (`RULES_DEFAULT`, `capOf`, `deadlineWk`, `draftLottery`) + league rule votes |
 | `11e-ui-rules` | `RuleVoteCard`, `RulesPanel`, vote results/history |

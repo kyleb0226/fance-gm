@@ -753,7 +753,7 @@ function simWeek(G){
   if (w >= 16 && w <= 19) settleBowls(G, w);
   if (w === 19) finishCollegeSeason(G);
   // Pro side.
-  if (w === PRO_WEEKS) { proAwards(G); setupProPlayoffs(G); }
+  if (w === PRO_WEEKS) { proAwards(G); setupProPlayoffs(G); weeklyJudge(G); }
   if (w > PRO_WEEKS && w < LAST_WEEK) proAdvance(G, w);
   if (w === LAST_WEEK) { finishProSeason(G); G.phase = "off"; G.offStep = 0; beginOffseason(G); return; }
   G.week++;
@@ -2467,6 +2467,162 @@ function willJoin(G, p, tid, payRatio, own){
   return { ok: false, chance, msg: `${pname(p)} turns you down: ${joinReason(G, p, tid, payRatio)}.${more}` };
 }
 
+/* ===== 05i-weekly.js ===== */
+// ===== WEEKLY CHALLENGE =====
+// The same pro club, problem and goal for everyone in a given week (shared/weekly.js has the
+// week seed, result text and UI). One regular season; saved apart from the save slots under
+// "pgweekly_slot". Pro only: one season is too short for college recruiting to matter.
+// Harness: node football/tools/simtest.js weekly
+const WEEKLY_KEY = "pgweekly_slot";
+
+const WEEKLY_PROBLEMS = [
+  { id: "qb", name: "Quarterback crisis",
+    text: "Your best quarterback is hurt for 8 weeks, and your two next best players for 4." },
+  { id: "injuries", name: "Injury crisis",
+    text: "Your five best players are hurt for the first 6 weeks." },
+  { id: "firesale", name: "Fire sale",
+    text: "Ownership has traded your three best players to a division rival." },
+];
+
+// Builds the week's untouched world with `teamId` in charge. The same week always gives the
+// same rosters, whichever club you run.
+function weeklyWorld(week, teamId) {
+  const seed = PGMWeekly.seedFor(week, "football");
+  const G = PGMWeekly.withSeed(seed, () => {
+    _rng = Math.random;   // point the game's generator at the seeded Math.random
+    return newGame({ team: teamId, name: "Coach" });
+  });
+  _rng = Math.random;     // back to the real Math.random for the season itself
+  return G;
+}
+
+// The week's club comes from the weaker half of that week's world, so there is something to
+// overcome. Returns { id, name }; cached because the menu asks on every redraw.
+const weeklyClubs = {};
+function weeklyClub(week) {
+  if (!weeklyClubs[week]) {
+    const probe = weeklyWorld(week, STUBS.pro[0].id);
+    const weakestFirst = probe.pro
+      .slice()
+      .sort((a, b) => teamOvr(probe, a) - teamOvr(probe, b) || a.id - b.id);
+    const weakerHalf = weakestFirst.slice(0, Math.ceil(weakestFirst.length / 2));
+    const team = PGMWeekly.pickFor(week, "football", "club", weakerHalf);
+    weeklyClubs[week] = { id: team.id, name: tname(team) };
+  }
+  return weeklyClubs[week];
+}
+
+// What the menu card shows.
+function weeklyBrief(week) {
+  const problem = PGMWeekly.pickFor(week, "football", "problem", WEEKLY_PROBLEMS);
+  return {
+    week, team: weeklyClub(week).name, problemName: problem.name, problemText: problem.text,
+    problemId: problem.id,
+    goalText: "A number of regular-season wins (shown when you start)",
+  };
+}
+
+// Applies the week's problem to the user's club.
+function weeklyHandicap(G, problemId) {
+  const best = rosterOf(G, G.uid).slice().sort((a, b) => b.ovr - a.ovr || a.id - b.id);
+  if (problemId === "qb") {
+    const starter = best.find(p => p.pos === "QB");
+    starter.inj = 8;
+    best.filter(p => p !== starter).slice(0, 2).forEach(p => { p.inj = 4; });
+  }
+  if (problemId === "injuries") best.slice(0, 5).forEach(p => { p.inj = 6; });
+  if (problemId === "firesale") {
+    const me = T(G, G.uid);
+    const rival = G.pro
+      .filter(t => t.id !== me.id && t.conf === me.conf && t.div === me.div)
+      .sort((a, b) => teamOvr(G, b) - teamOvr(G, a) || a.id - b.id)[0];
+    best.slice(0, 3).forEach(p => moveP(G, p, rival.id));
+  }
+  G._ovr = {};   // cached team ratings are stale now
+}
+
+// Regular-season games on a pro club's schedule.
+function weeklyGames(G, teamId) {
+  return G.ps.filter(g => g.w <= PRO_WEEKS && (g.h === teamId || g.a === teamId)).length;
+}
+
+// Wins to reach. The full roster's league rank gives an expected win share (70% for the best
+// club down to 25% for the worst); the goal is one win under that, to allow for the problem.
+function weeklyTarget(G) {
+  const mine = teamOvr(G, T(G, G.uid));
+  const rank = 1 + G.pro.filter(t => teamOvr(G, t) > mine).length;
+  const winShare = 0.70 - 0.45 * (rank - 1) / (G.pro.length - 1);
+  return Math.max(3, Math.round(weeklyGames(G, G.uid) * winShare) - 1);
+}
+
+// Builds this week's career. The same week always gives the same world.
+function weeklyNewGame(week, attempt) {
+  const brief = weeklyBrief(week);
+  const G = weeklyWorld(week, weeklyClub(week).id);
+  const target = weeklyTarget(G);
+  // The handicap draws nothing at random, so it needs no seed.
+  weeklyHandicap(G, brief.problemId);
+  G.weekly = {
+    sport: "football", week, attempt, clubId: G.uid, team: brief.team, target,
+    problemName: brief.problemName, problemText: brief.problemText,
+    goalText: `Win at least ${target} of ${weeklyGames(G, G.uid)} regular-season games`,
+    result: null,
+  };
+  return G;
+}
+
+// "7-10" or "7-9-1".
+function weeklyRecord(t) {
+  const ties = t.t ? "-" + t.t : "";
+  return `${t.w}-${t.l}${ties}`;
+}
+
+// Locks the result when the pro regular season ends. Called by simWeek.
+function weeklyJudge(G) {
+  const w = G.weekly;
+  if (!w || w.result) return;
+  const club = T(G, w.clubId);
+  const stayed = G.uid === w.clubId;
+  const met = stayed && club.w >= w.target;
+  const line = stayed ? `went ${weeklyRecord(club)}` : "left the club";
+  const quality = stayed ? club.w / weeklyGames(G, club.id) : 0;
+  w.result = { met, line, score: PGMWeekly.score(met, quality), attempt: w.attempt };
+  PGMWeekly.saveResult(w.sport, w.week, w.result);
+}
+
+// One line for the banner while the season is on.
+function weeklyProgress(G) {
+  const club = T(G, G.weekly.clubId);
+  return club.w + club.l ? `Now ${weeklyRecord(club)}` : "The season has not started";
+}
+
+// The challenge's own storage, in the same database as the save slots but outside the index.
+async function weeklySave(G) {
+  await idb("readwrite", s => s.put(JSON.stringify(stripForSave(G)), WEEKLY_KEY));
+}
+async function weeklyLoad() {
+  const raw = await idb("readonly", s => s.get(WEEKLY_KEY));
+  return raw ? migrate(JSON.parse(raw)) : null;
+}
+
+// The menu card: builds a new attempt or reloads the saved one, then hands G to onPlay.
+function WeeklyEntry({ onPlay }) {
+  const [busy, setBusy] = useState(false);
+  if (typeof PGMWeekly === "undefined") return null;   // only present in a build (shared/weekly.js)
+  const brief = weeklyBrief(PGMWeekly.weekId());
+  const start = () => {
+    setBusy(true);
+    // Let "Building…" paint before the world generator takes over the page.
+    setTimeout(() => {
+      const attempt = PGMWeekly.startAttempt("football", brief.week);
+      onPlay(weeklyNewGame(brief.week, attempt));
+    }, 30);
+  };
+  const failed = () => alert("No saved attempt found.");
+  const resume = () => weeklyLoad().then(g => (g ? onPlay(g) : failed())).catch(failed);
+  return <PGMWeekly.Card sport="football" brief={brief} busy={busy} onStart={start} onResume={resume} />;
+}
+
 /* ===== 06-events.js ===== */
 
 /* ----------------------------- Legacy Points ----------------------------- */
@@ -2994,6 +3150,7 @@ const listSlots = () => { try { return (JSON.parse(localStorage.getItem(SLOTS_KE
 function openDb(){ return new Promise((res, rej) => { const r = indexedDB.open(DB_NAME, 1); r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves"); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function idb(mode, fn){ const db = await openDb(); try { return await new Promise((res, rej) => { const tx = db.transaction("saves", mode), rq = fn(tx.objectStore("saves")); tx.oncomplete = () => res(rq && rq.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); } finally { db.close(); } }
 async function saveGame(G){
+  if (G.weekly) return weeklySave(G);   // the weekly challenge never takes a save slot
   if (!G.slotId) G.slotId = Date.now().toString(36);
   const t = userTeam(G);
   await idb("readwrite", s => s.put(JSON.stringify(stripForSave(G)), slotKey(G.slotId)));
@@ -5405,7 +5562,7 @@ class Safe extends React.Component {
   componentDidCatch(e){ console.error(e); }
   render(){ return this.state.err ? <div className="card p-4 text-sm"><div className="font-bold text-rose-300">This screen hit a snag.</div><div className="text-slate-400 mt-1">Your career is fine — pick another tab, or reload the page.</div><pre className="text-[10px] text-slate-500 mt-2 whitespace-pre-wrap">{String(this.state.err && this.state.err.message)}</pre></div> : this.props.children; }
 }
-function MainMenu({ onNew, onLoad }){
+function MainMenu({ onNew, onLoad, onWeekly }){
   const [slots, setSlots] = useState(listSlots);
   const reel = useMemo(() => { const big = STUBS.col.filter(t => t.prestige >= 84), mix = []; shuffle(big.slice()).slice(0, 9).forEach((t, i) => { mix.push(t); if (i % 3 === 2) mix.push(pick(STUBS.pro)); }); return mix; }, []);
   return (
@@ -5417,6 +5574,7 @@ function MainMenu({ onNew, onLoad }){
         <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. The 32 NFL clubs in the AFC and NFC. One career that can cross between them.</div>
         <div className="mt-7 w-full max-w-md space-y-2 rise" style={{ animationDelay: "240ms" }}>
           <button onClick={onNew} className="w-full rounded-xl py-3.5 font-black text-slate-950 text-lg bg-white hover:brightness-95 active:scale-[.98] transition-all">New career</button>
+          <WeeklyEntry onPlay={onWeekly} />
           {slots.map(s => (
             <div key={s.id} className="flex items-center gap-3 rounded-xl p-2.5 pl-3 cursor-pointer hover:brightness-125 transition-all" style={{ background: "rgba(10,16,30,.78)", border: "1px solid rgba(255,255,255,.12)", backdropFilter: "blur(8px)" }} onClick={() => onLoad(s.id)}>
               <Badge t={s} size={26} />
@@ -5469,7 +5627,8 @@ function App(){
   const enter = g => { gref.current = g; setTab("Home"); setStack([]); setTalks(null); setCeremony(false); setScreen("play"); window.scrollTo(0, 0); };
   useEffect(() => { const t = G && screen === "play" ? userTeam(G) : null; document.documentElement.style.setProperty("--acc", t ? brightOf(t) : "#38bdf8"); });
 
-  if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
+  const playWeekly = g => { enter(g); saveGame(g).catch(() => {}); };
+  if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onWeekly={playWeekly} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
   if (screen === "new") return <NewCareer onBack={() => setScreen("menu")} onStart={o => { const g = newGame(Object.assign({ ruleVotes: true }, o)); enter(g); saveGame(g).catch(() => {}); }} />;
 
   const step = () => { const had = !!G.awards.col; if (G.phase === "reg") simWeek(G); else advanceOff(G); return !had && !!G.awards.col; };
@@ -5511,6 +5670,7 @@ function App(){
           <div className="max-w-6xl mx-auto px-2 flex overflow-x-auto">{TABS.map(([k, l]) => <button key={k} onClick={() => { setTab(k); window.scrollTo({ top: 0 }); }} className={cx("tabbtn px-3 py-3 text-sm font-semibold whitespace-nowrap", tab === k ? "on text-white" : "text-slate-400 hover:text-slate-200")}>{l}{k === "Stories" && open > 0 && <span className="ml-1 inline-block w-4 h-4 rounded-full bg-acc text-slate-950 text-[10px] font-black leading-4 text-center">{open}</span>}</button>)}</div>
         </div>
         <div key={tab} className="max-w-6xl mx-auto px-3 pt-3 rise"><Safe key={tab + G.year + G.phase + G.offStep + G.week}>
+          {G.weekly && typeof PGMWeekly !== "undefined" && <PGMWeekly.Banner weekly={G.weekly} progress={weeklyProgress(G)} />}
           {tab === "Home" && <HomeTab />}
           {tab === "Inbox" && <InboxTab />}
           {tab === "Team" && <TeamTab />}

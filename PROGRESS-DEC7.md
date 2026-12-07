@@ -14,6 +14,6 @@ Session may be cut off by the weekly Claude limit. Pick up at the first unticked
 - [x] soccer: setup, save routing, UI, harness check `weekly`
 - [x] baseball
 - [x] hockey
-- [ ] football (edit `football/src/`, then `node football/tools/assemble.js`)
+- [x] football (edit `football/src/`, then `node football/tools/assemble.js`)
 - [ ] browser check at http://127.0.0.1:8150/
 - [ ] all four harnesses, CLAUDE.md, PROJECTS.md, local commits (NO push: push = public deploy)

@@ -19,7 +19,7 @@ class Safe extends React.Component {
   componentDidCatch(e){ console.error(e); }
   render(){ return this.state.err ? <div className="card p-4 text-sm"><div className="font-bold text-rose-300">This screen hit a snag.</div><div className="text-slate-400 mt-1">Your career is fine — pick another tab, or reload the page.</div><pre className="text-[10px] text-slate-500 mt-2 whitespace-pre-wrap">{String(this.state.err && this.state.err.message)}</pre></div> : this.props.children; }
 }
-function MainMenu({ onNew, onLoad }){
+function MainMenu({ onNew, onLoad, onWeekly }){
   const [slots, setSlots] = useState(listSlots);
   const reel = useMemo(() => { const big = STUBS.col.filter(t => t.prestige >= 84), mix = []; shuffle(big.slice()).slice(0, 9).forEach((t, i) => { mix.push(t); if (i % 3 === 2) mix.push(pick(STUBS.pro)); }); return mix; }, []);
   return (
@@ -31,6 +31,7 @@ function MainMenu({ onNew, onLoad }){
         <div className="text-sm text-slate-200/90 mt-2 text-center max-w-md rise" style={{ animationDelay: "160ms" }}>138 college programs in their real conferences. The 32 NFL clubs in the AFC and NFC. One career that can cross between them.</div>
         <div className="mt-7 w-full max-w-md space-y-2 rise" style={{ animationDelay: "240ms" }}>
           <button onClick={onNew} className="w-full rounded-xl py-3.5 font-black text-slate-950 text-lg bg-white hover:brightness-95 active:scale-[.98] transition-all">New career</button>
+          <WeeklyEntry onPlay={onWeekly} />
           {slots.map(s => (
             <div key={s.id} className="flex items-center gap-3 rounded-xl p-2.5 pl-3 cursor-pointer hover:brightness-125 transition-all" style={{ background: "rgba(10,16,30,.78)", border: "1px solid rgba(255,255,255,.12)", backdropFilter: "blur(8px)" }} onClick={() => onLoad(s.id)}>
               <Badge t={s} size={26} />
@@ -83,7 +84,8 @@ function App(){
   const enter = g => { gref.current = g; setTab("Home"); setStack([]); setTalks(null); setCeremony(false); setScreen("play"); window.scrollTo(0, 0); };
   useEffect(() => { const t = G && screen === "play" ? userTeam(G) : null; document.documentElement.style.setProperty("--acc", t ? brightOf(t) : "#38bdf8"); });
 
-  if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
+  const playWeekly = g => { enter(g); saveGame(g).catch(() => {}); };
+  if (screen === "menu") return <MainMenu onNew={() => setScreen("new")} onWeekly={playWeekly} onLoad={id => loadSlot(id).then(g => g ? enter(g) : alert("That save couldn't be loaded.")).catch(() => alert("That save couldn't be loaded."))} />;
   if (screen === "new") return <NewCareer onBack={() => setScreen("menu")} onStart={o => { const g = newGame(Object.assign({ ruleVotes: true }, o)); enter(g); saveGame(g).catch(() => {}); }} />;
 
   const step = () => { const had = !!G.awards.col; if (G.phase === "reg") simWeek(G); else advanceOff(G); return !had && !!G.awards.col; };
@@ -125,6 +127,7 @@ function App(){
           <div className="max-w-6xl mx-auto px-2 flex overflow-x-auto">{TABS.map(([k, l]) => <button key={k} onClick={() => { setTab(k); window.scrollTo({ top: 0 }); }} className={cx("tabbtn px-3 py-3 text-sm font-semibold whitespace-nowrap", tab === k ? "on text-white" : "text-slate-400 hover:text-slate-200")}>{l}{k === "Stories" && open > 0 && <span className="ml-1 inline-block w-4 h-4 rounded-full bg-acc text-slate-950 text-[10px] font-black leading-4 text-center">{open}</span>}</button>)}</div>
         </div>
         <div key={tab} className="max-w-6xl mx-auto px-3 pt-3 rise"><Safe key={tab + G.year + G.phase + G.offStep + G.week}>
+          {G.weekly && typeof PGMWeekly !== "undefined" && <PGMWeekly.Banner weekly={G.weekly} progress={weeklyProgress(G)} />}
           {tab === "Home" && <HomeTab />}
           {tab === "Inbox" && <InboxTab />}
           {tab === "Team" && <TeamTab />}

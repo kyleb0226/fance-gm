@@ -166,7 +166,7 @@ function simWeek(G){
   if (w >= 16 && w <= 19) settleBowls(G, w);
   if (w === 19) finishCollegeSeason(G);
   // Pro side.
-  if (w === PRO_WEEKS) { proAwards(G); setupProPlayoffs(G); }
+  if (w === PRO_WEEKS) { proAwards(G); setupProPlayoffs(G); weeklyJudge(G); }
   if (w > PRO_WEEKS && w < LAST_WEEK) proAdvance(G, w);
   if (w === LAST_WEEK) { finishProSeason(G); G.phase = "off"; G.offStep = 0; beginOffseason(G); return; }
   G.week++;

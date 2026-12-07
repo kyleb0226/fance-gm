@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
-const EXPORTS = ["joinChance","willJoin","joinClubLevel","teamOvrCached","estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
+const EXPORTS = ["weeklyNewGame","weeklyBrief","saveGame","joinChance","willJoin","joinClubLevel","teamOvrCached","estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -24,7 +24,11 @@ function load(){
     document: { getElementById: () => ({}), addEventListener: noop, removeEventListener: noop, documentElement: { style: { setProperty: noop } } }, navigator: { userAgent: "node" },
     React: { createElement: (...a) => ({ _el: a }), useState: v => [typeof v === "function" ? v() : v, noop], useEffect: noop, useRef: v => ({ current: v }), useMemo: f => f(), useCallback: f => f, useContext: () => noop, createContext: () => ({ Provider: noop }), Fragment: "f", memo: x => x, Component: class { constructor(p){ this.props = p; } setState(){} } },
     ReactDOM: { createRoot: () => ({ render: noop }) } };
-  sb.window = sb; sb.self = sb; sb.globalThis = sb; vm.createContext(sb); vm.runInContext(code, sb, { filename: "app-src.js" });
+  sb.window = sb; sb.self = sb; sb.globalThis = sb; vm.createContext(sb);
+  // The weekly challenge's shared half, which build.js inlines into the page.
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "..", "shared", "weekly.js"), "utf8"), sb);
+  vm.runInContext(code, sb, { filename: "app-src.js" });
+  sb.__APP__.localStorage = sb.localStorage;
   const A = sb.__APP__, miss = EXPORTS.filter(n => A[n] === undefined); if (miss.length) console.log("  ! not exported: " + miss.join(", "));
   return A;
 }
@@ -35,6 +39,28 @@ const season = (A, G) => { let g = 0; while (G.phase === "reg" && g++ < 40) A.si
 const offseason = (A, G) => { let g = 0; while (G.phase === "off" && g++ < 10) A.advanceOff(G); };
 
 const CHECKS = {
+  // Weekly challenge (Dec 2026): one week = one setup, kept apart from the save slots.
+  weekly(A){
+    section("Weekly challenge");
+    const fingerprint = week => JSON.stringify(A.weeklyNewGame(week, 1));
+    const first = fingerprint("2026-W50");
+    A.newGame({ mode: "pro" });   // unrelated play in between must not change the week's setup
+    ok(fingerprint("2026-W50") === first, "the same week gives exactly the same world, twice");
+    ok(fingerprint("2026-W51") !== first, "another week gives another world");
+    const weeks = Array.from({ length: 26 }, (_, i) => A.weeklyBrief("2027-W" + String(i + 1).padStart(2, "0")));
+    ok(new Set(weeks.map(b => b.team)).size > 10, "half a year of weeks rotates through many clubs");
+    ok(new Set(weeks.map(b => b.problemId)).size === 3, "every problem comes up");
+    // All three problems can be set up and played to a result.
+    const byProblem = new Map(weeks.map(b => [b.problemId, b.week]));
+    for (const [problem, week] of byProblem) {
+      const G = A.weeklyNewGame(week, 2);
+      A.saveGame(G).catch(() => {});   // no IndexedDB here; it must still leave the slots alone
+      season(A, G);
+      const r = G.weekly.result;
+      ok(!!r && r.met === r.score >= 500, `${problem}: ${G.weekly.team}, ${G.weekly.goalText} → ${r && r.line}`);
+    }
+    ok(A.localStorage.getItem("pgfootball_slots") === null, "saving a challenge adds nothing to the save slots");
+  },
   // Players can say no (Dec 2026): the same good players turn a weak pro team down far more
   // than a strong one, a better offer wins some back, and the answer is fixed for the year.
   joinRefusals(A){

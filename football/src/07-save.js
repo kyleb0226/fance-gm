@@ -8,6 +8,7 @@ const listSlots = () => { try { return (JSON.parse(localStorage.getItem(SLOTS_KE
 function openDb(){ return new Promise((res, rej) => { const r = indexedDB.open(DB_NAME, 1); r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves"); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function idb(mode, fn){ const db = await openDb(); try { return await new Promise((res, rej) => { const tx = db.transaction("saves", mode), rq = fn(tx.objectStore("saves")); tx.oncomplete = () => res(rq && rq.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); } finally { db.close(); } }
 async function saveGame(G){
+  if (G.weekly) return weeklySave(G);   // the weekly challenge never takes a save slot
   if (!G.slotId) G.slotId = Date.now().toString(36);
   const t = userTeam(G);
   await idb("readwrite", s => s.put(JSON.stringify(stripForSave(G)), slotKey(G.slotId)));
