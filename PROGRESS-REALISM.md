@@ -24,6 +24,22 @@ game it belongs to, all affected harnesses pass, and it is committed.
       panics at the deadline). Baseball already has named GMs.
 - [ ] **Travel and fatigue**: long road trips, time zones. Hockey already handles back-to-backs.
 
+## Next up: injury history (design, not built yet)
+Same shape in all four games, in a `// ===== INJURY HISTORY =====` block (football: a new
+`src/05k-injuries.js`).
+
+- **Record:** `p.ih = { <part>: times }`, only on players who have been hurt. Keep it that compact
+  and drop it at retirement (hockey's save has about 40 KB to spare: recheck `audit`).
+- **Repeat risk:** each past injury raises that player's chance (about +18%, at most 3 counted),
+  and a repeat is likely to be the same part. Lower the base rate so the league-wide number of
+  injuries stays where it is, and prove it with a before/after count.
+- **Rush him back:** your players only. A button on an injured player about halves the time left,
+  then his risk is much higher for a few games.
+- **Screen:** "Injury history: hamstring ×2, ankle" on the player card.
+- **Where the rolls are:** soccer `injure()` and the match roll near it; baseball the daily loop
+  that sets `p.injury`; hockey `rollInjuries`; football the `hurt` list in `02-world.js` (it has no
+  body parts yet: pick one with a hash, not the RNG).
+
 ## Football
 - [ ] Practice squads
 - [ ] Contract restructures with dead money
