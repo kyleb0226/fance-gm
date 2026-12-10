@@ -6,11 +6,13 @@
 //   capAmount     pro salary cap, $M (was the CAP constant)
 //   deadline      last pro week a trade can be made (was TRADE_DEADLINE)
 //   draftLottery  pro draft: weighted lottery among the non-playoff clubs for the top 4 picks of round 1
+//   goldPlan      pro draft: non-playoff clubs pick by wins earned after elimination (05k-goldplan.js); overrides the lottery
+//   goldFrom      Gold Plan clock: "elim" (from the night a club is out) or "deadline" (from the trade deadline)
 //   confTitle     college: conference championship games (off = best conference record is champion)
 //   cfpAuto       college: playoff spots guaranteed to the best-ranked conference champions
 //   bowlWins      college: wins needed to be bowl-eligible
-const RULES_DEFAULT = { capAmount: CAP, deadline: TRADE_DEADLINE, draftLottery: false, confTitle: true, cfpAuto: 5, bowlWins: 6, nilCap: 1, ot: "classic", safety: false, proTeams: 32 };
-const RULE_LABEL = { capAmount: "salary cap", deadline: "trade deadline", draftLottery: "draft lottery", confTitle: "conference title games", cfpAuto: "CFP automatic bids", bowlWins: "bowl eligibility", nilCap: "NIL cap", ot: "overtime", safety: "player safety", proTeams: "league size" };
+const RULES_DEFAULT = { capAmount: CAP, deadline: TRADE_DEADLINE, draftLottery: false, confTitle: true, cfpAuto: 5, bowlWins: 6, nilCap: 1, ot: "classic", safety: false, proTeams: 32, goldPlan: false, goldFrom: "elim" };
+const RULE_LABEL = { capAmount: "salary cap", deadline: "trade deadline", draftLottery: "draft lottery", confTitle: "conference title games", cfpAuto: "CFP automatic bids", bowlWins: "bowl eligibility", nilCap: "NIL cap", ot: "overtime", safety: "player safety", proTeams: "league size", goldPlan: "draft order", goldFrom: "gold plan counts from" };
 function rules(G){ return Object.assign({}, RULES_DEFAULT, (G && G.rules) || {}); }
 function ruleValue(G, k){ return G && G.pendingRules && k in G.pendingRules ? G.pendingRules[k] : rules(G)[k]; }
 function setRule(G, k, v){ G.pendingRules = Object.assign({}, G.pendingRules || {}, { [k]: v }); }
@@ -68,6 +70,8 @@ function voteCtx(G){
   const sr = pct("win"), rr = pct("money");
   return clubs.map(c => Object.assign({}, c, { str: sr[c.id], rich: rr[c.id], trad: (voteHash(salt, c.id, 77) % 2001) / 1000 - 1 }));
 }
+// Gold Plan: bad clubs lose their best lottery odds (against), mid-table clubs are paid for winning late (for).
+const GOLD_LEAN = c => c.str < .35 ? -1 + c.str * 1.5 : c.str <= .75 ? .45 : .1;
 const LOTTERY_LEAN = c => c.str < .3 ? -.9 + c.str * 2 : .35 - Math.max(0, c.str - .75) * .8;
 // ---- lobbying, campaigns and the League office (same in all four games) ----
 // Two currencies. INFLUENCE: +2 every offseason (+1 more after a good season), banked up to
@@ -172,11 +176,23 @@ const RULE_BALLOT = [
     propose: from => from === TRADE_DEADLINE ? { to: TRADE_DEADLINE + 2, title: `Move the trade deadline to week ${TRADE_DEADLINE + 2}`, blurb: "Two more weeks for clubs to buy and sell during the season." }
                                              : { to: TRADE_DEADLINE, title: `Trade deadline back to week ${TRADE_DEADLINE}`, blurb: "Rosters settle earlier in the season." },
     lean: (c, to, from) => { const s = (c.str - .5) * .9 - c.trad * .2; return to > from ? s : -s; } },
-  { k: "draftLottery", w: 1, ok: G => G.mode === "pro", why: "The worst clubs want the #1 pick guaranteed; the middle of the pack wants a shot at it.",
+  { k: "draftLottery", w: 1, ok: G => G.mode === "pro" && !ruleValue(G, "goldPlan"), why: "The worst clubs want the #1 pick guaranteed; the middle of the pack wants a shot at it.",
     label: v => v ? "Lottery" : "Reverse standings",
     propose: from => from ? { to: false, title: "Back to a strict reverse-order draft", blurb: "Worst record picks first, no lottery." }
                           : { to: true, title: "Draft lottery for the top four picks", blurb: "The non-playoff clubs draw for the top four picks of round one, weighted to the worst records." },
     lean: (c, to) => to ? LOTTERY_LEAN(c) : -LOTTERY_LEAN(c) },
+  { k: "goldPlan", w: 1.2, ok: G => G.mode === "pro",
+    why: "Rebuilding clubs lose their best lottery odds; mid-table clubs like being paid for winning late.",
+    label: v => v ? "Gold Plan" : "Reverse standings",
+    propose: from => from ? { to: false, title: "Scrap the Gold Plan, back to the reverse-order draft", blurb: "The non-playoff clubs pick worst record first again." }
+                          : { to: true, title: "Gold Plan draft: after a club is eliminated, its wins earn the No. 1 pick", blurb: "Non-playoff clubs pick in order of the wins they collect once they're mathematically out. Tanking stops paying." },
+    lean: (c, to) => to ? GOLD_LEAN(c) : -GOLD_LEAN(c) },
+  { k: "goldFrom", w: .6, ok: G => G.mode === "pro" && !!ruleValue(G, "goldPlan"),
+    why: "Early-eliminated clubs like counting from the night they're out; the rest want a fairer, later start.",
+    label: v => v === "deadline" ? "From the deadline" : "From elimination",
+    propose: from => from === "elim" ? { to: "deadline", title: "Gold Plan counts wins from the trade deadline on", blurb: "Getting eliminated early buys nothing: every non-playoff club's wins from the deadline count." }
+                                     : { to: "elim", title: "Gold Plan counts wins from the night a club is eliminated", blurb: "The clock starts when you're mathematically out." },
+    lean: (c, to) => { const s = (c.str - .45) * .9; return to === "deadline" ? s : -s; } },
   { k: "confTitle", w: 1, ok: G => G.mode !== "pro", why: "Conference leaders hate risking a rematch; the TV money loves Championship Saturday.",
     label: v => v ? "Title games" : "Best record",
     propose: from => from ? { to: false, title: "Scrap conference championship games", blurb: "The team with the best conference record is champion — no title-game upsets." }

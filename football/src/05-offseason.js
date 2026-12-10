@@ -59,8 +59,9 @@ function beginOffseason(G){
   G._ros = null;
   pool.sort((a, b) => draftValue(b) - draftValue(a));
   pool.slice(420).forEach(p => { p.ret = G.year; if (!notable(p)) dropP(G, p); });
-  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
-  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
+  let order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
+  if (rules(G).goldPlan) order = goldDraftOrder(G, order);   // Gold Plan replaces the lottery (05k-goldplan.js)
+  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery && !rules(G).goldPlan ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
   G.draft.pool.forEach((id, i) => (G.draft.rank[id] = i + 1)); G.ivLeft = 30;
   // --- transfer portal entries ---
   G.portal = [];

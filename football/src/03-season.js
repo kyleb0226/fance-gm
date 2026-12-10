@@ -154,6 +154,7 @@ function simWeek(G){
   G.ps.filter(g => g.w === w && !g.done).forEach(g => playGame(G, g));
   for (const id in G.players) { const p = G.players[id]; if (p.inj) { p.st.gm = (p.st.gm || 0) + 1; if (--p.inj <= 0) delete p.inj; } }
   resolvePicks(G, w);
+  trackGold(G);   // Gold Plan: note which pro clubs just went out of the race (no RNG)
   fanWeek(G, w); recordWatch(G, w);
   if (w <= PRO_WEEKS) proWeeklyHonors(G, w);   // FM layer: the pro league's Players of the Week
   if (G.mode === "pro" && w >= 4 && w < deadlineWk(G)) deadlineOffers(G);

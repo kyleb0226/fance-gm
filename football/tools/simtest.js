@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, "..");
 require("child_process").execFileSync("node", [path.join(__dirname, "assemble.js")], { stdio: "inherit" });
 const EXPORTS = [
   "agentOf", "agentRelation", "agentOffer", "agentRelease", "agentsSeasonDrift", "agentAskMult", "agentChanceShift", "joinChance", "migrate",
-  "weeklyNewGame","weeklyBrief","saveGame","joinChance","willJoin","joinClubLevel","teamOvrCached","estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay"];
+  "weeklyNewGame","weeklyBrief","saveGame","joinChance","willJoin","joinClubLevel","teamOvrCached","estValue","estApplies","inboxList","inboxAdd","inboxReply","inboxSync","inboxBlocking","inboxWaiting","inboxEvent","inboxOffer","giveTeamTalk","talkBonus","proWeeklyHonors","news","userGame","INBOX_MAX","TEAM_TALKS","fillProRosters","PRO_ROSTER_MAX","moveP","makePlayer","addP","rerateProLeague","calcOvr","ringsOf","newGame","simWeek","advanceOff","T","rosterOf","colPlayers","proPlayers","CONF_ORDER","CONFS","COL_NEED","PRO_NEED","POS","gameById","winnerOf","confStandings","draftRun","payroll","CAP","EV","chooseEvent","spawnEvent","buy","SHOP","LAST_WEEK","userGame","stripForSave","freeAgents","pitch","seen","teamPicks","evalTrade","doTrade","shopPlayer","aiTrades","playerVal","depthChart","tradeOpen","userTeam","migrate","PRO_WEEKS","coachGame","finishCoached","whatIf","greatestTeams","draftClassReview","allTimeTeam","hsProfile","hsHonors","programEras","draftClassYears","takeJob","nilOffer","retainPlayer","hireStaff","buyFac","toggleRedshirt","combineBoard","deadlineOffers","acceptOffer","weatherFor","matchupEdges","jobReview","moveConf","chooseEvent","planOf","checkCommit","nilToLead","recruitLeaders","campBattles","settleBattle","promiseTime","schedOptions","toggleWish","negotiate","tagPlayer","tagCost","fifthYear","tradeDownOffers","acceptTradeDown","treeRows","recordWatch","STARTERS","onClock","capRoom","money","openRuleVote","resolveRuleVote","castRuleVote","RULE_BALLOT","rules","nilReset","capOf","PN","expandPro","PRO_CONFS","realProTeams","PRO_V","fanceBowl","BOWL_V","tname","lobbyBallot","startCampaign","withdrawCampaign","voteInfluence","voteOfficeRows","voteCashPrice","voteCanPay","goldTable","goldEliminated","goldDraftOrder","proGamesLeft","RULES_DEFAULT","madeProPlayoffs"];
 function load(){
   const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const m = html.match(/<script type="text\/babel-src" id="app-src">([\s\S]*?)<\/script>/);
@@ -487,7 +487,7 @@ const CHECKS = {
     ok(!A.newGame({ seed: 51, mode: "pro" }).ruleVotes, "vote: engine default for other callers stays off");
     ok(!G.ruleVote, "vote: no ballot during the season");
     season(A, G);
-    const V = G.ruleVote, PRO_KEYS = ["capAmount", "deadline", "draftLottery", "ot", "safety", "proTeams"];
+    const V = G.ruleVote, PRO_KEYS = ["capAmount", "deadline", "draftLottery", "goldPlan", "goldFrom", "ot", "safety", "proTeams"];
     ok(G.phase === "off" && V && V.items.length >= 1, `vote: the offseason opens a ballot: ${V ? V.items.map(i => i.k + " " + i.from + "→" + i.to).join(", ") : "none"}`);
     ok(V.items.every(it => PRO_KEYS.includes(it.k) && it.from === A.rules(G)[it.k] && it.to !== it.from), "vote: a pro career gets pro rules, each a real change");
     const d0 = A.RULE_BALLOT.find(b => b.k === V.items[0].k), l0 = d0.lean; d0.lean = () => 5;
@@ -531,6 +531,57 @@ const CHECKS = {
     ["ruleVotes", "ruleVote", "voteHistory", "rules", "pendingRules"].forEach(k => Reflect.deleteProperty(old, k));
     A.migrate(old); season(A, old);
     ok(old.ruleVotes === null && old.rules.capAmount === A.CAP && old.phase === "off" && !old.ruleVote, "vote: an existing save migrates with default rules and votes off — no ballot");
+  },
+
+  // Gold Plan draft order (Dec 2026, ported from hockey/baseball): clubs that miss the playoffs
+  // pick by wins earned after elimination. Off, nothing changes; on, the season itself is identical.
+  goldPlan(A){
+    section("Gold Plan draft order");
+    // Seasons are unseeded (newGame hands the RNG back to Math.random), so to compare two seasons
+    // we swap in a seeded Math.random for the whole run, then put the real one back.
+    const seeded = seed => { let a = seed; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+    const play = rules => {
+      const real = Math.random; Math.random = seeded(777);
+      try { const G = A.newGame({ seed: 61, mode: "pro" }); Object.assign(G.rules, rules); season(A, G); return G; }
+      finally { Math.random = real; }
+    };
+    const off = play({}), on = play({ goldPlan: true });
+    const wins = G => JSON.stringify(G.pro.map(t => t.w));
+    ok(wins(off) === wins(on), "the rule draws nothing: the same seed plays the same season with it on or off");
+    ok(off.pro.every(t => !t.gold) && !off.goldResult, "with the rule off nothing is stamped and no result is kept");
+    const out = on.pro.filter(t => t.gold && t.gold.y === on.year);
+    ok(out.length >= 4 && out.length <= 24, `clubs were stamped as eliminated during the season (${out.length} of ${on.pro.length})`);
+    ok(out.every(t => !A.madeProPlayoffs(t)), "nobody stamped as eliminated made the playoffs (the test never flags a club that was still alive)");
+    const weeks = out.map(t => t.gold.wk).sort((a, b) => a - b);
+    console.log(`      eliminated in weeks ${weeks.join(",")} (season is ${A.PRO_WEEKS} weeks)`);
+    const tbl = A.goldTable(on), missed = on.pro.filter(t => !A.madeProPlayoffs(t)).length;
+    ok(tbl.length === missed && tbl.length >= 14, `the side table holds every club that missed the playoffs (${tbl.length})`);
+    // draft.order may have traded picks swapped in, so check the ordering function itself.
+    const record = on.pro.slice().sort((a, b) => a.w - b.w).map(t => t.id), made = id => A.madeProPlayoffs(A.T(on, id));
+    const fromRecord = record.filter(made).concat(record.filter(id => !made(id)));
+    const gOrder = A.goldDraftOrder(on, fromRecord);
+    ok(gOrder.slice(0, tbl.length).join() === tbl.map(r => r.id).join() && gOrder.slice(tbl.length).join() === fromRecord.filter(made).join(), "the non-playoff order IS the side table, ahead of every playoff club in their old order");
+    ok(tbl.every((r, i) => i === 0 || tbl[i - 1].gold >= r.gold), "most wins after elimination picks first");
+    ok(on.goldResult && on.goldResult.y === on.year && on.goldResult.table.length === tbl.length && !on.news.some(n => /Draft lottery/.test(n.txt)), "the result is kept for the draft screen and no lottery is drawn");
+    const top = A.T(on, tbl[0].id);
+    ok(tbl[0].gold === top.w - top.gold.w, `the leader's wins are the wins earned after going out (${tbl[0].gold})`);
+    ok(A.RULES_DEFAULT.goldPlan === false && A.RULES_DEFAULT.goldFrom === "elim", "off by default");
+    // The deadline variant stamps every club once, in the deadline week.
+    const dl = play({ goldPlan: true, goldFrom: "deadline" });
+    ok(dl.pro.every(t => t.gold && t.gold.y === dl.year && t.gold.wk === A.rules(dl).deadline), "deadline variant: every club is stamped once, on deadline week");
+    ok(wins(dl) === wins(off), "and it draws nothing either");
+    const dt = A.goldTable(dl);
+    ok(dl.draft.order.slice(0, dt.length).join() === dt.map(r => r.id).join() && dt.every((r, i) => i === 0 || dt[i - 1].gold >= r.gold), "and the non-playoff order is most wins since the deadline first");
+    // The elimination test is sound: a club is never called out while it can still make it.
+    const mid = A.newGame({ seed: 62, mode: "pro" }); Object.assign(mid.rules, { goldPlan: true });
+    while (mid.phase === "reg" && mid.week <= A.PRO_WEEKS) A.simWeek(mid);   // stop once the playoff field is set
+    ok(mid.pro.filter(t => t.gold && t.gold.y === mid.year).every(t => mid.pp.seeds[t.conf].indexOf(t.id) < 0), "no eliminated club is in the playoff field");
+    // Ballot: the vote can propose it; goldFrom only while it is on; the lottery vote steps aside.
+    const P = A.newGame({ seed: 63, mode: "pro", ruleVotes: true }), keys = () => A.voteOfficeRows(P).map(r => r.k);
+    ok(keys().includes("goldPlan") && !keys().includes("goldFrom"), "ballot: Gold Plan can be proposed; its clock option only appears once it's on");
+    P.rules.goldPlan = true;
+    ok(keys().includes("goldFrom") && !keys().includes("draftLottery") && keys().includes("goldPlan"), "ballot: with it on, the clock option appears and the lottery vote steps aside (the way to switch it off stays)");
+    ok(!A.voteOfficeRows(A.newGame({ seed: 64, mode: "college", ruleVotes: true })).some(r => /gold/.test(r.k)), "college careers have no draft, so no Gold Plan vote");
   },
 
   // Lobbying: pushes sway the clubs, a campaign puts your rule on the next ballot, both cost.

@@ -741,6 +741,7 @@ function simWeek(G){
   G.ps.filter(g => g.w === w && !g.done).forEach(g => playGame(G, g));
   for (const id in G.players) { const p = G.players[id]; if (p.inj) { p.st.gm = (p.st.gm || 0) + 1; if (--p.inj <= 0) delete p.inj; } }
   resolvePicks(G, w);
+  trackGold(G);   // Gold Plan: note which pro clubs just went out of the race (no RNG)
   fanWeek(G, w); recordWatch(G, w);
   if (w <= PRO_WEEKS) proWeeklyHonors(G, w);   // FM layer: the pro league's Players of the Week
   if (G.mode === "pro" && w >= 4 && w < deadlineWk(G)) deadlineOffers(G);
@@ -1151,8 +1152,9 @@ function beginOffseason(G){
   G._ros = null;
   pool.sort((a, b) => draftValue(b) - draftValue(a));
   pool.slice(420).forEach(p => { p.ret = G.year; if (!notable(p)) dropP(G, p); });
-  const order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
-  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
+  let order = G.pro.slice().sort((a, b) => { const d = t => { const r = (t.hist[t.hist.length - 1] || {}).post || ""; return r === "Won Fance Bowl" ? 5 : r === "Lost Fance Bowl" ? 4 : /Conf/.test(r) ? 3 : /Div/.test(r) ? 2 : /Wild/.test(r) ? 1 : 0; }; return d(a) - d(b) || winPct(a) - winPct(b); }).map(t => t.id);
+  if (rules(G).goldPlan) order = goldDraftOrder(G, order);   // Gold Plan replaces the lottery (05k-goldplan.js)
+  G.draft = { pool: pool.slice(0, 420).map(p => p.id), order: applyPickOwn(G, order, false, rules(G).draftLottery && !rules(G).goldPlan ? draftLottery(G, order) : null).concat(compPicks(G)), pick: 0, log: [], done: false, rank: {} };
   G.draft.pool.forEach((id, i) => (G.draft.rank[id] = i + 1)); G.ivLeft = 30;
   // --- transfer portal entries ---
   G.portal = [];
@@ -1896,11 +1898,13 @@ function allStarBowls(G){
 //   capAmount     pro salary cap, $M (was the CAP constant)
 //   deadline      last pro week a trade can be made (was TRADE_DEADLINE)
 //   draftLottery  pro draft: weighted lottery among the non-playoff clubs for the top 4 picks of round 1
+//   goldPlan      pro draft: non-playoff clubs pick by wins earned after elimination (05k-goldplan.js); overrides the lottery
+//   goldFrom      Gold Plan clock: "elim" (from the night a club is out) or "deadline" (from the trade deadline)
 //   confTitle     college: conference championship games (off = best conference record is champion)
 //   cfpAuto       college: playoff spots guaranteed to the best-ranked conference champions
 //   bowlWins      college: wins needed to be bowl-eligible
-const RULES_DEFAULT = { capAmount: CAP, deadline: TRADE_DEADLINE, draftLottery: false, confTitle: true, cfpAuto: 5, bowlWins: 6, nilCap: 1, ot: "classic", safety: false, proTeams: 32 };
-const RULE_LABEL = { capAmount: "salary cap", deadline: "trade deadline", draftLottery: "draft lottery", confTitle: "conference title games", cfpAuto: "CFP automatic bids", bowlWins: "bowl eligibility", nilCap: "NIL cap", ot: "overtime", safety: "player safety", proTeams: "league size" };
+const RULES_DEFAULT = { capAmount: CAP, deadline: TRADE_DEADLINE, draftLottery: false, confTitle: true, cfpAuto: 5, bowlWins: 6, nilCap: 1, ot: "classic", safety: false, proTeams: 32, goldPlan: false, goldFrom: "elim" };
+const RULE_LABEL = { capAmount: "salary cap", deadline: "trade deadline", draftLottery: "draft lottery", confTitle: "conference title games", cfpAuto: "CFP automatic bids", bowlWins: "bowl eligibility", nilCap: "NIL cap", ot: "overtime", safety: "player safety", proTeams: "league size", goldPlan: "draft order", goldFrom: "gold plan counts from" };
 function rules(G){ return Object.assign({}, RULES_DEFAULT, (G && G.rules) || {}); }
 function ruleValue(G, k){ return G && G.pendingRules && k in G.pendingRules ? G.pendingRules[k] : rules(G)[k]; }
 function setRule(G, k, v){ G.pendingRules = Object.assign({}, G.pendingRules || {}, { [k]: v }); }
@@ -1958,6 +1962,8 @@ function voteCtx(G){
   const sr = pct("win"), rr = pct("money");
   return clubs.map(c => Object.assign({}, c, { str: sr[c.id], rich: rr[c.id], trad: (voteHash(salt, c.id, 77) % 2001) / 1000 - 1 }));
 }
+// Gold Plan: bad clubs lose their best lottery odds (against), mid-table clubs are paid for winning late (for).
+const GOLD_LEAN = c => c.str < .35 ? -1 + c.str * 1.5 : c.str <= .75 ? .45 : .1;
 const LOTTERY_LEAN = c => c.str < .3 ? -.9 + c.str * 2 : .35 - Math.max(0, c.str - .75) * .8;
 // ---- lobbying, campaigns and the League office (same in all four games) ----
 // Two currencies. INFLUENCE: +2 every offseason (+1 more after a good season), banked up to
@@ -2062,11 +2068,23 @@ const RULE_BALLOT = [
     propose: from => from === TRADE_DEADLINE ? { to: TRADE_DEADLINE + 2, title: `Move the trade deadline to week ${TRADE_DEADLINE + 2}`, blurb: "Two more weeks for clubs to buy and sell during the season." }
                                              : { to: TRADE_DEADLINE, title: `Trade deadline back to week ${TRADE_DEADLINE}`, blurb: "Rosters settle earlier in the season." },
     lean: (c, to, from) => { const s = (c.str - .5) * .9 - c.trad * .2; return to > from ? s : -s; } },
-  { k: "draftLottery", w: 1, ok: G => G.mode === "pro", why: "The worst clubs want the #1 pick guaranteed; the middle of the pack wants a shot at it.",
+  { k: "draftLottery", w: 1, ok: G => G.mode === "pro" && !ruleValue(G, "goldPlan"), why: "The worst clubs want the #1 pick guaranteed; the middle of the pack wants a shot at it.",
     label: v => v ? "Lottery" : "Reverse standings",
     propose: from => from ? { to: false, title: "Back to a strict reverse-order draft", blurb: "Worst record picks first, no lottery." }
                           : { to: true, title: "Draft lottery for the top four picks", blurb: "The non-playoff clubs draw for the top four picks of round one, weighted to the worst records." },
     lean: (c, to) => to ? LOTTERY_LEAN(c) : -LOTTERY_LEAN(c) },
+  { k: "goldPlan", w: 1.2, ok: G => G.mode === "pro",
+    why: "Rebuilding clubs lose their best lottery odds; mid-table clubs like being paid for winning late.",
+    label: v => v ? "Gold Plan" : "Reverse standings",
+    propose: from => from ? { to: false, title: "Scrap the Gold Plan, back to the reverse-order draft", blurb: "The non-playoff clubs pick worst record first again." }
+                          : { to: true, title: "Gold Plan draft: after a club is eliminated, its wins earn the No. 1 pick", blurb: "Non-playoff clubs pick in order of the wins they collect once they're mathematically out. Tanking stops paying." },
+    lean: (c, to) => to ? GOLD_LEAN(c) : -GOLD_LEAN(c) },
+  { k: "goldFrom", w: .6, ok: G => G.mode === "pro" && !!ruleValue(G, "goldPlan"),
+    why: "Early-eliminated clubs like counting from the night they're out; the rest want a fairer, later start.",
+    label: v => v === "deadline" ? "From the deadline" : "From elimination",
+    propose: from => from === "elim" ? { to: "deadline", title: "Gold Plan counts wins from the trade deadline on", blurb: "Getting eliminated early buys nothing: every non-playoff club's wins from the deadline count." }
+                                     : { to: "elim", title: "Gold Plan counts wins from the night a club is eliminated", blurb: "The clock starts when you're mathematically out." },
+    lean: (c, to) => { const s = (c.str - .45) * .9; return to === "deadline" ? s : -s; } },
   { k: "confTitle", w: 1, ok: G => G.mode !== "pro", why: "Conference leaders hate risking a rematch; the TV money loves Championship Saturday.",
     label: v => v ? "Title games" : "Best record",
     propose: from => from ? { to: false, title: "Scrap conference championship games", blurb: "The team with the best conference record is champion — no title-game upsets." }
@@ -2799,6 +2817,121 @@ function agentAskNote(G, p) {
   const pct = Math.round((agentAskMult(G, p) - 1) * 100);
   if (!pct) return "";
   return ` · asks ${Math.abs(pct)}% ${pct > 0 ? "more" : "less"}`;
+}
+
+/* ===== 05k-goldplan.js ===== */
+/* ============================================================================
+   GOLD PLAN draft order (pro careers only)  —  ported Dec 2026 from hockey/baseball
+
+   WHAT IT IS
+   An alternative to the draft lottery, behind the `goldPlan` rule (default OFF, on the
+   league's rule ballot like every other football rule). Once a club is mathematically
+   out of the playoff race, every win it gets from then on goes into a side table. The
+   clubs that missed the playoffs pick in the order of that table (most wins after
+   elimination first) instead of worst-record-first, ahead of every playoff club. The
+   point: a dead season stops being a reason to lose on purpose.
+
+   HOW IT FITS
+   - `trackGold(G)` is called from `simWeek` (03-season.js) after each pro regular-season
+     week. It only stamps `t.gold = {y, wk, w}` ("this was the club's win total the night
+     it went out"), so wins-since is just `t.w - t.gold.w` later. No per-game hook.
+   - `goldDraftOrder(G, order)` is called from `beginOffseason` (05-offseason.js) instead
+     of the lottery. It returns the new round order and keeps `G.goldResult` for the card
+     in the Draft centre (`GoldPlanCard`, 11h-ui-gold.js).
+   - `goldFrom` ("elim" | "deadline") picks when the clock starts. "deadline" stamps every
+     club once, when the trade deadline week is played, because the lab found the
+     elimination version can be gamed (tank until you are out, then win).
+   - College has no draft (recruiting instead), so this is pro only. Soccer has no draft.
+
+   NO RANDOMNESS: nothing here draws from the game RNG, so a seeded season plays out the
+   same with the rule on or off (the harness check `goldPlan` pins that).
+
+   TEST:  node tools/simtest.js goldPlan
+   ============================================================================ */
+
+// A conference sends this many clubs to the playoffs: every division winner + 3 wild cards
+// (see `setupProPlayoffs` in 03-season.js, which builds exactly this).
+const GOLD_SEEDS_PER_CONF = PRO_DIVS.length + 3;
+
+// How many regular-season games a club still has to play (playoff games carry `post`).
+function proGamesLeft(G, tid){
+  return G.ps.filter(g => !g.post && !g.done && (g.h === tid || g.a === tid)).length;
+}
+
+// Best win % a club can still finish with (wins out) and worst it can finish with (loses out).
+// Using percentages instead of raw wins keeps this right when an expanded league's schedule
+// leaves some clubs with fewer than 17 games.
+function proWinRange(G, t){
+  const left = proGamesLeft(G, t.id), games = t.w + t.l + left;
+  if (!games) return { best: 0, worst: 0 };
+  return { best: (t.w + left) / games, worst: t.w / games };
+}
+
+// True when the club can no longer reach the playoffs whatever happens. The test is
+// deliberately cautious (a tie is never "out"), so clubs are flagged a little late:
+//   1. a division rival already has more wins than this club could ever get
+//      (so it cannot win its division), AND
+//   2. at least 7 conference clubs are guaranteed to finish above it
+//      (4 division winners + 3 wild cards fill the field, so it cannot be a wild card).
+function goldEliminated(G, t){
+  const mine = proWinRange(G, t);
+  const rivals = G.pro.filter(o => o.id !== t.id && o.conf === t.conf);
+  const ahead = rivals.filter(o => proWinRange(G, o).worst > mine.best);
+  const divAhead = ahead.filter(o => o.div === t.div);
+  return divAhead.length > 0 && ahead.length >= GOLD_SEEDS_PER_CONF;
+}
+
+// Stamp the win total of each club the night it goes out (or all clubs at the deadline).
+// Returns nothing. Runs after every pro regular-season week; cheap and idempotent.
+function trackGold(G){
+  if (G.mode !== "pro" || !rules(G).goldPlan || G.week > PRO_WEEKS) return;
+  const stamped = t => t.gold && t.gold.y === G.year;
+  if (rules(G).goldFrom === "deadline") {
+    if (G.week !== deadlineWk(G) || G.pro.some(stamped)) return;
+    G.pro.forEach(t => { t.gold = { y: G.year, wk: G.week, w: t.w }; });
+    news(G, "The trade deadline has passed: from here, every win a non-playoff club earns counts toward the Gold Plan draft order.", "pro");
+    return;
+  }
+  G.pro.forEach(t => {
+    if (stamped(t) || !goldEliminated(G, t)) return;
+    t.gold = { y: G.year, wk: G.week, w: t.w };
+    if (t.id === G.uid) news(G, "You're out of the playoff race. Every win from here goes into the Gold Plan table: win, and you climb the draft.", "pro", t.id);
+  });
+}
+
+// Did this club make the pro playoffs last season? (Same test the lottery uses: the history row.)
+function madeProPlayoffs(t){
+  const row = t.hist[t.hist.length - 1];
+  return !!(row && row.post);
+}
+
+// The side table: every club that missed the playoffs, most wins after elimination first,
+// then the club eliminated EARLIER (it had less to play for), then the worse record.
+// A club that was never eliminated has 0 wins and week Infinity (so it sorts after the rest).
+function goldTable(G){
+  const rows = G.pro.filter(t => !madeProPlayoffs(t)).map(t => {
+    const g = t.gold && t.gold.y === G.year ? t.gold : null;
+    return { id: t.id, gold: g ? t.w - g.w : 0, wk: g ? g.wk : Infinity, w: t.w, l: t.l, diff: t.pf - t.pa };
+  });
+  return rows.sort((a, b) => b.gold - a.gold || a.wk - b.wk || winPct(a) - winPct(b) || a.diff - b.diff);
+}
+
+// Turn the record-based round order (worst first, playoff clubs last) into the Gold Plan
+// order: the side table first, then the playoff clubs exactly as they were.
+// Also keeps G.goldResult for the Draft centre card and news-es the winner of the top pick.
+function goldDraftOrder(G, order){
+  const table = goldTable(G);
+  const inTable = new Set(table.map(r => r.id));
+  const newOrder = table.map(r => r.id).concat(order.filter(id => !inTable.has(id)));
+  const fromPick = order.indexOf(newOrder[0]) + 1;   // where he would have picked on record alone
+  G.goldResult = { y: G.year, from: fromPick, table: table.map(r => ({ id: r.id, gold: r.gold, w: r.w, l: r.l, out: r.wk === Infinity ? null : r.wk })) };
+  const top = table[0];
+  if (top) {
+    const club = T(G, top.id);
+    if (top.id === G.uid) news(G, `Gold Plan: your ${top.gold} win${top.gold === 1 ? "" : "s"} after elimination earned the No. 1 pick.`, "draft", top.id);
+    else news(G, `Gold Plan: the ${club.nick} earn the No. 1 pick with ${top.gold} win${top.gold === 1 ? "" : "s"} after elimination.`, "draft", top.id);
+  }
+  return newOrder;
 }
 
 /* ===== 06-events.js ===== */
@@ -4673,6 +4806,7 @@ function DraftCenter(){
   const ivBtn = p => <Btn small onClick={() => ui.openInterview(p.id)}>{G.scouted[p.id] ? "Notes" : "Interview"}</Btn>;
   const cols = [["School", p => <TeamLink t={T(G, p.tid != null ? p.tid : p.col)} />, 1], ["Rk", p => (d && d.rank && d.rank[p.id]) || "—"], ["Pro", p => <span className="text-slate-300">{seen(G, p).exact ? "" : "~"}{proProj(seen(G, p).ovr)}</span>], ["40", p => combine(p).forty]];
   return (<div>
+    <GoldPlanCard />
     <SubTabs tabs={[active || !d || !d.log.length ? "Big board" : null, live || log.length ? "Draft room" : null, active || G.phase === "reg" ? "Mock draft" : null, active || G.phase === "reg" ? "Combine" : null, "Team needs", d && d.grades && G.phase === "off" ? "Grades" : null].filter(Boolean)} value={tab} onChange={setTab} />
     {tab === "Big board" && <Card title={"Big board · " + (G.year + 1) + " draft"} right={pro ? <span><b className="text-amber-300">{G.ivLeft}</b> interviews left · ~ is an unscouted read</span> : "College ratings; “Pro” is the projected rookie rating"}>
       <PosFilter value={f} onChange={setF} /><PTable rows={pool} empty="No prospects at that position." cols={pro ? [...cols, ["", ivBtn]] : cols} /></Card>}
@@ -5343,7 +5477,7 @@ function LeagueOffice(){
 // change only by vote.
 function RulesPanel(){
   const ui = useUI(), G = ui.G, R = rules(G), staged = G.pendingRules || {};
-  const keys = G.mode === "pro" ? ["capAmount", "deadline", "draftLottery", "ot", "safety", "proTeams"] : ["confTitle", "cfpAuto", "bowlWins", "nilCap", "ot", "safety"];
+  const keys = G.mode === "pro" ? ["capAmount", "deadline", "draftLottery", "goldPlan", "goldFrom", "ot", "safety", "proTeams"].filter(k => k !== "goldFrom" || ruleValue(G, "goldPlan")) : ["confTitle", "cfpAuto", "bowlWins", "nilCap", "ot", "safety"];
   return <div className="grid md:grid-cols-2 gap-3">
     <Card title={G.mode === "pro" ? "Pro league rules" : "College rules"}>
       {keys.map(k => <div key={k} className="flex justify-between gap-3 py-1.5 border-b border-[#26324f] last:border-0 text-sm">
@@ -5733,6 +5867,41 @@ function PlayerFinder({ pro }){
       {rows.length > shown && <Btn onClick={() => setShown(shown + FINDER_PAGE)}>Show more ({rows.length - shown} left)</Btn>}
     </div>
   );
+}
+
+/* ===== 11h-ui-gold.js ===== */
+/* ============================================================================
+   Gold Plan card for the Draft centre (pro careers). Pure display: reads G.goldResult,
+   which `goldDraftOrder` (05k-goldplan.js) writes when the draft order is set.
+   Shown from the end of the season until the next one starts, only if the rule was on.
+   ============================================================================ */
+
+// One line of the side table, e.g. "1. KC 3 wins after wk 12". Returns a JSX span.
+function GoldRow({ G, r, rank }){
+  const t = T(G, r.id);
+  const note = r.out == null ? "never out" : `${r.gold} win${r.gold === 1 ? "" : "s"} after wk ${r.out}`;
+  return <span className={r.id === G.uid ? "text-emerald-300" : ""}>{rank}. {t.abbr} {note}</span>;
+}
+
+// "2nd" / "3rd" / "4th" for the "would have picked ..." line.
+function ordinalPick(n){ return n + (n === 2 ? "nd" : n === 3 ? "rd" : "th"); }
+
+function GoldPlanCard(){
+  const ui = useUI(), G = ui.G, res = G.goldResult;
+  if (!res || res.y !== G.year || G.phase !== "off" || !res.table.length) return null;
+  const top = T(G, res.table[0].id);
+  const verdict = res.from === 1 ? "had the worst record and won it anyway" : `would have picked ${ordinalPick(res.from)} on record alone`;
+  return <div className="card p-3 mb-3 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+      <span className="text-slate-400">Gold Plan</span>
+      <span className={res.table[0].id === G.uid ? "text-emerald-300 font-medium" : "font-medium"}>{tname(top)}</span>
+      <span className="text-slate-400">{verdict}</span>
+    </div>
+    <div className="text-xs text-slate-500 flex flex-wrap gap-x-3">
+      {res.table.slice(0, 6).map((r, i) => <GoldRow key={r.id} G={G} r={r} rank={i + 1} />)}
+    </div>
+    <div className="text-[11px] text-slate-500 mt-1">Clubs that missed the playoffs pick in order of the wins they earned after going out of the race.</div>
+  </div>;
 }
 
 /* ===== 12-ui-app.js ===== */

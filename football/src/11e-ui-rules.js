@@ -118,7 +118,7 @@ function LeagueOffice(){
 // change only by vote.
 function RulesPanel(){
   const ui = useUI(), G = ui.G, R = rules(G), staged = G.pendingRules || {};
-  const keys = G.mode === "pro" ? ["capAmount", "deadline", "draftLottery", "ot", "safety", "proTeams"] : ["confTitle", "cfpAuto", "bowlWins", "nilCap", "ot", "safety"];
+  const keys = G.mode === "pro" ? ["capAmount", "deadline", "draftLottery", "goldPlan", "goldFrom", "ot", "safety", "proTeams"].filter(k => k !== "goldFrom" || ruleValue(G, "goldPlan")) : ["confTitle", "cfpAuto", "bowlWins", "nilCap", "ot", "safety"];
   return <div className="grid md:grid-cols-2 gap-3">
     <Card title={G.mode === "pro" ? "Pro league rules" : "College rules"}>
       {keys.map(k => <div key={k} className="flex justify-between gap-3 py-1.5 border-b border-[#26324f] last:border-0 text-sm">

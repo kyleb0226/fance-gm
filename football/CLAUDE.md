@@ -24,6 +24,7 @@ filename order (the game still ships as one file like the other Fance GM games).
 | `05g-estvalue` | estimated trade-value range (`estValue`, `estApplies`): seen() ratings + per-game Impact form; display only |
 | `05i-weekly` | weekly challenge (pro only): `weeklyNewGame`, `weeklyJudge` (called by `simWeek` at the end of the pro regular season), own save key `pgweekly_slot`; UI half in `../shared/weekly.js` |
 | `05j-agents` | player agents (pro): `agentOf`, `agentOffer`/`agentRelease`, `agentAskMult`; see the root CLAUDE.md "Player agents" |
+| `05k-goldplan` | Gold Plan draft order (pro): `trackGold`, `goldEliminated`, `goldTable`, `goldDraftOrder`; UI card `GoldPlanCard` in `11h-ui-gold.js` |
 | `05h-willjoin` | players can say no: `willJoin`/`joinChance` (team level + offer score, hashed dice), checked in `negotiate()` for your talks only |
 | `05f-rules` | the rule book (`RULES_DEFAULT`, `capOf`, `deadlineWk`, `draftLottery`) + league rule votes |
 | `11e-ui-rules` | `RuleVoteCard`, `RulesPanel`, vote results/history |
@@ -35,7 +36,7 @@ filename order (the game still ships as one file like the other Fance GM games).
 ## Test
 
 ```bash
-node tools/simtest.js        # 199 engine checks (assembles first)
+node tools/simtest.js        # 246 engine checks (assembles first)
 node tools/audit.js 10       # long sim; prints per-year numbers + FLAGS to eyeball
 ```
 
@@ -159,3 +160,29 @@ The soccer game got a Football Manager layer; per Kyle's rule the pieces that tr
   `edge`, which would switch on the home stadium bonus. 0 for every other team, no RNG draws.
 - **Pro Players of the Week** (`proWeeklyHonors`, from `G._wkPro`, filled in `applyGame` for pro
   regular-season games): college already had `weeklyHonors`.
+
+## Gold Plan draft order (Dec 2026, ported from hockey and baseball)
+
+Pro careers only (college has no draft; soccer has none either). Behind two ballot rules, both
+staged for next season like every football rule: `goldPlan` (default off) and `goldFrom`
+(`"elim"` | `"deadline"`, only offered while the Gold Plan is on). Engine: `05k-goldplan.js`.
+
+- **Elimination** (`goldEliminated`): a club is out when a division rival's *worst* win % already
+  beats its *best* possible, AND at least 7 conference clubs (4 division winners + 3 wild cards) are
+  guaranteed above it. Ties never count as out. Percentages, not raw wins, so an expanded league with
+  uneven schedules stays right. Measured on a seed: clubs go out in weeks 11–17 of 17, mostly 14–16,
+  so the "after elimination" window is only 1–3 games. That is why `goldFrom: "deadline"` (every club
+  stamped in the deadline week, 9 by default) is the version with room to matter.
+- **Stamping** (`trackGold`, called from `simWeek` right after `resolvePicks`): `t.gold = {y, wk, w}`,
+  the club's win total when it went out. Wins since = `t.w - t.gold.w`. No RNG, no per-game hook.
+- **Order** (`goldDraftOrder`, called in `beginOffseason` in place of the lottery): non-playoff clubs by
+  wins after elimination, then eliminated earlier, then worse record; playoff clubs keep their old
+  order after them. All seven rounds use it. Keeps `G.goldResult = {y, from, table}` for `GoldPlanCard`
+  (Draft centre, top). The `draftLottery` vote is not proposed while the Gold Plan is on.
+- Pre-draft projections (`teamPicks`, `draftOrderNow`, mock draft) still read record order until the
+  season ends, as in hockey and baseball.
+- Not done: `lab/` can't run football yet (`lab/loader.js` knows only the other three), so there is no
+  tank-vs-gold comparison for football, and no UI toggle outside the rule vote (football has no
+  commissioner editor).
+- Harness: `goldPlan` check (seeded `Math.random` swap proves a season plays identically with the rule
+  on or off).

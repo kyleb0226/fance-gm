@@ -220,9 +220,10 @@ mid-run can't skew the comparison), and `LAB_OUT` picks the results folder. `run
 comma list of arms. `lab/` is not copied by `build.js`. `lab/results/` is
 gitignored data. Keep it locally (it's the record of every run).
 
-The Gold Plan itself is in hockey and baseball only, on request, as an experiment. Football is the
-natural next port if it's kept. Soccer has no draft, and relegation already gives bad clubs a reason
-to win.
+The Gold Plan itself is in hockey, baseball and (Dec 2026) pro football, as an experiment. Soccer has
+no draft, and relegation already gives bad clubs a reason to win. Football's version is in
+`football/src/05k-goldplan.js` (wins after elimination, same two rules `goldPlan` / `goldFrom`);
+`lab/` cannot run football yet, so its tank-vs-gold comparison is still hockey/baseball only.
 
 ## Players can say no (Dec 2026)
 

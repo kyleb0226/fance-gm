@@ -70,6 +70,7 @@ function DraftCenter(){
   const ivBtn = p => <Btn small onClick={() => ui.openInterview(p.id)}>{G.scouted[p.id] ? "Notes" : "Interview"}</Btn>;
   const cols = [["School", p => <TeamLink t={T(G, p.tid != null ? p.tid : p.col)} />, 1], ["Rk", p => (d && d.rank && d.rank[p.id]) || "—"], ["Pro", p => <span className="text-slate-300">{seen(G, p).exact ? "" : "~"}{proProj(seen(G, p).ovr)}</span>], ["40", p => combine(p).forty]];
   return (<div>
+    <GoldPlanCard />
     <SubTabs tabs={[active || !d || !d.log.length ? "Big board" : null, live || log.length ? "Draft room" : null, active || G.phase === "reg" ? "Mock draft" : null, active || G.phase === "reg" ? "Combine" : null, "Team needs", d && d.grades && G.phase === "off" ? "Grades" : null].filter(Boolean)} value={tab} onChange={setTab} />
     {tab === "Big board" && <Card title={"Big board · " + (G.year + 1) + " draft"} right={pro ? <span><b className="text-amber-300">{G.ivLeft}</b> interviews left · ~ is an unscouted read</span> : "College ratings; “Pro” is the projected rookie rating"}>
       <PosFilter value={f} onChange={setF} /><PTable rows={pool} empty="No prospects at that position." cols={pro ? [...cols, ["", ivBtn]] : cols} /></Card>}
