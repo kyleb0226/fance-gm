@@ -182,7 +182,7 @@ staged for next season like every football rule: `goldPlan` (default off) and `g
 - Pre-draft projections (`teamPicks`, `draftOrderNow`, mock draft) still read record order until the
   season ends, as in hockey and baseball.
 - Not done: `lab/` can't run football yet (`lab/loader.js` knows only the other three), so there is no
-  tank-vs-gold comparison for football, and no UI toggle outside the rule vote (football has no
-  commissioner editor).
+  tank-vs-gold comparison for football, and the only toggles are the rule vote and (Dec 10 2026) a "Gold Plan draft order" checkbox on the
+  new-career screen for pro careers (`NewCareer` in 12-ui-app.js → `newGame({goldPlan, goldFrom})`).
 - Harness: `goldPlan` check (seeded `Math.random` swap proves a season plays identically with the rule
   on or off).

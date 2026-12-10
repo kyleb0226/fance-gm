@@ -204,6 +204,12 @@ function newGame(o = {}){
     coach: { name: o.name || "Coach", hist: [], aw: [], w: 0, l: 0 }, picks: {}, pickRec: { w: 0, l: 0, streak: 0, best: 0 }, preds: {}, events: [], usedEv: [], perks: {},
     scouted: {}, pitches: {}, records: { col: {}, pro: {}, colCareer: {}, proCareer: {} }, hof: [], colHof: [], legends: {}, seed,
     rules: Object.assign({}, RULES_DEFAULT), pendingRules: null, ruleVotes: !!o.ruleVotes, ruleVote: null, voteHistory: [] };   // NewCareer passes ruleVotes: true
+  // New-career option (pro only): start with the Gold Plan draft order already in force instead of
+  // waiting for a league vote. Default off, so harness and lab callers keep their baselines.
+  if (G.mode === "pro" && o.goldPlan) {
+    G.rules.goldPlan = true;
+    G.rules.goldFrom = o.goldFrom === "deadline" ? "deadline" : "elim";
+  }
   buildCollege(G); buildPro(G); G.proV = PRO_V; G.bowlV = BOWL_V;
   G.col.forEach(t => { buildColRoster(G, t); t.coach = makeCoach(G, 30 + t.prestige * .5); });
   G.pro.forEach(t => { buildProRoster(G, t); t.coach = makeCoach(G, 68); });

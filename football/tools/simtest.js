@@ -566,6 +566,11 @@ const CHECKS = {
     const top = A.T(on, tbl[0].id);
     ok(tbl[0].gold === top.w - top.gold.w, `the leader's wins are the wins earned after going out (${tbl[0].gold})`);
     ok(A.RULES_DEFAULT.goldPlan === false && A.RULES_DEFAULT.goldFrom === "elim", "off by default");
+    // New-career screen option: the rule is already on at the start, pro careers only.
+    const optIn = A.newGame({ seed: 5, mode: "pro", goldPlan: true, goldFrom: "deadline" });
+    ok(optIn.rules.goldPlan === true && optIn.rules.goldFrom === "deadline", "new-career option starts the Gold Plan");
+    const optCollege = A.newGame({ seed: 5, mode: "college", goldPlan: true });
+    ok(optCollege.rules.goldPlan === false, "college careers ignore the option");
     // The deadline variant stamps every club once, in the deadline week.
     const dl = play({ goldPlan: true, goldFrom: "deadline" });
     ok(dl.pro.every(t => t.gold && t.gold.y === dl.year && t.gold.wk === A.rules(dl).deadline), "deadline variant: every club is stamped once, on deadline week");

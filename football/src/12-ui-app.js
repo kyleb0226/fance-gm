@@ -52,7 +52,24 @@ function NewCareer({ onStart, onBack }){
   const [mode, setMode] = useState("college"), [cid, setCid] = useState("SEC"), [sel, setSel] = useState(STUBS.col[0]), [name, setName] = useState(""), [busy, setBusy] = useState(false);
   const pickMode = m => { setMode(m); setSel(m === "pro" ? STUBS.pro[0] : STUBS.col.find(t => t.conf === cid)); };
   const tile = t => <button key={t.id} onClick={() => setSel(t)} className={cx("flex items-center gap-2 rounded-lg p-2 text-left border transition-all", sel.id === t.id ? "border-white bg-white/10" : "border-[#26324f] hover:border-slate-500 bg-[#0b111e]/80")}><Helmet t={t} size={30} /><div className="min-w-0"><div className="text-sm font-bold truncate">{t.pro ? t.city : t.name}</div><div className="text-[10px] text-slate-400 truncate">{t.nick}{t.pro ? "" : " · prestige " + t.prestige}</div></div></button>;
-  const go = () => { setBusy(true); setTimeout(() => onStart({ mode, team: sel.id, name: name.trim() || "Coach" }), 40); };
+  // Pro-only league option: start with the Gold Plan draft order (see 05k-goldplan.js).
+  const [gold, setGold] = useState(false), [goldFrom, setGoldFrom] = useState("elim");
+  const go = () => {
+    setBusy(true);
+    const opts = { mode, team: sel.id, name: name.trim() || "Coach" };
+    if (mode === "pro" && gold) { opts.goldPlan = true; opts.goldFrom = goldFrom; }
+    setTimeout(() => onStart(opts), 40);
+  };
+  // Returns the Gold Plan checkbox card shown under the mode switch for pro careers.
+  const goldOption = () => <div className="card p-3 mt-2 text-sm">
+    <label className="flex items-start gap-2 cursor-pointer">
+      <input type="checkbox" checked={gold} onChange={e => setGold(e.target.checked)} className="mt-1" />
+      <span><span className="font-semibold">Gold Plan draft order</span>
+        <span className="block text-xs text-slate-400">Instead of worst-record-picks-first, clubs that miss the playoffs pick by the wins they earn after they are eliminated, so tanking stops paying. You can still change it later by league vote.</span></span>
+    </label>
+    {gold && <div className="flex gap-2 mt-2 text-xs">{[["elim", "Counts from elimination"], ["deadline", "Counts from the trade deadline"]].map(([k, l]) =>
+      <button key={k} onClick={() => setGoldFrom(k)} className={cx("px-2 py-1 rounded-lg border", goldFrom === k ? "bg-white text-slate-950 border-white" : "border-[#26324f] text-slate-300")}>{l}</button>)}</div>}
+  </div>;
   return (
     <div className="relative min-h-screen">
       <div className="absolute inset-x-0 top-0 h-72"><SceneBackdrop teams={[sel]} dim={.35} /></div>
@@ -63,6 +80,7 @@ function NewCareer({ onStart, onBack }){
           <div className="flex rounded-lg overflow-hidden border border-[#26324f]">{[["college", "College head coach"], ["pro", "Pro general manager"]].map(([m, l]) => <button key={m} onClick={() => pickMode(m)} className={cx("px-3 py-2 text-sm font-semibold", mode === m ? "bg-white text-slate-950" : "text-slate-300")}>{l}</button>)}</div>
           <input value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="Your name" className="flex-1 min-w-[140px] bg-[#0b111e] border border-[#26324f] rounded-lg px-3 py-2 text-sm" />
         </div>
+        {mode === "pro" && goldOption()}
         <div className="text-xs text-slate-400 mt-2 px-1">{mode === "college" ? "Recruit, win your conference, chase the playoff and the Heisman. Bigger programs may come calling." : "Run the cap, the draft and free agency. The college game plays out underneath you and feeds your draft board."}</div>
         <div className="mt-3">
           {mode === "college" && <SubTabs tabs={CONF_ORDER.map(c => [c, CONFS[c].name])} value={cid} onChange={c => { setCid(c); setSel(STUBS.col.find(t => t.conf === c)); }} />}
